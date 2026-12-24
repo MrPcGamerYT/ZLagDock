@@ -14,6 +14,21 @@ on:
 permissions:
   contents: read
 jobs:
+  hosted:
+    # The dock hosted inside explorer.exe (deskband): separate
+    # lightweight test on the Windows 11 runner.
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hosted in-explorer test
+        shell: powershell
+        run: ./tests/hosted_test.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hosted-windows-2025
+          path: ${{ github.workspace }}/visual-output-hosted
   stock:
     strategy:
       fail-fast: false

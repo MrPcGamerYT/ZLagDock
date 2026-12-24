@@ -609,6 +609,18 @@ try {
     $panNet = Panel-Count
     $shxNet = Shx-Windows
     $netStock = [bool]$spot -and ($panNet -eq 0) -and ($fgNet -match 'CoreWindow|ControlCenterWindow' -or $shxNet -match 'CoreWindow|ControlCenterWindow')
+    # The flyout must sit above the dock icon that opened it, not at
+    # the screen's right edge where the hidden stock button lives.
+    $netAnchored = $false; $netBottom = -1; $netCx = -1
+    if ($spot -and ($fgNet -match 'CoreWindow|ControlCenterWindow')) {
+        $fgNetH = [ZT]::GetForegroundWindow()
+        $netRect = [ZT+R]::new()
+        if ([ZT]::GetWindowRect($fgNetH, [ref]$netRect)) {
+            $netBottom = $netRect.B; $netCx = [int](($netRect.L + $netRect.Ri) / 2)
+            $netAnchored = ([Math]::Abs($netBottom - $spot[1]) -le 90) -and ([Math]::Abs($netCx - $spot[0]) -le 300)
+        }
+    }
+    $netStock = $netStock -and $netAnchored
     Save-Screen 'netpanel'
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     [ZT]::Click(10, 10); Start-Sleep -Seconds 1
@@ -642,7 +654,7 @@ try {
         if (-not $hasEndpoint -and $volDelivered) { $volStock = $true; $volReason = 'delivered-to-speaker(no-audio-endpoint)' }
         elseif ([Environment]::OSVersion.Version.Build -ge 22000 -and $islandEmpty) { $volStock = $true; $volReason = 'win11-island-unrealized' }
     }
-    Record 'globeSpeakerStockFlyouts' ($netStock -and $volStock) "netStock=$netStock fgNet=$fgNet panNet=$panNet volStock=$volStock fgVol=$fgVol panVol=$panVol volReason=$volReason hasEndpoint=$hasEndpoint shxNet=[$shxNet] shxVol=[$shxVol] trayLog=[$trayLog]"
+    Record 'globeSpeakerStockFlyouts' ($netStock -and $volStock) "netStock=$netStock fgNet=$fgNet panNet=$panNet netAnchored=$netAnchored netBottom=$netBottom netCx=$netCx volStock=$volStock fgVol=$fgVol panVol=$panVol volReason=$volReason hasEndpoint=$hasEndpoint shxNet=[$shxNet] shxVol=[$shxVol] trayLog=[$trayLog]"
 } catch {
     Record 'globeSpeakerStockFlyouts' $false "ERROR: $_"
 }

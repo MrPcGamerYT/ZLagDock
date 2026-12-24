@@ -443,6 +443,9 @@ namespace ZLag
         private DateTime holdTaskbarUntil;   // keep the stock taskbar up while its flyout/menu is open
         private DateTime holdTaskbarSince;
         private bool holdSawFlyout;
+        private int dockScreenLeft, dockScreenTop;   // where the dock was last drawn
+        private int flyoutAnchorX, flyoutAnchorY;    // top-center of the last pressed status icon
+        private bool flyoutAnchored;
         private Notifications notifications;
         private StartMenu start;         // Windows 10 only
         private WinKeyHook winKey;
@@ -792,6 +795,8 @@ namespace ZLag
         // For the automated test only: written when the test has created the file.
         private void WriteLayout(int left, int top)
         {
+            dockScreenLeft = left;
+            dockScreenTop = top;
             if (!File.Exists(layoutFile)) { return; }
             StringBuilder lines = new StringBuilder();
             foreach (Item item in slots)
@@ -1309,6 +1314,34 @@ namespace ZLag
         // no Settings pages. When Explorer has no such icon on this
         // machine (e.g. no audio device), fall back to the dock panel so
         // the glyph never does nothing.
+        // Move an open stock flyout so its bottom edge sits just above
+        // the dock icon that opened it (stock anchors it to the hidden
+        // taskbar button at the screen's right edge instead). Called
+        // every 25 ms while the flyout is foreground, so it also wins
+        // against the shell's open animation.
+        private void RepositionFlyout(IntPtr h)
+        {
+            try
+            {
+                if (!flyoutAnchored || h == IntPtr.Zero) { return; }
+                Native.Rect r;
+                if (!Native.GetWindowRect(h, out r)) { return; }
+                int w = r.Right - r.Left, hh = r.Bottom - r.Top;
+                if (w <= 0 || hh <= 0) { return; }
+                var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                int x = flyoutAnchorX - w / 2;
+                if (x < bounds.Left) { x = bounds.Left; }
+                if (x + w > bounds.Right) { x = bounds.Right - w; }
+                int y = flyoutAnchorY - hh - 6;
+                if (y < bounds.Top) { y = bounds.Top; }
+                if (Math.Abs(r.Left - x) > 3 || Math.Abs(r.Top - y) > 3)
+                {
+                    Native.SetWindowPos(h, new IntPtr(-1), x, y, 0, 0, 0x11);   // NOSIZE|NOACTIVATE
+                }
+            }
+            catch (Exception) { }
+        }
+
         private void SystemTrayClick(Item item, bool right)
         {
             try { SystemTrayClickInner(item, right); }
@@ -1331,6 +1364,13 @@ namespace ZLag
         private void SystemTrayClickInner(Item item, bool right)
         {
             Guid guid = item.Kind == "net" ? TrayHost.NetworkGuid : TrayHost.VolumeGuid;
+            // Stock flyouts anchor to the (hidden) taskbar button at
+            // the right edge; the user expects them above our icon.
+            // Remember this icon's top-center and let the edge watcher
+            // move the flyout there while it is open.
+            flyoutAnchorX = dockScreenLeft + item.Area.X + item.Area.Width / 2;
+            flyoutAnchorY = dockScreenTop + item.Area.Y;
+            flyoutAnchored = true;
             // Hold the stock taskbar up for the whole attempt: searches
             // and clicks on it need it shown, and its flyout/menu is
             // anchored to it. The edge watcher releases the hold once
@@ -1473,9 +1513,14 @@ namespace ZLag
                     // of waiting for holdTaskbarUntil. (Before any flyout
                     // was seen the hold must stay: the button search
                     // itself needs the taskbar shown.)
-                    string fg = Native.ClassOf(Native.GetForegroundWindow());
+                    IntPtr fgH = Native.GetForegroundWindow();
+                    string fg = Native.ClassOf(fgH);
                     bool flyout = fg == "Windows.UI.Core.CoreWindow" || fg == "ControlCenterWindow" || fg == "#32768";
-                    if (flyout) { holdSawFlyout = true; }
+                    if (flyout)
+                    {
+                        holdSawFlyout = true;
+                        if (fg == "Windows.UI.Core.CoreWindow" || fg == "ControlCenterWindow") { RepositionFlyout(fgH); }
+                    }
                     else if (holdSawFlyout)
                     {
                         holdTaskbarUntil = DateTime.MinValue;
