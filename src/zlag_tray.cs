@@ -36,6 +36,7 @@ namespace ZLag
         }
 
         [StructLayout(LayoutKind.Sequential)] private struct CopyData { public IntPtr Kind; public int Size; public IntPtr Data; }
+        [StructLayout(LayoutKind.Sequential)] private struct Rect32 { public int L, T, R, B; }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern ushort RegisterClass(ref WindowClass c);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CreateWindowEx(int ex, string cls, string title, int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
@@ -273,7 +274,7 @@ namespace ZLag
                 AutomationElement chosen = null;
                 int tries = 0;
                 DateTime searchStart = DateTime.Now;
-                while (chosen == null && tries < 4 && DateTime.Now - searchStart < TimeSpan.FromMilliseconds(1500))
+                while (chosen == null && tries < 2 && DateTime.Now - searchStart < TimeSpan.FromMilliseconds(700))
                 {
                     tries++;
                     buttons.Clear();
@@ -286,7 +287,7 @@ namespace ZLag
                         {
                             AutomationElementCollection matches = trayElement.FindAll(
                                 TreeScope.Descendants,
-                                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+                                Condition.TrueCondition);
                             foreach (AutomationElement button in matches) { buttons.Add(button); }
                         }
                     }
@@ -299,7 +300,7 @@ namespace ZLag
                             AutomationElement viaHandle = AutomationElement.FromHandle(tray);
                             AutomationElementCollection matches = viaHandle.FindAll(
                                 TreeScope.Descendants,
-                                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+                                Condition.TrueCondition);
                             foreach (AutomationElement button in matches)
                             {
                                 if (!AlreadyHave(buttons, button)) { buttons.Add(button); }
@@ -358,8 +359,8 @@ namespace ZLag
             string text = "";
             foreach (AutomationElement button in buttons)
             {
-                try { text += "'" + (button.Current.Name ?? "") + "' "; } catch (Exception) { }
-                if (text.Length > 220) { break; }
+                try { text += "'" + (button.Current.Name ?? "") + "<" + button.Current.ControlType.ProgrammaticName + ">' "; } catch (Exception) { }
+                if (text.Length > 400) { break; }
             }
             return text;
         }
@@ -378,10 +379,13 @@ namespace ZLag
         // installs); then the left-to-right order in the system
         // cluster, which is network, volume, power on every Windows
         // (present ones only -- a machine without a battery has two).
+        private static readonly string[] NetworkWords = { "network", "wi-fi", "wifi", "wi fi", "ethernet", "internet" };
+        private static readonly string[] VolumeWords = { "volume", "speaker", "speakers", "sound", "audio" };
+
         private static AutomationElement PickSystemButton(List<AutomationElement> buttons, bool network)
         {
-            string[] networkWords = { "network", "wi-fi", "wifi", "wi fi", "ethernet", "internet" };
-            string[] volumeWords = { "volume", "speaker", "speakers", "sound", "audio" };
+            string[] networkWords = NetworkWords;
+            string[] volumeWords = VolumeWords;
             List<AutomationElement> system = new List<AutomationElement>();
             string[] names = new string[buttons.Count];
             for (int i = 0; i < buttons.Count; i++)
@@ -425,6 +429,63 @@ namespace ZLag
             }
             catch (Exception) { }
             return false;
+        }
+
+        // Windows 10 fallback: the classic notification-area toolbar
+        // (SysPager) hosts the system buttons there -- find the
+        // network/volume item by its tooltip text and post a real
+        // click onto it (the caller holds the taskbar up). Windows 11
+        // keeps those buttons in XAML instead, where this finds
+        // nothing and the caller falls back further.
+        public bool ClickToolbarButton(Guid guid, bool right)
+        {
+            bool network = guid == NetworkGuid;
+            string which = network ? "network" : "volume";
+            string[] words = network ? NetworkWords : VolumeWords;
+            try
+            {
+                IntPtr trayWnd = Taskbar.Window;
+                if (trayWnd == IntPtr.Zero) { return false; }
+                IntPtr notify = Native.FindWindowEx(trayWnd, IntPtr.Zero, "TrayNotifyWnd", null);
+                IntPtr pager = notify == IntPtr.Zero ? IntPtr.Zero : Native.FindWindowEx(notify, IntPtr.Zero, "SysPager", null);
+                IntPtr toolbar = pager == IntPtr.Zero ? IntPtr.Zero : Native.FindWindowEx(pager, IntPtr.Zero, "ToolbarWindow32", null);
+                if (toolbar == IntPtr.Zero) { LogTray(which + ": no SysPager toolbar"); return false; }
+                IntPtr result;
+                Native.SendMessageTimeout(toolbar, 0x418, IntPtr.Zero, IntPtr.Zero, 2, 3000, out result);   // TB_BUTTONCOUNT
+                int count = result.ToInt32();
+                for (int i = 0; i < count; i++)
+                {
+                    IntPtr rectMem = Marshal.AllocHGlobal(16);
+                    IntPtr textMem = Marshal.AllocHGlobal(1024);
+                    try
+                    {
+                        for (int b = 0; b < 256; b++) { Marshal.WriteByte(textMem, b, 0); }
+                        Native.SendMessageTimeout(toolbar, 0x474, new IntPtr(i), textMem, 2, 3000, out result);   // TB_GETBUTTONTEXTW
+                        string tip = (Marshal.PtrToStringUni(textMem) ?? "").ToLowerInvariant();
+                        if (!ContainsAny(tip, words)) { continue; }
+                        Native.SendMessageTimeout(toolbar, 0x41D, new IntPtr(i), rectMem, 2, 3000, out result);   // TB_GETITEMRECT
+                        Rect32 rect = (Rect32)Marshal.PtrToStructure(rectMem, typeof(Rect32));
+                        int x = (rect.L + rect.R) / 2, y = (rect.T + rect.B) / 2;
+                        IntPtr lp = new IntPtr(((y & 0xFFFF) << 16) | (x & 0xFFFF));
+                        Native.PostMessage(toolbar, right ? 0x204 : 0x201, right ? IntPtr.Zero : new IntPtr(1), lp);
+                        Native.PostMessage(toolbar, right ? 0x205 : 0x202, IntPtr.Zero, lp);
+                        LogTray(which + ": toolbar click i=" + i + " tip='" + tip + "' at " + x + "," + y);
+                        return true;
+                    }
+                    finally
+                    {
+                        Marshal.FreeHGlobal(rectMem);
+                        Marshal.FreeHGlobal(textMem);
+                    }
+                }
+                LogTray(which + ": toolbar has " + count + " items, none matched");
+                return false;
+            }
+            catch (Exception e)
+            {
+                LogTray(which + ": toolbar error " + e.Message);
+                return false;
+            }
         }
 
         private static bool AlreadyHave(List<AutomationElement> buttons, AutomationElement candidate)

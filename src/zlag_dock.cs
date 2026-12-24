@@ -1241,30 +1241,35 @@ namespace ZLag
         private void SystemTrayClick(Item item, bool right)
         {
             Guid guid = item.Kind == "net" ? TrayHost.NetworkGuid : TrayHost.VolumeGuid;
-            // The stock flyouts belong to Explorer's own taskbar
-            // buttons: activate the real button (UI Automation) so the
-            // real available-networks / volume surface appears, exactly
-            // as a click on the stock taskbar would do. Posting the
-            // tray callback (ClickByGuid) is only a fallback for odd
-            // shells, the networks URI for a missing button, and the
-            // dock panel the last resort when nothing could be reached.
-            // Hold the stock taskbar up for the whole attempt: the
-            // button search needs it shown (a hidden taskbar exposes
-            // no buttons), and its flyout/menu is anchored to it. The
-            // edge watcher releases the hold once the flyout has been
-            // seen and dismissed again.
+            // Hold the stock taskbar up for the whole attempt: searches
+            // and clicks on it need it shown, and its flyout/menu is
+            // anchored to it. The edge watcher releases the hold once
+            // the flyout has been seen and dismissed again.
             holdTaskbarUntil = DateTime.Now.AddSeconds(8);
             holdTaskbarSince = DateTime.Now;
             holdSawFlyout = false;
-            if (host != null && host.ClickSystemButton(guid, right))
-            {
-                return;
-            }
             if (!right && item.Kind == "net")
             {
+                // Proven on Windows 10 and 11 alike: the shell protocol
+                // opens the real networks surface (flyout / Quick
+                // Settings) directly, taskbar hidden or not.
                 try { Process.Start("ms-availablenetworks:"); return; }
                 catch (Exception) { }
             }
+            if (host != null && host.ClickSystemButton(guid, right)) { return; }
+            if (!right && item.Kind == "vol" && Environment.OSVersion.Version.Build >= 22000)
+            {
+                // Windows 11's volume surface is Quick Settings, which
+                // Win+A opens natively. Synthesize it marked as ours so
+                // our own Win+A interception (dock panel) leaves it
+                // alone -- the hook ignores marked events.
+                Native.keybd_event(0x5B, 0, 0, WinKeyHook.Ours);
+                Native.keybd_event(0x41, 0, 0, IntPtr.Zero);
+                Native.keybd_event(0x41, 0, 2, IntPtr.Zero);
+                Native.keybd_event(0x5B, 0, 2, WinKeyHook.Ours);
+                return;
+            }
+            if (host != null && host.ClickToolbarButton(guid, right)) { return; }
             if (host != null && host.ClickByGuid(guid, right, Cursor.Position)) { return; }
             if (!right && notifications != null) { notifications.ShowPanel(); }
         }
