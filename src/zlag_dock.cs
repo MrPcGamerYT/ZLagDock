@@ -868,6 +868,7 @@ namespace ZLag
             }
             if (host != null) { host.Raise(); }
             if (notifications != null) { notifications.Tick(); }
+            if (winKey != null && notifications != null) { winKey.PanelShown = notifications.PanelOpen; }
             Taskbar.Hide();
             covered = false;
             if (FullScreenApp()) { SetHidden(true); return; }
@@ -1087,6 +1088,7 @@ namespace ZLag
                 winKey.Back = delegate { BeginInvoke((MethodInvoker)delegate { SwitchStep(-1); }); };
                 winKey.Done = delegate { BeginInvoke((MethodInvoker)delegate { SwitchDone(); }); };
                 winKey.Cancel = delegate { BeginInvoke((MethodInvoker)delegate { SwitchCancel(); }); };
+                winKey.Escape = delegate { BeginInvoke((MethodInvoker)delegate { if (notifications != null) { notifications.ClosePanel(); } }); };
             }
             else if (!own && start != null)
             {

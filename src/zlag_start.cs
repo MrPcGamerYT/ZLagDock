@@ -178,7 +178,7 @@ namespace ZLag
         private readonly Proc proc;
         private readonly Action pressed;
         private readonly Action notify;
-        public Action Search, Tab, Back, Done, Cancel;   // wired by the dock after construction
+        public Action Search, Tab, Back, Done, Cancel, Escape;   // wired by the dock after construction
         private readonly Thread thread;
         private readonly ManualResetEvent installed;
         private int threadId;
@@ -187,6 +187,7 @@ namespace ZLag
         private bool notified;   // Win+N already answered for this Win press
         private bool injected;   // a marked Win key-down was synthesized for a chord
         private volatile bool switching;   // our switcher is open (Win+Tab / Alt+Tab)
+        public bool PanelShown;   // the notification panel is open (kept in sync by the dock)
         private int held;
 
         public WinKeyHook(Action pressed) : this(pressed, null) { }
@@ -231,6 +232,18 @@ namespace ZLag
                     {
                         switching = false;
                         if (Cancel != null) { Cancel(); }
+                        return new IntPtr(1);
+                    }
+                    // Escape also closes our panel when the foreground lock
+                    // kept it inactive: such a window never sees the key
+                    // (and never gets the deactivation that would close
+                    // it), so without this it would linger until clicked.
+                    // The dock keeps PanelShown in sync with its lifetime.
+                    if (down && key.Code == 0x1B && PanelShown && !Held(0x11) && !Held(0x10) && !Held(0x12)
+                        && !Held(0x5B) && !Held(0x5C))
+                    {
+                        PanelShown = false;
+                        if (Escape != null) { Escape(); }
                         return new IntPtr(1);
                     }
                     // Ctrl+Esc is the other way into our menu, on both systems.

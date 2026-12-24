@@ -874,6 +874,7 @@ namespace ZLag
 
         public int Changes;
         public bool PanelOpen { get { return panel != null; } }
+        public void ClosePanel() { if (panel != null) { panel.Close(); } }
         public int Unread { get { return History().FindAll(delegate(Toast t) { return t.Arrived > seen; }).Count; } }
 
         public Notifications(float scale)
