@@ -52,7 +52,7 @@ try {
         (Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8'),
         (Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.7.2')
     )
-    foreach ($reference in 'UIAutomationClient.dll', 'UIAutomationTypes.dll', 'WindowsBase.dll') {
+    foreach ($reference in 'UIAutomationClient.dll', 'UIAutomationTypes.dll', 'WindowsBase.dll', 'Accessibility.dll') {
         $hit = $null
         foreach ($dir in $searchDirs) {
             $direct = Join-Path $dir $reference

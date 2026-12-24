@@ -524,42 +524,11 @@ namespace ZLag
         // network/volume child opens the real stock surface (this is how
         // tray tools have clicked those buttons for years), and the child
         // location gives us a point for a real right-click post.
-        [ComImport, Guid("618736E0-3C3D-11CF-810C-00AA00389B71"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IAcc
-        {
-            int QueryInterface(IntPtr iid, out IntPtr ppv);
-            int AddRef();
-            int Release();
-            int GetTypeInfoCount(out int pctinfo);
-            int GetTypeInfo(int iTInfo, int lcid, out IntPtr ppTInfo);
-            int GetIDsOfNames(IntPtr iid, IntPtr names, int cNames, int lcid, IntPtr dispIds);
-            int Invoke(int dispId, IntPtr iid, int lcid, int wFlags, IntPtr excepInfo, IntPtr dispParams, IntPtr varResult, IntPtr argErr);
-            int get_accParent([Out, MarshalAs(UnmanagedType.Interface)] out object ppDisp);
-            int get_accChildCount(out int pcount);
-            int get_accChild([In] object varChild, [Out, MarshalAs(UnmanagedType.Interface)] out object ppDisp);
-            int get_accName([In] object varChild, [Out, MarshalAs(UnmanagedType.BStr)] out string pszName);
-            int get_accValue([In] object varChild, [Out, MarshalAs(UnmanagedType.BStr)] out string pszValue);
-            int get_accDescription([In] object varChild, [Out, MarshalAs(UnmanagedType.BStr)] out string pszDescription);
-            int get_accRole([In] object varChild, out object pvarRole);
-            int get_accState([In] object varChild, out object pvarState);
-            int get_accHelp([In] object varChild, [Out, MarshalAs(UnmanagedType.BStr)] out string pszHelp);
-            int get_accHelpTopic([Out, MarshalAs(UnmanagedType.BStr)] out string pszHelpFile, [In] object varChild);
-            int get_accKeyboardShortcut([In] object varChild, [Out, MarshalAs(UnmanagedType.BStr)] out string pszKeyboardShortcut);
-            int get_accFocus([Out, MarshalAs(UnmanagedType.Interface)] out object ppvarChild);
-            int get_accSelection([Out, MarshalAs(UnmanagedType.Interface)] out object ppvarChild);
-            int get_accDefaultAction([In] object varChild, [Out, MarshalAs(UnmanagedType.BStr)] out string pszDefaultAction);
-            int accSelect([In] object varChild, int flagsSelect);
-            int accLocation(out int pxLeft, out int pyTop, out int pcxWidth, out int pcyHeight, [In] object varChild);
-            int accNavigate(int navDir, [In] object varStart, [Out, MarshalAs(UnmanagedType.Interface)] out object ppvEnd);
-            int accHitTest(int xRight, int yTop, [Out, MarshalAs(UnmanagedType.Interface)] out object ppvarChild);
-            int accDoDefaultAction([In] object varChild);
-        }
-
         private static readonly Guid AccGuid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
 
         private sealed class AccHit
         {
-            public IAcc Acc;
+            public Accessibility.IAccessible Acc;
             public object Var;
             public string Name;
             public int X, Y, W, H;
@@ -569,7 +538,7 @@ namespace ZLag
         private delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
         [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr hwnd, EnumProc proc, IntPtr lParam);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder text, int count);
-        [DllImport("oleacc.dll")] private static extern int AccessibleObjectFromWindow(IntPtr hwnd, int idObject, ref Guid iid, [In, Out, MarshalAs(UnmanagedType.Interface)] ref object ppv);
+        [DllImport("oleacc.dll")] private static extern int AccessibleObjectFromWindow(IntPtr hwnd, int idObject, ref Guid iid, ref Accessibility.IAccessible acc);
 
         private static string AccWindowClass(IntPtr hwnd)
         {
@@ -582,13 +551,9 @@ namespace ZLag
             catch (Exception) { return ""; }
         }
 
-        private static string SafeAccName(IAcc acc, object varChild)
+        private static string SafeAccName(Accessibility.IAccessible acc, object varChild)
         {
-            try
-            {
-                string name;
-                return acc.get_accName(varChild, out name) == 0 ? (name ?? "") : "";
-            }
+            try { return acc.get_accName(varChild) ?? ""; }
             catch (Exception) { return ""; }
         }
 
@@ -599,33 +564,32 @@ namespace ZLag
             return ContainsAny(n, network ? NetworkWords : VolumeWords);
         }
 
-        private static AccHit MakeAccHit(IAcc acc, object varChild, string name)
+        private static AccHit MakeAccHit(Accessibility.IAccessible acc, object varChild, string name)
         {
             AccHit hit = new AccHit();
             hit.Acc = acc; hit.Var = varChild; hit.Name = name ?? "";
             try
             {
-                int hr = acc.accLocation(out hit.X, out hit.Y, out hit.W, out hit.H, varChild);
-                hit.HasRect = hr == 0 && hit.W > 0 && hit.H > 0;
+                acc.accLocation(out hit.X, out hit.Y, out hit.W, out hit.H, varChild);
+                hit.HasRect = hit.W > 0 && hit.H > 0;
             }
             catch (Exception) { }
             return hit;
         }
 
-        private static void SearchAcc(IAcc acc, bool network, int depth, List<string> names, ref AccHit hit, ref int visited)
+        private static void SearchAcc(Accessibility.IAccessible acc, bool network, int depth, List<string> names, ref AccHit hit, ref int visited)
         {
             if (hit != null || acc == null || visited > 250) { return; }
             visited++;
             int count = 0;
-            try { acc.get_accChildCount(out count); } catch (Exception) { return; }
+            try { count = acc.accChildCount; } catch (Exception) { return; }
             if (count <= 0 || count > 1000) { return; }
             int limit = count < 80 ? count : 80;
             for (int i = 1; i <= limit && hit == null; i++)
             {
-                object childObj = null;
-                int hrChild = -1;
-                try { hrChild = acc.get_accChild(i, out childObj); } catch (Exception) { }
-                IAcc childAcc = childObj as IAcc;
+                object child = null;
+                try { child = acc.get_accChild(i); } catch (Exception) { }
+                Accessibility.IAccessible childAcc = child as Accessibility.IAccessible;
                 if (childAcc != null)
                 {
                     string name = SafeAccName(childAcc, 0);
@@ -633,7 +597,7 @@ namespace ZLag
                     if (AccMatches(name, network)) { hit = MakeAccHit(childAcc, 0, name); return; }
                     if (depth < 3) { SearchAcc(childAcc, network, depth + 1, names, ref hit, ref visited); }
                 }
-                else if (hrChild == 0 || childObj == null)
+                else
                 {
                     string name = SafeAccName(acc, i);
                     if (names.Count < 14) { names.Add("'" + name + "'"); }
@@ -682,18 +646,34 @@ namespace ZLag
                 candidates.Add(trayWnd);
                 foreach (IntPtr hwnd in candidates)
                 {
-                    object ppv = null;
+                    Accessibility.IAccessible acc = null;
                     Guid iid = AccGuid;
-                    int hr = AccessibleObjectFromWindow(hwnd, -4, ref iid, ref ppv);   // OBJID_CLIENT
-                    IAcc acc = ppv as IAcc;
+                    int hr = AccessibleObjectFromWindow(hwnd, -4, ref iid, ref acc);   // OBJID_CLIENT
                     if (acc == null) { continue; }
+                    string selfName = SafeAccName(acc, 0);
+                    string role = "";
+                    try { object r = acc.get_accRole(0); role = r == null ? "" : r.ToString(); } catch (Exception) { }
+                    int childCount = -1;
+                    try { childCount = acc.accChildCount; } catch (Exception) { }
+                    string navInfo = "";
+                    if (childCount == 0)
+                    {
+                        try
+                        {
+                            object first = acc.accNavigate(2, 0);   // NAVDIR_FIRSTCHILD
+                            Accessibility.IAccessible firstAcc = first as Accessibility.IAccessible;
+                            navInfo = " nav1=" + (firstAcc != null ? "'" + SafeAccName(firstAcc, 0) + "'" : (first == null ? "null" : first.ToString()));
+                        }
+                        catch (Exception e) { navInfo = " nav1err=" + e.Message; }
+                    }
                     List<string> names = new List<string>();
                     AccHit hit = null;
                     int visited = 0;
                     SearchAcc(acc, network, 0, names, ref hit, ref visited);
                     string seen = string.Join(" ", names.ToArray());
-                    if (seen.Length > 320) { seen = seen.Substring(0, 320); }
-                    LogTray(which + ": acc " + AccWindowClass(hwnd) + " hr=" + hr + " visited=" + visited
+                    if (seen.Length > 300) { seen = seen.Substring(0, 300); }
+                    LogTray(which + ": acc " + AccWindowClass(hwnd) + " hr=" + hr + " self='" + selfName + "' role=" + role
+                        + " kids=" + childCount + navInfo + " visited=" + visited
                         + " hit=" + (hit == null ? "-" : "'" + hit.Name + "'") + " names=[" + seen + "]");
                     if (hit == null) { continue; }
                     if (right)
@@ -705,10 +685,16 @@ namespace ZLag
                         }
                         continue;
                     }
-                    int hrDo = -1;
-                    try { hrDo = hit.Acc.accDoDefaultAction(hit.Var); } catch (Exception) { }
-                    LogTray(which + ": accDoDefault hr=" + hrDo + " name='" + hit.Name + "'");
-                    if (hrDo == 0) { return true; }
+                    try
+                    {
+                        hit.Acc.accDoDefaultAction(hit.Var);
+                        LogTray(which + ": accDoDefault ok name='" + hit.Name + "'");
+                        return true;
+                    }
+                    catch (Exception e)
+                    {
+                        LogTray(which + ": accDoDefault err " + e.Message + " name='" + hit.Name + "'");
+                    }
                     if (hit.HasRect && PostButtonClick(hwnd, hit.X + hit.W / 2, hit.Y + hit.H / 2, false))
                     {
                         LogTray(which + ": acc fallback click posted name='" + hit.Name + "'");
