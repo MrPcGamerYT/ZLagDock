@@ -281,6 +281,7 @@ namespace ZLag
                 // all), so show it first; the dock holds it up until
                 // the flyout/menu it opens has been dismissed.
                 Taskbar.Show();
+                LogTray(which + ": taskbar shown vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
                 // Find the button from the desktop root: starting at
                 // the taskbar HWND alone misses the tray buttons (the
                 // tree does not cross into the taskbar's child fragments
@@ -747,7 +748,7 @@ namespace ZLag
                         }
                         continue;
                     }
-                    string hitInfo = which + ": acc hit rect=" + (hit.HasRect ? (hit.W + "x" + hit.H + "@" + hit.X + "," + hit.Y) : "none")
+                    string hitInfo = which + ": acc hit trayvis=" + Native.IsWindowVisible(trayWnd) + " trayrect=" + TrayRectText(trayWnd) + " rect=" + (hit.HasRect ? (hit.W + "x" + hit.H + "@" + hit.X + "," + hit.Y) : "none")
                         + " simple=" + (hit.Var is int) + " screen=" + System.Windows.Forms.Screen.PrimaryScreen.Bounds.Width + "x" + System.Windows.Forms.Screen.PrimaryScreen.Bounds.Height;
                     if (hit.HasRect)
                     {
@@ -821,6 +822,17 @@ namespace ZLag
                 return (element.Current.Name ?? "") + "@" + (int)r.Left + "," + (int)r.Top;
             }
             catch (Exception) { return element.GetHashCode().ToString(); }
+        }
+
+        private static string TrayRectText(IntPtr w)
+        {
+            try
+            {
+                Native.Rect r;
+                if (Native.GetWindowRect(w, out r)) { return (r.Right - r.Left) + "x" + (r.Bottom - r.Top) + "@" + r.Left + "," + r.Top; }
+            }
+            catch (Exception) { }
+            return "?";
         }
 
         private static void LogTray(string text)

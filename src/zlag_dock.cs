@@ -154,7 +154,16 @@ namespace ZLag
         {
             Others(true);
             IntPtr w = Window;
-            if (w != IntPtr.Zero) { Native.ShowWindow(w, 5); SetAutoHide(false); }
+            if (w != IntPtr.Zero)
+            {
+                Native.ShowWindow(w, 5);   // SW_SHOW
+                SetAutoHide(false);        // ABS_ALWAYSONTOP
+                // ABM_SETSTATE is processed asynchronously by Explorer,
+                // and a just-shown auto-hide taskbar can linger as a 2px
+                // sliver (its tray buttons then have no live tree and
+                // clicks land on the desktop). Force it topmost/shown.
+                Native.SetWindowPos(w, new IntPtr(-1), 0, 0, 0, 0, 0x13);   // TOPMOST, NOMOVE|NOSIZE|SHOWWINDOW
+            }
         }
     }
 
