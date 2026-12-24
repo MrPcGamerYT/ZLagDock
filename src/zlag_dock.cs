@@ -384,7 +384,10 @@ namespace ZLag
         private int hover = -1, dockWidth;
         private bool hidden, covered, menuOpen;
         private readonly bool alwaysHide = Settings.Get("alwayshide", 0) == 1;
-        private readonly bool showTray = Settings.Get("showtray", 1) == 1, showStatus = Settings.Get("showstatus", 1) == 1;
+        private readonly bool showTray = Settings.Get("showtray", 1) == 1, showStatus = Settings.Get("showstatus", 1) == 1,
+                              showClock = Settings.Get("showclock", 1) == 1;
+        private readonly bool animateZoom = Settings.Get("hoverzoom", 1) == 1;
+        private readonly int bgAlpha = Math.Max(60, Math.Min(255, Settings.Get("bgalpha", 165)));
         private readonly System.Windows.Forms.Timer edge = new System.Windows.Forms.Timer();
         private readonly System.Windows.Forms.Timer zoomTimer = new System.Windows.Forms.Timer();
         private int zoomSlot = -1;              // slot the zoom animation is sized for
@@ -552,7 +555,7 @@ namespace ZLag
 
         private void Draw()
         {
-            int icon = S(40), gap = S(12), pad = S(12), height = S(62), lift = S(14), clockWidth = S(78);
+            int icon = S(40), gap = S(12), pad = S(12), height = S(62), lift = S(14), clockWidth = showClock ? S(78) : 0;
             // Tray icons are 16px by nature, so they are drawn a little
             // smaller than app icons -- but only a little: at 20 units they
             // looked lost and uneven next to the 40-unit app icons.
@@ -560,7 +563,7 @@ namespace ZLag
             List<TrayIcon> trayIcons = host != null && showTray ? host.Visible() : new List<TrayIcon>();
             int trayWidth = trayIcons.Count * (small + smallGap);
             dockWidth = pad * 2 + (apps.Count + 1) * (icon + gap) + S(14) + trayWidth + statusWidth + smallGap
-                        + gap + clockWidth;
+                        + (showClock ? gap + clockWidth : 0);
             int width = dockWidth + S(20), fullHeight = height + lift;
             Rectangle screen = Screen.PrimaryScreen.Bounds;
             int left = screen.Left + (screen.Width - width) / 2, windowTop = screen.Bottom - fullHeight - S(6);
@@ -574,7 +577,7 @@ namespace ZLag
                     g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                     RectangleF body = new RectangleF(S(10), lift, dockWidth, height - S(2));
                     using (GraphicsPath path = Rounded(body, S(20)))
-                    using (SolidBrush fill = new SolidBrush(Color.FromArgb(165, 22, 10, 58)))
+                    using (SolidBrush fill = new SolidBrush(Color.FromArgb(bgAlpha, 22, 10, 58)))
                     using (LinearGradientBrush neon = new LinearGradientBrush(body, Color.FromArgb(0, 183, 255), Color.FromArgb(160, 80, 255), 0f))
                     using (Pen edge = new Pen(neon, 1.6f * scale))
                     {
@@ -653,19 +656,22 @@ namespace ZLag
                         }
                         x += statusWidth + smallGap;
                     }
-                    AddSlot("clock", new Rectangle(x, top, clockWidth, icon));
-                    using (Font time = new Font("Segoe UI Semibold", 11f * scale))
-                    using (Font date = new Font("Segoe UI", 8f * scale))
-                    using (StringFormat center = new StringFormat())
+                    if (showClock)
                     {
-                        center.Alignment = StringAlignment.Center;
-                        g.DrawString(DateTime.Now.ToShortTimeString(), time, Brushes.White, new RectangleF(x, top, clockWidth, S(22)), center);
-                        g.DrawString(DateTime.Now.ToShortDateString(), date, Brushes.Silver, new RectangleF(x, top + S(22), clockWidth, S(18)), center);
-                        if (notifications != null && notifications.Unread > 0)
+                        AddSlot("clock", new Rectangle(x, top, clockWidth, icon));
+                        using (Font time = new Font("Segoe UI Semibold", 11f * scale))
+                        using (Font date = new Font("Segoe UI", 8f * scale))
+                        using (StringFormat center = new StringFormat())
                         {
-                            using (SolidBrush dot = new SolidBrush(Color.FromArgb(0, 200, 255)))
+                            center.Alignment = StringAlignment.Center;
+                            g.DrawString(DateTime.Now.ToShortTimeString(), time, Brushes.White, new RectangleF(x, top, clockWidth, S(22)), center);
+                            g.DrawString(DateTime.Now.ToShortDateString(), date, Brushes.Silver, new RectangleF(x, top + S(22), clockWidth, S(18)), center);
+                            if (notifications != null && notifications.Unread > 0)
                             {
-                                g.FillEllipse(dot, x + clockWidth - S(8), top + S(4), S(8), S(8));
+                                using (SolidBrush dot = new SolidBrush(Color.FromArgb(0, 200, 255)))
+                                {
+                                    g.FillEllipse(dot, x + clockWidth - S(8), top + S(4), S(8), S(8));
+                                }
                             }
                         }
                     }
@@ -959,7 +965,7 @@ namespace ZLag
         // never change, so clicks always land where the layout file says.
         private void ZoomTick(object sender, EventArgs e)
         {
-            float target = hover >= 0 ? 1f : 0f;
+            float target = hover >= 0 && animateZoom ? 1f : 0f;
             if (hover >= 0 && zoomSlot != hover) { zoomSlot = hover; zoom = 0f; }
             if (zoom < target) { zoom = Math.Min(1f, zoom + 0.22f); }
             else if (zoom > target) { zoom = Math.Max(0f, zoom - 0.22f); }
@@ -977,7 +983,7 @@ namespace ZLag
             if (slot != hover)
             {
                 hover = slot;
-                if (slot >= 0) { zoomSlot = slot; zoom = 0f; zoomTimer.Start(); }
+                if (slot >= 0 && animateZoom) { zoomSlot = slot; zoom = 0f; zoomTimer.Start(); }
                 string text = slot < 0 ? "" : (slots[slot].Icon != null ? slots[slot].Icon.Tip
                               : (slots[slot].App != null ? slots[slot].App.Title
                               : (slots[slot].Kind == "status" ? "Network, volume and battery \u00B7 click for notifications \u00B7 scroll here for volume"

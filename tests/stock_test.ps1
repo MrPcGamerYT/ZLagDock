@@ -102,6 +102,19 @@ public static class ZT {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w, StringBuilder t, int m);
     public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(600); mouse_event(2,0,0,0,0); mouse_event(4,0,0,0,0); }
     public static void RightClick(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(600); mouse_event(8,0,0,0,0); mouse_event(16,0,0,0,0); }
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, P cb, IntPtr l);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr w, StringBuilder t, int m);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr w, uint m, IntPtr wp, IntPtr lp);
+    public static bool ClickButtonText(IntPtr parent, string text) {
+        bool done = false;
+        EnumChildWindows(parent, delegate(IntPtr h, IntPtr p) {
+            StringBuilder sb = new StringBuilder(128);
+            GetWindowText(h, sb, 128);
+            if (sb.ToString() == text) { SendMessage(h, 0x00F5, IntPtr.Zero, IntPtr.Zero); done = true; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return done;
+    }
     public static void Down(byte k) { keybd_event(k, 0, 0, IntPtr.Zero); }
     public static void Up(byte k) { keybd_event(k, 0, 2, IntPtr.Zero); }
     public static void Press(byte k) { Down(k); Up(k); }
@@ -752,9 +765,20 @@ try {
     $page.Refresh()
     $settingsOpen = -not $page.HasExited
     Save-Screen 'settings'
-    if ($settingsOpen) { $page.CloseMainWindow() | Out-Null; Start-Sleep -Seconds 1 }
+    # OK must save every setting (including the newer keys) and close.
+    $okClicked = $false
+    if ($settingsOpen) {
+        $settingsWindow = [ZT]::FindWindow($null, 'Z LAG Dock')
+        if ($settingsWindow -ne [IntPtr]::Zero) { $okClicked = [ZT]::ClickButtonText($settingsWindow, 'OK') }
+        Start-Sleep -Seconds 2
+    }
     if (-not $page.HasExited) { Stop-Process -Id $page.Id -Force -ErrorAction SilentlyContinue }
+    $savedKeys = @{}
+    $savedFile = Join-Path $env:APPDATA 'Z-LAG\settings.txt'
+    if (Test-Path $savedFile) { foreach ($line in Get-Content $savedFile) { if ($line -match '^([a-z]+)=') { $savedKeys[$Matches[1]] = $true } } }
+    $newKeysSaved = $okClicked -and $savedKeys.ContainsKey('showclock') -and $savedKeys.ContainsKey('hoverzoom') -and $savedKeys.ContainsKey('bgalpha')
     Record 'settingsPageOpens' $settingsOpen "pid=$($page.Id) exited=$($page.HasExited)"
+    Record 'settingsNewKeysSaved' $newKeysSaved "ok=$okClicked keys=$($savedKeys.Keys -join ',')"
 } catch {
     Record 'settingsPageOpens' $false "ERROR: $_"
 }
