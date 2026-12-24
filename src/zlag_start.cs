@@ -913,15 +913,36 @@ namespace ZLag
 
         private void WriteTest()
         {
-            if (!File.Exists(testFile)) { return; }
             StringBuilder lines = new StringBuilder();
             foreach (Spot spot in spots)
             {
                 lines.AppendLine(spot.Kind + "|" + (Left + spot.Area.X + spot.Area.Width / 2) + "|" + (Top + spot.Area.Y + spot.Area.Height / 2)
                                  + "|" + (spot.Entry != null ? spot.Entry.Name : ""));
             }
-            try { File.WriteAllText(testFile, "apps=" + apps.Count + " left=" + Left + " width=" + Width + " logo=" + (logo != null ? 1 : 0) + "\r\n" + lines); }
-            catch (IOException) { }
+            string text = "apps=" + apps.Count + " left=" + Left + " width=" + Width + " logo=" + (logo != null ? 1 : 0) + "\r\n" + lines;
+            // Written only where the test pre-created the file. In
+            // hosted mode Explorer's %TEMP% may differ from any
+            // reader's, so every plausible temp directory counts.
+            foreach (string dir in StartTempDirs())
+            {
+                try
+                {
+                    string path = Path.Combine(dir, "zlagdock-start.txt");
+                    if (File.Exists(path)) { File.WriteAllText(path, text); }
+                }
+                catch (Exception) { }
+            }
+        }
+
+        private static string[] StartTempDirs()
+        {
+            List<string> dirs = new List<string>();
+            try { dirs.Add(Path.GetTempPath()); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp")); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "Local", "Temp")); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp")); } catch (Exception) { }
+            try { dirs.Add(Environment.GetFolderPath(Environment.SpecialFolder.Windows)); } catch (Exception) { }
+            return dirs.ToArray();
         }
 
         // ---- input --------------------------------------------------------------

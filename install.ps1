@@ -48,6 +48,7 @@ if (Test-Path -LiteralPath $tool) {
     Start-Process -FilePath $tool -ArgumentList '--stop' -Wait
     Start-Sleep -Seconds 2
     Stop-Process -Name ZLagDock -Force -ErrorAction SilentlyContinue
+    Stop-Process -Name ZLagDockLoader -Force -ErrorAction SilentlyContinue   # hosted watchdog
     Start-Process -FilePath $tool -ArgumentList '--restore' -Wait
     & (Join-Path $PSScriptRoot 'dock_policy.ps1') -Remove
 }
@@ -93,7 +94,7 @@ if ($toolArguments) {
         # Part of Windows from the user's point of view: it starts at every
         # sign-in for every user, without elevation and with no time limit.
         if ($Hosted) {
-            $action = New-ScheduledTaskAction -Execute $loaderExe -Argument ('"' + $hostDll + '"')
+            $action = New-ScheduledTaskAction -Execute $loaderExe -Argument ('--watch "' + $hostDll + '"')
         } else {
             $action = New-ScheduledTaskAction -Execute $tool -Argument ($toolArguments -join ' ')
         }
@@ -140,6 +141,7 @@ if ($toolArguments) {
             'cd /d "%SystemRoot%"',
             'start "" /min cmd /c "ping -n 3 127.0.0.1 >nul & rd /s /q "%~dp0.""')
         if ($Hosted) {
+            $undoLines += 'taskkill /f /im ZLagDockLoader.exe >nul 2>&1'
             $undoLines += 'taskkill /f /im explorer.exe >nul 2>&1'
             $undoLines += 'timeout /t 2 /nobreak >nul'
             $undoLines += 'start explorer.exe'

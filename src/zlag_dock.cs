@@ -463,6 +463,7 @@ namespace ZLag
         private List<SwitchItem> switchItems;
         private int switcherStart = -1;
         private readonly string layoutFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zlagdock-layout.txt");
+        private string lastLayoutText = "";
         private readonly string pinFile = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Z-LAG\\dock-pins.txt");
         private readonly int taskbarCreated = Native.RegisterWindowMessage("TaskbarCreated");
@@ -817,6 +818,16 @@ namespace ZLag
                                  + (top + item.Area.Y + item.Area.Height / 2) + "|" + name);
             }
             string text = lines.ToString();
+            if (text == lastLayoutText)
+            {
+                // Unchanged since the last paint: skip six file writes.
+                // (The intact check keeps the test contract: if the
+                // file was truncated/deleted between polls, rewrite.)
+                bool intact = false;
+                try { intact = File.Exists(layoutFile) && new FileInfo(layoutFile).Length > 0; } catch (Exception) { }
+                if (intact) { return; }
+            }
+            lastLayoutText = text;
             try { File.WriteAllText(layoutFile, text); }
             catch (IOException) { }
             foreach (string dir in LayoutTempDirs())

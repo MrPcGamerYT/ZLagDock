@@ -369,12 +369,18 @@ internal static class Injector
 
     private static int Main(string[] args)
     {
+        bool watch = args.Length > 0 && args[0] == "--watch";
+        string dllPath = watch
+            ? (args.Length > 1 ? args[1] : DefaultDllPath())
+            : (args.Length > 0 ? args[0] : DefaultDllPath());
+        Log("loader start" + (watch ? " (watch)" : "") + " dll=" + dllPath);
+        if (watch)
+        {
+            WatchLoop(dllPath);
+            return 0;
+        }
         try
         {
-            string dllPath = args.Length > 0 ? args[0] : Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Z LAG\\Dock\\ZLagDockHost.dll");
-            Log("loader start dll=" + dllPath);
-
             Process explorer = null;
             for (int i = 0; i < 30 && explorer == null; i++)
             {
@@ -383,6 +389,52 @@ internal static class Injector
                 else { Thread.Sleep(1000); }
             }
             if (explorer == null) { Log("no explorer process"); return 2; }
+            return InjectOnce(dllPath, explorer);
+        }
+        catch (Exception e) { Log("ERR " + e); return 1; }
+    }
+
+    private static string DefaultDllPath()
+    {
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Z LAG\\Dock\\ZLagDockHost.dll");
+    }
+
+    // Watchdog: an Explorer restart (crash, shell refresh) kills the
+    // injected dock with the old process; re-inject into the new
+    // shell within a second or two instead of leaving the stock
+    // taskbar up until the next sign-in.
+    private static void WatchLoop(string dllPath)
+    {
+        int injectedPid = -1;
+        while (true)
+        {
+            try
+            {
+                Process target = null;
+                foreach (Process p in Process.GetProcessesByName("explorer"))
+                {
+                    if (target == null && p.Id != injectedPid) { target = p; }
+                    else { p.Dispose(); }
+                }
+                if (target == null) { Thread.Sleep(1000); continue; }
+                Log("watch: injecting into explorer pid " + target.Id);
+                int rc = InjectOnce(dllPath, target);
+                if (rc == 0) { injectedPid = target.Id; }
+                else { Thread.Sleep(2000); }
+                target.Dispose();
+            }
+            catch (Exception e)
+            {
+                Log("watch err " + e.Message);
+                Thread.Sleep(2000);
+            }
+        }
+    }
+
+    private static int InjectOnce(string dllPath, Process explorer)
+    {
+        try
+        {
             Log("explorer pid " + explorer.Id);
 
             IntPtr remoteBase = RemoteModuleBase(explorer, "ZLagDockHost.dll");
