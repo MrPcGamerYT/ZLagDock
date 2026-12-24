@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Automation;
 
 namespace ZLag
@@ -260,15 +261,31 @@ namespace ZLag
                 // the flyout/menu it opens has been dismissed.
                 Taskbar.Show();
                 AutomationElement taskbar = AutomationElement.FromHandle(tray);
-                AutomationElementCollection matches = taskbar.FindAll(
-                    TreeScope.Descendants,
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+                // Shown a moment ago, the taskbar's element tree may not
+                // be built yet (CI saw 0-3 buttons on the first query,
+                // the tray buttons only later): poll briefly until the
+                // network/volume button shows up.
                 List<AutomationElement> buttons = new List<AutomationElement>();
-                foreach (AutomationElement button in matches) { buttons.Add(button); }
-                AutomationElement chosen = PickSystemButton(buttons, network);
+                AutomationElement chosen = null;
+                int tries = 0;
+                while (chosen == null && tries < 12)
+                {
+                    tries++;
+                    try
+                    {
+                        AutomationElementCollection matches = taskbar.FindAll(
+                            TreeScope.Descendants,
+                            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+                        buttons.Clear();
+                        foreach (AutomationElement button in matches) { buttons.Add(button); }
+                    }
+                    catch (Exception) { }
+                    chosen = PickSystemButton(buttons, network);
+                    if (chosen == null) { Thread.Sleep(200); }
+                }
                 if (chosen == null)
                 {
-                    LogTray(which + ": no button among " + buttons.Count + " (" + ButtonNames(buttons) + ")");
+                    LogTray(which + ": no button after " + tries + " tries, last " + buttons.Count + " (" + ButtonNames(buttons) + ")");
                     return false;
                 }
                 string name = "";
@@ -295,11 +312,11 @@ namespace ZLag
                     IntPtr lp = new IntPtr(((local.Y & 0xFFFF) << 16) | (local.X & 0xFFFF));
                     Native.PostMessage(target, 0x204, IntPtr.Zero, lp);   // WM_RBUTTONDOWN
                     Native.PostMessage(target, 0x205, IntPtr.Zero, lp);   // WM_RBUTTONUP
-                    LogTray(which + ": right-click posted name='" + name + "' rect=" + rect.Width + "x" + rect.Height + "@" + rect.X + "," + rect.Y);
+                    LogTray(which + ": right-click posted tries=" + tries + " name='" + name + "' rect=" + rect.Width + "x" + rect.Height + "@" + rect.X + "," + rect.Y);
                     return true;
                 }
                 bool invoked = InvokeElement(chosen);
-                LogTray(which + ": invoke=" + invoked + " name='" + name + "' rect=" + rect.Width + "x" + rect.Height + "@" + rect.X + "," + rect.Y);
+                LogTray(which + ": invoke=" + invoked + " tries=" + tries + " name='" + name + "' rect=" + rect.Width + "x" + rect.Height + "@" + rect.X + "," + rect.Y);
                 return invoked;
             }
             catch (Exception e)
