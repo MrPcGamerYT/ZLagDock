@@ -10,6 +10,7 @@
 // same behaviour as the .exe supervisor, minus the separate
 // process. Uninstalling unregisters the band and restarts Explorer.
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -104,12 +105,20 @@ namespace ZLag
 
         internal static void Log(string text)
         {
-            try
+            // Explorer's environment may resolve %TEMP% somewhere the
+            // reader does not look, so write to every plausible temp
+            // directory that accepts the append.
+            string line = DateTime.Now.ToString("HH:mm:ss") + " " + text + "\r\n";
+            List<string> dirs = new List<string>();
+            try { dirs.Add(Path.GetTempPath()); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp")); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "Local", "Temp")); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp")); } catch (Exception) { }
+            foreach (string dir in dirs)
             {
-                File.AppendAllText(Path.Combine(Path.GetTempPath(), "zlagdock-hosted.log"),
-                    DateTime.Now.ToString("HH:mm:ss") + " " + text + "\r\n");
+                if (string.IsNullOrEmpty(dir)) { continue; }
+                try { File.AppendAllText(Path.Combine(dir, "zlagdock-hosted.log"), line); } catch (Exception) { }
             }
-            catch (Exception) { }
         }
 
         private static void Log(Exception e) { Log("ERR " + e); }

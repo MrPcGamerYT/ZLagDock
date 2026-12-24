@@ -124,6 +124,8 @@ internal static class Injector
         EmitImm64(code, 0x49, 0xB8, hostPtrAddr);                           // mov r8, &host
         EmitImm64(code, 0x48, 0xB8, clrCreateInstance);                     // mov rax, CLRCreateInstance
         Emit(code, 0xFF, 0xD0);                                             // call rax
+        EmitImm64(code, 0x49, 0xBA, returnValueAddr + 8);                   // mov r10,&hrCreate
+        Emit(code, 0x41, 0x89, 0x02);                                       // mov [r10],eax
         Emit(code, 0x85, 0xC0);                                             // test eax,eax
         int jsPos = code.Count;
         Emit(code, 0x78, 0x00);                                             // js done (rel8 patched below)
@@ -132,6 +134,8 @@ internal static class Injector
         Emit(code, 0x48, 0x8B, 0x01);                                       // mov rax,[rcx]
         Emit(code, 0x48, 0x8B, 0x40, 0x18);                                 // mov rax,[rax+18h] (Start)
         Emit(code, 0xFF, 0xD0);                                             // call rax
+        EmitImm64(code, 0x49, 0xBA, returnValueAddr + 12);                  // mov r10,&hrStart
+        Emit(code, 0x41, 0x89, 0x02);                                       // mov [r10],eax
         EmitImm64(code, 0x48, 0xB9, hostPtrAddr);                           // mov rcx,&host
         Emit(code, 0x48, 0x8B, 0x09);                                       // mov rcx,[rcx]
         Emit(code, 0x48, 0x8B, 0x01);                                       // mov rax,[rcx]
@@ -216,22 +220,32 @@ internal static class Injector
                         Log("stub write failed " + Marshal.GetLastWin32Error());
                         return 7;
                     }
+                    // Sentinel-fill the result slots so "never reached"
+                    // is distinguishable from a genuine 0/S_OK.
+                    byte[] sentinel = new byte[16];
+                    for (int i = 0; i < sentinel.Length; i++) { sentinel[i] = 0xFF; }
+                    IntPtr sentinelWritten;
+                    WriteProcessMemory(proc, new IntPtr(retAddr), sentinel, sentinel.Length, out sentinelWritten);
                     uint tid;
                     IntPtr thread = CreateRemoteThread(proc, IntPtr.Zero, UIntPtr.Zero, alloc, IntPtr.Zero, 0, out tid);
                     if (thread == IntPtr.Zero) { Log("remote thread failed " + Marshal.GetLastWin32Error()); return 8; }
                     bool done = WaitThread(thread, 60000);
                     CloseHandle(thread);
                     if (!done) { Log("remote thread timed out"); return 9; }
-                    byte[] retBytes = new byte[8];
+                    byte[] retBytes = new byte[16];
                     IntPtr read;
                     int runResult = -1;
                     int executeHr = 0;
-                    if (ReadProcessMemory(proc, new IntPtr(retAddr), retBytes, 8, out read) && read.ToInt64() == 8)
+                    int createHr = 0;
+                    int startHr = 0;
+                    if (ReadProcessMemory(proc, new IntPtr(retAddr), retBytes, 16, out read) && read.ToInt64() == 16)
                     {
                         runResult = BitConverter.ToInt32(retBytes, 0);
                         executeHr = BitConverter.ToInt32(retBytes, 4);
+                        createHr = BitConverter.ToInt32(retBytes, 8);
+                        startHr = BitConverter.ToInt32(retBytes, 12);
                     }
-                    Log("RunHost returned " + runResult + " hresult 0x" + executeHr.ToString("X8"));
+                    Log("RunHost returned " + runResult + " execHr 0x" + executeHr.ToString("X8") + " createHr 0x" + createHr.ToString("X8") + " startHr 0x" + startHr.ToString("X8"));
                     return runResult == 1 ? 0 : 10;
                 }
                 finally

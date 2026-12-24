@@ -241,8 +241,15 @@ try {
     }
     $noExe = -not (Get-Process ZLagDock -ErrorAction SilentlyContinue)
     $hostLog = ''
-    $hostLogFile = Join-Path $env:TEMP 'zlagdock-hosted.log'
-    if (Test-Path -LiteralPath $hostLogFile) { $hostLog = (Get-Content -LiteralPath $hostLogFile -Tail 6) -join ' / ' }
+    $logCandidates = @(
+        (Join-Path $env:TEMP 'zlagdock-hosted.log'),
+        (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp\zlagdock-hosted.log'),
+        (Join-Path $env:USERPROFILE 'AppData\Local\Temp\zlagdock-hosted.log'),
+        (Join-Path $env:SystemRoot 'Temp\zlagdock-hosted.log')
+    )
+    foreach ($candidate in $logCandidates) {
+        if (Test-Path -LiteralPath $candidate) { $hostLog = (Get-Content -LiteralPath $candidate -Tail 6) -join ' / '; break }
+    }
     $loaderLog = ''
     $loaderLogFile = Join-Path $env:TEMP 'zlagdock-loader.log'
     if (Test-Path -LiteralPath $loaderLogFile) { $loaderLog = (Get-Content -LiteralPath $loaderLogFile -Tail 6) -join ' / ' }
