@@ -1251,8 +1251,20 @@ namespace ZLag
                     Banners.SuppressGlobal();
                     Thread watcher = new Thread(delegate()
                     {
-                        try { while (!stop.WaitOne(25)) { Taskbar.Hide(); } }
-                        catch (ObjectDisposedException) { }   // stop handle disposed as we exit
+                        // Never die and never block: a failed tray lookup
+                        // is retried on the next turn, and the stop handle
+                        // being disposed during exit just ends the loop.
+                        // The main thread meanwhile owns the child process
+                        // lifecycle, so a stuck watcher could not wedge it.
+                        while (true)
+                        {
+                            bool stopped;
+                            try { stopped = stop.WaitOne(25); }
+                            catch (ObjectDisposedException) { return; }
+                            if (stopped) { return; }
+                            try { Taskbar.Hide(); }
+                            catch (Exception) { }
+                        }
                     });
                     watcher.IsBackground = true;
                     watcher.Name = "ZLagDockTaskbarWatch";
