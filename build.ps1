@@ -37,8 +37,13 @@ try {
         ('[assembly: AssemblyInformationalVersion("{0}")]' -f $informational)
     )
     $options = New-Object System.CodeDom.Compiler.CompilerParameters
-    foreach ($reference in 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Xml.dll', 'UIAutomationClient.dll', 'UIAutomationTypes.dll') {
+    foreach ($reference in 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Xml.dll') {
         [void]$options.ReferencedAssemblies.Add($reference)
+    }
+    # UI Automation lives beside the runtime; reference it by full path
+    # (a bare name does not always resolve through CodeDom).
+    foreach ($reference in 'UIAutomationClient.dll', 'UIAutomationTypes.dll') {
+        [void]$options.ReferencedAssemblies.Add((Join-Path ([System.Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) $reference))
     }
     $options.GenerateExecutable = $true
     $options.OutputAssembly = $Output
@@ -46,7 +51,7 @@ try {
     $sources = [string[]]@((Join-Path $PSScriptRoot 'src\zlag_dock.cs'), (Join-Path $PSScriptRoot 'src\zlag_tray.cs'), (Join-Path $PSScriptRoot 'src\zlag_notify.cs'), (Join-Path $PSScriptRoot 'src\zlag_start.cs'), (Join-Path $PSScriptRoot 'src\zlag_settings.cs'), (Join-Path $PSScriptRoot 'src\zlag_update.cs'), $versionFile)
     $result = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromFile($options, $sources)
     if ($result.Errors.HasErrors) {
-        throw (($result.Errors | ForEach-Object { '{0}({1}): {2}' -f (Split-Path -Leaf $_.FileName), $_.Line, $_.ErrorText }) -join "`n")
+        throw (($result.Errors | ForEach-Object { '{0}({1}): {2}' -f ($(if ($_.FileName) { Split-Path -Leaf $_.FileName } else { '<assembly>' })), $_.Line, $_.ErrorText }) -join "`n")
     }
 } finally {
     Remove-Item $versionFile -ErrorAction SilentlyContinue
