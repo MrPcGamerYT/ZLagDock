@@ -349,7 +349,8 @@ try {
     if (-not $hasEndpoint) {
         $zip = Join-Path $env:TEMP 'VBCABLE_Driver_Pack.zip'
         $dir = Join-Path $env:TEMP 'VBCABLE'
-        Invoke-WebRequest -Uri 'https://vb-audio.com/Cable/VBCABLE_Driver_Pack45.zip' -OutFile $zip -TimeoutSec 60 -ErrorAction Stop
+        & curl.exe -L --fail --retry 2 -o $zip 'https://vb-audio.com/Cable/VBCABLE_Driver_Pack45.zip'
+        Write-Host ("::notice title=virtualAudio::curl exit $LASTEXITCODE size=$((Get-Item $zip -ErrorAction SilentlyContinue).Length)")
         if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
         Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
         $setup = Get-ChildItem $dir -Recurse -Filter 'VBCABLE_Setup_x64.exe' | Select-Object -First 1

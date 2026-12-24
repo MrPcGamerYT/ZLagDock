@@ -333,6 +333,11 @@ namespace ZLag
                 Thread.Sleep(120);
                 Native.ShowWindow(tray, 5);   // SW_SHOW
                 Native.SetWindowPos(tray, new IntPtr(-1), 0, 0, 0, 0, 0x13);   // TOPMOST, NOMOVE|NOSIZE|SHOWWINDOW
+                // Activating the bar also nudges Explorer to realize
+                // the Windows 11 island content (in CI its UIA tree
+                // stays empty while the bar was only force-shown).
+                Native.SetForegroundWindow(tray);
+                Thread.Sleep(120);
                 LogTray(which + ": ensure state=" + before + "->" + AppBarState(tray) + " setRet=" + setRet
                     + " vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
                 if (!TrayFullyShown(tray))
