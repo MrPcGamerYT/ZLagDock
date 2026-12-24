@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/visual-test.yml
       - tests/stock_test.ps1
+      - tests/hosted_test.ps1
       - src/**
       - setup/**
       - build.ps1
