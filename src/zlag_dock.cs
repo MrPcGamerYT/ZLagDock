@@ -1249,7 +1249,7 @@ namespace ZLag
                 {
                     Taskbar.Hide();
                     Banners.SuppressGlobal();
-                    Thread watcher = new Thread(delegate
+                    Thread watcher = new Thread(delegate()
                     {
                         try { while (!stop.WaitOne(25)) { Taskbar.Hide(); } }
                         catch (ObjectDisposedException) { }   // stop handle disposed as we exit
