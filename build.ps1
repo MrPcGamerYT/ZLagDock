@@ -2,7 +2,7 @@
 # -Version stamps the real software version into the EXE (the release
 # workflow passes the version typed into its textbox here). Without
 # -Version it defaults to 6.0.0, the value compiled directly from src\zlag_version.cs in hand builds.
-param([string]$Output = (Join-Path $PSScriptRoot 'ZLagDock.exe'), [string]$Version = '')
+param([string]$Output = (Join-Path $PSScriptRoot 'ZLagDock.exe'), [string]$Version = '', [string]$HostedDll = '', [string]$LoaderExe = '')
 $ErrorActionPreference = 'Stop'
 
 function Normalize-Version {
@@ -52,6 +52,7 @@ try {
         (Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8'),
         (Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.7.2')
     )
+    $resolvedRefs = @()
     foreach ($reference in 'UIAutomationClient.dll', 'UIAutomationTypes.dll', 'WindowsBase.dll', 'Accessibility.dll') {
         $hit = $null
         foreach ($dir in $searchDirs) {
@@ -62,6 +63,7 @@ try {
         }
         if (-not $hit) { throw "$reference not found in any of: $($searchDirs -join '; ')" }
         [void]$options.ReferencedAssemblies.Add($hit)
+        $resolvedRefs += $hit
     }
     $options.GenerateExecutable = $true
     $options.OutputAssembly = $Output
@@ -70,6 +72,38 @@ try {
     $result = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromFile($options, $sources)
     if ($result.Errors.HasErrors) {
         throw (($result.Errors | ForEach-Object { '{0}({1}): {2}' -f ($(if ($_.FileName) { Split-Path -Leaf $_.FileName } else { '<assembly>' })), $_.Line, $_.ErrorText }) -join "`n")
+    }
+    # Hosted loader: a tiny one-shot exe that injects the CLR into
+    # Explorer and starts the dock there (see src/zlag_inject.cs).
+    if ($LoaderExe) {
+        $loaderOptions = New-Object System.CodeDom.Compiler.CompilerParameters
+        foreach ($reference in 'System.dll', 'System.Core.dll') {
+            [void]$loaderOptions.ReferencedAssemblies.Add($reference)
+        }
+        $loaderOptions.GenerateExecutable = $true
+        $loaderOptions.OutputAssembly = $LoaderExe
+        $loaderOptions.CompilerOptions = '/target:exe /optimize'
+        $loaderResult = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromFile($loaderOptions, (Join-Path $PSScriptRoot 'src\zlag_inject.cs'))
+        if ($loaderResult.Errors.HasErrors) {
+            throw (($loaderResult.Errors | ForEach-Object { '{0}({1}): {2}' -f ($(if ($_.FileName) { Split-Path -Leaf $_.FileName } else { '<assembly>' })), $_.Line, $_.ErrorText }) -join "`n")
+        }
+    }
+    # Hosted (in-explorer) build: the same sources plus the deskband
+    # class, compiled as a COM-visible library for regasm.
+    if ($HostedDll) {
+        $hostOptions = New-Object System.CodeDom.Compiler.CompilerParameters
+        foreach ($reference in 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Xml.dll') {
+            [void]$hostOptions.ReferencedAssemblies.Add($reference)
+        }
+        foreach ($reference in $resolvedRefs) { [void]$hostOptions.ReferencedAssemblies.Add($reference) }
+        $hostOptions.GenerateExecutable = $false
+        $hostOptions.OutputAssembly = $HostedDll
+        $hostOptions.CompilerOptions = '/target:library /optimize'
+        $hostSources = [string[]]@($sources + (Join-Path $PSScriptRoot 'src\zlag_band.cs'))
+        $hostResult = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromFile($hostOptions, $hostSources)
+        if ($hostResult.Errors.HasErrors) {
+            throw (($hostResult.Errors | ForEach-Object { '{0}({1}): {2}' -f ($(if ($_.FileName) { Split-Path -Leaf $_.FileName } else { '<assembly>' })), $_.Line, $_.ErrorText }) -join "`n")
+        }
     }
 } finally {
     Remove-Item $versionFile -ErrorAction SilentlyContinue

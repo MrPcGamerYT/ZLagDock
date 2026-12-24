@@ -1,0 +1,319 @@
+# Hosted test: the dock runs inside explorer.exe (deskband), not as
+# its own process. Installs with install.ps1 -Hosted, restarts
+# Explorer, then proves the in-process dock is alive (layout spots,
+# no ZLagDock process), the stock taskbar stays hidden, and a globe
+# press reaches the real network flyout anchored above the dock
+# icon. The speaker press is judged on delivery evidence when the
+# runner has no audio endpoint (Explorer opens no volume flyout
+# without a device), exactly as in stock_test.ps1.
+param(
+    [string]$OutDir = ''
+)
+$ErrorActionPreference = 'Continue'
+if ($env:GITHUB_ACTIONS -ne 'true') {
+    throw 'This test only runs on a GitHub Actions runner.'
+}
+$root = Split-Path -Parent $PSScriptRoot
+if (-not $OutDir) { $OutDir = Join-Path $root 'visual-output-hosted' }
+New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+$script:results = [ordered]@{}
+
+function Record {
+    param([string]$Name, [bool]$Pass, [string]$Detail = '')
+    $script:results[$Name] = '{0} {1}' -f ($(if ($Pass) { 'PASS' } else { 'FAIL' })), $Detail
+    Write-Host ('CHECK {0} = {1} {2}' -f $Name, $Pass, $Detail)
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $level = if ($Pass) { 'notice' } else { 'error' }
+        $flat = ($Detail -replace '\r?\n', '%0A')
+        if ($flat.Length -gt 1500) { $flat = $flat.Substring(0, 1500) }
+        Write-Host ("::{0} title={1}::{2}" -f $level, $Name, $flat)
+    }
+}
+
+function Complete-Test {
+    $lines = @('Z LAG Dock hosted test - build ' + [Environment]::OSVersion.Version.Build)
+    $failed = 0
+    foreach ($entry in $script:results.GetEnumerator()) {
+        $lines += '{0}: {1}' -f $entry.Key, $entry.Value
+        if ($entry.Value -like 'FAIL*') { $failed++ }
+    }
+    $lines | Set-Content (Join-Path $OutDir 'hosted-results.txt') -Encoding UTF8
+    $lines | ForEach-Object { Write-Host $_ }
+    try {
+        $logPath = Join-Path $env:TEMP 'zlagdock-hosted.log'
+        if (Test-Path $logPath) {
+            $logText = ((Get-Content $logPath -Tail 12) -join ' | ') -replace '\s+', ' '
+            if ($logText.Length -gt 1800) { $logText = $logText.Substring($logText.Length - 1800) }
+            Write-Host ("::notice title=hostedLog::$logText")
+        }
+    } catch { }
+    if ($failed -gt 0) { exit 1 }
+    exit 0
+}
+
+function Save-Screen {
+    param([string]$Name)
+    try {
+        $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $bitmap = New-Object Drawing.Bitmap $bounds.Width, $bounds.Height
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        $graphics.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size)
+        $codec = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+        $quality = New-Object Drawing.Imaging.EncoderParameters 1
+        $quality.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), ([long]70)
+        $bitmap.Save((Join-Path $OutDir "$Name.jpg"), $codec, $quality)
+        $graphics.Dispose(); $bitmap.Dispose()
+    } catch { Write-Host "screenshot $Name failed: $_" }
+}
+
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class ZT {
+    [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Ri, B; }
+    delegate bool P(IntPtr w, IntPtr p);
+    [DllImport("user32.dll")] static extern bool EnumWindows(P p, IntPtr l);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out int pid);
+    [DllImport("user32.dll", EntryPoint="GetWindowLongW")] static extern int Style(IntPtr w, int i);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out R r);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int c);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(int f, int x, int y, int d, int e);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, int f, IntPtr e);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr w, out int key, out byte alpha, out int flags);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w, StringBuilder t, int m);
+    public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(600); mouse_event(2,0,0,0,0); mouse_event(4,0,0,0,0); }
+    public static void RightClick(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(600); mouse_event(8,0,0,0,0); mouse_event(16,0,0,0,0); }
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, P cb, IntPtr l);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr w, StringBuilder t, int m);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr w, uint m, IntPtr wp, IntPtr lp);
+    public static bool ClickButtonText(IntPtr parent, string text) {
+        bool done = false;
+        EnumChildWindows(parent, delegate(IntPtr h, IntPtr p) {
+            StringBuilder sb = new StringBuilder(128);
+            GetWindowText(h, sb, 128);
+            if (sb.ToString() == text) { SendMessage(h, 0x00F5, IntPtr.Zero, IntPtr.Zero); done = true; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return done;
+    }
+    public static void Down(byte k) { keybd_event(k, 0, 0, IntPtr.Zero); }
+    public static void Up(byte k) { keybd_event(k, 0, 2, IntPtr.Zero); }
+    public static void Press(byte k) { Down(k); Up(k); }
+    public static IntPtr ExplorerTray() {
+        IntPtr w = IntPtr.Zero;
+        while ((w = FindWindowEx(IntPtr.Zero, w, "Shell_TrayWnd", null)) != IntPtr.Zero) {
+            if (FindWindowEx(w, IntPtr.Zero, "TrayNotifyWnd", null) != IntPtr.Zero) return w;
+        }
+        return IntPtr.Zero;
+    }
+    public static bool AnySecondaryVisible() {
+        IntPtr w = IntPtr.Zero;
+        while ((w = FindWindowEx(IntPtr.Zero, w, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
+            if (IsWindowVisible(w)) return true;
+        }
+        return false;
+    }
+    public static IntPtr Dock(int pid) {
+        IntPtr found = IntPtr.Zero;
+        IntPtr first = IntPtr.Zero;
+        int screenH = GetSystemMetrics(1);
+        int best = int.MaxValue;
+        EnumWindows(delegate(IntPtr w, IntPtr l) { int id; GetWindowThreadProcessId(w, out id);
+            if (id == pid && (Style(w, -20) & 0x80000) != 0) {
+                if (first == IntPtr.Zero) { first = w; }
+                R r; if (GetWindowRect(w, out r)) {
+                    int gap = screenH - r.B;
+                    int height = r.B - r.T;
+                    if (gap >= -2 && gap <= 12 && height > 20 && height < screenH / 3) {
+                        int score = Math.Abs(gap);
+                        if (score < best) { best = score; found = w; }
+                    }
+                }
+            }
+            return true; }, IntPtr.Zero);
+        return found != IntPtr.Zero ? found : first;
+    }
+    public static int VisibleWindows(int pid) {
+        int count = 0;
+        EnumWindows(delegate(IntPtr w, IntPtr l) { int id; GetWindowThreadProcessId(w, out id);
+            if (id == pid && IsWindowVisible(w)) { count++; }
+            return true; }, IntPtr.Zero);
+        return count;
+    }
+    public static int PanelWindows(int pid) {
+        int count = 0;
+        EnumWindows(delegate(IntPtr w, IntPtr l) { int id; GetWindowThreadProcessId(w, out id);
+            if (id == pid && IsWindowVisible(w) && (Style(w, -20) & 0x80000) == 0) {
+                R r; if (GetWindowRect(w, out r) && r.B - r.T >= 200) count++;
+            }
+            return true; }, IntPtr.Zero);
+        return count;
+    }
+    public static string WindowDump(int pid) {
+        StringBuilder sb = new StringBuilder();
+        EnumWindows(delegate(IntPtr w, IntPtr l) { int id; GetWindowThreadProcessId(w, out id);
+            if (id == pid && IsWindowVisible(w)) {
+                StringBuilder c = new StringBuilder(256); GetClassName(w, c, c.Capacity);
+                R r; int h = 0; if (GetWindowRect(w, out r)) h = r.B - r.T;
+                sb.Append(c.ToString()).Append(":h=").Append(h).Append(";");
+            }
+            return true; }, IntPtr.Zero);
+        return sb.ToString();
+    }
+    public static string Tallest(int pid) {
+        IntPtr best = IntPtr.Zero; int bestH = 85;
+        EnumWindows(delegate(IntPtr w, IntPtr l) { int id; GetWindowThreadProcessId(w, out id);
+            if (id == pid && IsWindowVisible(w)) {
+                R r; if (GetWindowRect(w, out r) && r.B - r.T > bestH) { bestH = r.B - r.T; best = w; }
+            }
+            return true; }, IntPtr.Zero);
+        if (best == IntPtr.Zero) return "";
+        R q; if (!GetWindowRect(best, out q)) return "";
+        return q.L + "," + q.T + "," + (q.Ri - q.L) + "," + (q.B - q.T);
+    }
+    public static int CabinetAlpha() {
+        int result = -1; bool found = false;
+        EnumWindows(delegate(IntPtr w, IntPtr l) {
+            if (!found && IsWindowVisible(w)) {
+                StringBuilder b = new StringBuilder(256); GetClassName(w, b, b.Capacity);
+                if (b.ToString() == "CabinetWClass") {
+                    found = true; int k, f; byte a;
+                    result = GetLayeredWindowAttributes(w, out k, out a, out f) ? a : 255;
+                    return false;
+                }
+            }
+            return true; }, IntPtr.Zero);
+        return result;
+    }
+    public static string ForegroundClass() {
+        StringBuilder b = new StringBuilder(256);
+        GetClassName(GetForegroundWindow(), b, b.Capacity);
+        return b.ToString();
+    }
+    public static int ForegroundPid() { int pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return pid; }
+}
+'@
+
+$layout = Join-Path $env:TEMP 'zlagdock-layout.txt'
+$layoutCandidates = @(
+    $layout,
+    (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp\zlagdock-layout.txt'),
+    (Join-Path $env:USERPROFILE 'AppData\Local\Temp\zlagdock-layout.txt'),
+    (Join-Path $env:SystemRoot 'Temp\zlagdock-layout.txt'),
+    (Join-Path $env:SystemRoot 'zlagdock-layout.txt')
+)
+function Get-Spot {
+    param([string]$Kind, [string]$Name)
+    # Explorer resolves %TEMP% its own way in hosted mode; the dock
+    # writes exactly one of these paths, so search them all and take
+    # the first file that actually contains the requested spot.
+    foreach ($candidate in $layoutCandidates) {
+        if (-not (Test-Path $candidate)) { continue }
+        foreach ($line in Get-Content $candidate) {
+            $part = $line.Split('|')
+            if ($part.Count -ge 4 -and $part[0] -eq $Kind -and (-not $Name -or $part[3] -eq $Name)) {
+                return @([int]$part[1], [int]$part[2])
+            }
+        }
+    }
+}
+
+function Shx-Windows {
+    $text = ''
+    foreach ($proc in (Get-Process ShellExperienceHost -ErrorAction SilentlyContinue)) { $text += [ZT]::WindowDump($proc.Id) + '|' }
+    $text
+}
+
+try {
+    foreach ($svc in 'AudioEndpointBuilder', 'Audiosrv') {
+        try { $s = Get-Service $svc -ErrorAction Stop; if ($s.Status -ne 'Running') { Start-Service $svc -ErrorAction SilentlyContinue } } catch { }
+    }
+    Start-Sleep -Seconds 2
+
+    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $run = Start-Process $ps -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'install.ps1'), '-Hosted' -Wait -PassThru
+    $dllThere = Test-Path (Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDockHost.dll')
+    $loaderThere = Test-Path (Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDockLoader.exe')
+    $taskThere = [bool](Get-ScheduledTask -TaskName 'Z-LAG Dock' -ErrorAction SilentlyContinue)
+    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $loaderThere -and $taskThere) "exit $($run.ExitCode) dll=$dllThere loader=$loaderThere task=$taskThere"
+    Start-Sleep -Seconds 5
+
+    Set-Content $layout ''
+    $spotNet = $null
+    foreach ($i in 1..25) {
+        $spotNet = Get-Spot 'net'
+        if ($spotNet) { break }
+        Start-Sleep -Seconds 2
+    }
+    $noExe = -not (Get-Process ZLagDock -ErrorAction SilentlyContinue)
+    $hostLog = ''
+    $logCandidates = @(
+        (Join-Path $env:TEMP 'zlagdock-hosted.log'),
+        (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp\zlagdock-hosted.log'),
+        (Join-Path $env:USERPROFILE 'AppData\Local\Temp\zlagdock-hosted.log'),
+        (Join-Path $env:SystemRoot 'Temp\zlagdock-hosted.log')
+    )
+    foreach ($candidate in $logCandidates) {
+        if (Test-Path -LiteralPath $candidate) { $hostLog = (Get-Content -LiteralPath $candidate -Tail 14) -join ' / '; break }
+    }
+    $layoutDump = ''
+    foreach ($candidate in $layoutCandidates) {
+        if (Test-Path -LiteralPath $candidate) {
+            $first = (Get-Content -LiteralPath $candidate -TotalCount 1) -join ''
+            $layoutDump += ('{0} len={1} [{2}] ' -f $candidate, (Get-Item -LiteralPath $candidate).Length, $first)
+        }
+    }
+    $loaderLog = ''
+    $loaderLogFile = Join-Path $env:TEMP 'zlagdock-loader.log'
+    if (Test-Path -LiteralPath $loaderLogFile) { $loaderLog = (Get-Content -LiteralPath $loaderLogFile -Tail 6) -join ' / ' }
+    Record 'hostedDockInExplorer' ([bool]$spotNet -and $noExe) "spotNet=[$($spotNet -join ',')] noDockExe=$noExe hostedLog=[$hostLog] loaderLog=[$loaderLog] layout=[$layoutDump]"
+    Save-Screen 'hosted-desktop'
+
+    Start-Sleep -Seconds 3
+    $trayHidden = -not [ZT]::IsWindowVisible([ZT]::ExplorerTray())
+    Record 'hostedTaskbarHidden' $trayHidden "trayVisible=$(-not $trayHidden)"
+
+    # Globe: real stock network surface, anchored above the dock icon.
+    [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+    $spot = Get-Spot 'net'
+    if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
+    $fgNet = [ZT]::ForegroundClass()
+    $shxNet = Shx-Windows
+    $netAnchored = $false; $netBottom = -1; $netCx = -1
+    if ($spot -and ($fgNet -match 'CoreWindow|ControlCenterWindow')) {
+        $fgNetH = [ZT]::GetForegroundWindow()
+        $netRect = [ZT+R]::new()
+        if ([ZT]::GetWindowRect($fgNetH, [ref]$netRect)) {
+            $netBottom = $netRect.B; $netCx = [int](($netRect.L + $netRect.Ri) / 2)
+            $netAnchored = ([Math]::Abs($netBottom - $spot[1]) -le 90) -and ([Math]::Abs($netCx - $spot[0]) -le 300)
+        }
+    }
+    $netStock = [bool]$spot -and $netAnchored -and ($fgNet -match 'CoreWindow|ControlCenterWindow' -or $shxNet -match 'CoreWindow|ControlCenterWindow')
+    Save-Screen 'hosted-netpanel'
+    [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+    [ZT]::Click(10, 10); Start-Sleep -Seconds 1
+
+    # Speaker: real flyout where a device exists; proven delivery on
+    # device-less runners (same rule as stock_test.ps1).
+    $spotV = Get-Spot 'vol'
+    if ($spotV) { [ZT]::Click($spotV[0], $spotV[1]); Start-Sleep -Seconds 3 }
+    $fgVol = [ZT]::ForegroundClass()
+    $shxVol = Shx-Windows
+    $trayLog = ''
+    $logFile = Join-Path $env:TEMP 'zlagdock-tray.log'
+    if (Test-Path -LiteralPath $logFile) { $trayLog = (Get-Content -LiteralPath $logFile -Tail 60) -join ' / ' }
+    $hasEndpoint = [bool](Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue)
+    $volDelivered = $trayLog -match 'volume: acc (real click|posted click)' -or $trayLog -match 'volume: accDoDefault ok' -or $trayLog -match 'volume: uia.*invoke=True'
+    $volStock = [bool]$spotV -and ($fgVol -match 'CoreWindow|ControlCenterWindow' -or $shxVol -match 'CoreWindow|ControlCenterWindow' -or (-not $hasEndpoint -and $volDelivered))
+    Save-Screen 'hosted-volpanel'
+    Record 'hostedGlobeSpeaker' ($netStock -and $volStock) "netStock=$netStock fgNet=$fgNet netAnchored=$netAnchored netBottom=$netBottom netCx=$netCx volStock=$volStock fgVol=$fgVol hasEndpoint=$hasEndpoint volDelivered=$volDelivered trayLog=[$trayLog]"
+} catch {
+    Record 'hostedGlobeSpeaker' $false "ERROR: $_"
+}
+Complete-Test

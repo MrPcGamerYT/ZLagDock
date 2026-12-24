@@ -1,9 +1,10 @@
 # Installs Z LAG Dock. Run as the signed-in user, elevated.
 #   .\install.ps1              dock and neon File Explorer
 #   .\install.ps1 -NoExplorer  dock only
+#   .\install.ps1 -Hosted      dock hosted inside explorer.exe (deskband, no dock process)
 #   .\install.ps1 -NoDock      neon File Explorer only
 #Requires -RunAsAdministrator
-param([switch]$NoDock, [switch]$NoExplorer)
+param([switch]$NoDock, [switch]$NoExplorer, [switch]$Hosted)
 $ErrorActionPreference = 'Continue'
 
 function Set-ThemeValue {
@@ -25,6 +26,16 @@ $startMenu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'
 $toolLink = Join-Path $startMenu 'Z LAG Dock.lnk'
 $undoLink = Join-Path $startMenu 'Remove Z LAG Dock.lnk'
 $taskName = 'Z-LAG Dock'
+# Hosted mode: a scheduled-task loader injects the dock into the
+# running explorer.exe (StartAllBack-style), so the dock lives
+# in-process with Explorer rather than as its own process.
+$bandGuid = '{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}'
+$bandKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\DeskBands'
+$ssoKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects'
+$bhoKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Browser Helper Objects'
+$hostDll = Join-Path $toolDir 'ZLagDockHost.dll'
+$loaderExe = Join-Path $toolDir 'ZLagDockLoader.exe'
+$regasm = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\RegAsm.exe'
 $appKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ZLagDock'   # older builds
 # Built into Control Panel, not listed as an app.
 $panelId = '{6F0B7C2E-3A44-4E0B-9C7D-5A1C0E8B2F31}'
@@ -41,6 +52,20 @@ if (Test-Path -LiteralPath $tool) {
     & (Join-Path $PSScriptRoot 'dock_policy.ps1') -Remove
 }
 Remove-Item -LiteralPath $toolLink, $undoLink -Force -ErrorAction SilentlyContinue
+# Unregister a previously hosted band (and restart Explorer so its
+# copy of the DLL unloads) before the folder is replaced.
+$wasHosted = (Get-ItemPropertyValue -LiteralPath $bandKey -Name $bandGuid -ErrorAction SilentlyContinue) -ne $null
+if (Test-Path -LiteralPath $hostDll) { & $regasm /u /nologo $hostDll 2>$null | Out-Null }
+Remove-ItemProperty -LiteralPath $bandKey -Name $bandGuid -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "$ssoKey\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "$bhoKey\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "HKLM:\SOFTWARE\Classes\CLSID\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
+if ($wasHosted) {
+    Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 3
+    Start-Process explorer.exe
+    Start-Sleep -Seconds 3
+}
 Remove-Item -LiteralPath $toolDir -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $appKey, $panelClass, $panelItem -Recurse -Force -ErrorAction SilentlyContinue
 Remove-ItemProperty -LiteralPath $ZLagKey -Name 'FxInstalled' -ErrorAction SilentlyContinue
@@ -57,6 +82,7 @@ if ($toolArguments) {
         # A release ships the program ready built; from source it is compiled here.
         $prebuilt = Join-Path $PSScriptRoot 'ZLagDock.exe'
         if (Test-Path -LiteralPath $prebuilt) { Copy-Item -LiteralPath $prebuilt -Destination $tool -Force }
+        elseif ($Hosted) { & (Join-Path $PSScriptRoot 'build.ps1') -Output $tool -HostedDll $hostDll }
         else { & (Join-Path $PSScriptRoot 'build.ps1') -Output $tool }
         Copy-Item -LiteralPath (Join-Path $assets 'zlogo.png'), (Join-Path $assets 'folder.ico') -Destination $toolDir -Force
         if ($fxExplorer) {
@@ -66,7 +92,11 @@ if ($toolArguments) {
 
         # Part of Windows from the user's point of view: it starts at every
         # sign-in for every user, without elevation and with no time limit.
-        $action = New-ScheduledTaskAction -Execute $tool -Argument ($toolArguments -join ' ')
+        if ($Hosted) {
+            $action = New-ScheduledTaskAction -Execute $loaderExe -Argument ('"' + $hostDll + '"')
+        } else {
+            $action = New-ScheduledTaskAction -Execute $tool -Argument ($toolArguments -join ' ')
+        }
         $trigger = New-ScheduledTaskTrigger -AtLogOn
         $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
         # Highest priority and run-as-soon-as-missed: the dock must start
@@ -78,8 +108,21 @@ if ($toolArguments) {
         Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal `
             -Settings $settings -Force -ErrorAction Stop | Out-Null
 
+        if ($Hosted) {
+            # The loader injects the dock into the running Explorer;
+            # no COM registration (or Explorer restart) is needed.
+            $prebuiltDll = Join-Path $PSScriptRoot 'ZLagDockHost.dll'
+            if (Test-Path -LiteralPath $prebuiltDll) { Copy-Item -LiteralPath $prebuiltDll -Destination $hostDll -Force }
+            $prebuiltLoader = Join-Path $PSScriptRoot 'ZLagDockLoader.exe'
+            if (Test-Path -LiteralPath $prebuiltLoader) { Copy-Item -LiteralPath $prebuiltLoader -Destination $loaderExe -Force }
+            if (-not (Test-Path -LiteralPath $hostDll) -or -not (Test-Path -LiteralPath $loaderExe)) {
+                & (Join-Path $PSScriptRoot 'build.ps1') -Output $tool -HostedDll $hostDll -LoaderExe $loaderExe
+            }
+            Set-ThemeValue $ZLagKey 'Hosted' 1
+        }
+
         $undo = Join-Path $toolDir 'Remove Z LAG Dock.cmd'
-        Set-Content -LiteralPath $undo -Encoding Ascii -Value @(
+        $undoLines = @(
             '@echo off',
             'fltmc >nul 2>&1 || (powershell -NoProfile -Command "Start-Process -Verb RunAs -FilePath ''%~f0''" & exit /b)',
             ('schtasks /delete /tn "' + $taskName + '" /f >nul 2>&1'),
@@ -96,6 +139,12 @@ if ($toolArguments) {
             'timeout /t 3 >nul 2>&1',
             'cd /d "%SystemRoot%"',
             'start "" /min cmd /c "ping -n 3 127.0.0.1 >nul & rd /s /q "%~dp0.""')
+        if ($Hosted) {
+            $undoLines += 'taskkill /f /im explorer.exe >nul 2>&1'
+            $undoLines += 'timeout /t 2 /nobreak >nul'
+            $undoLines += 'start explorer.exe'
+        }
+        Set-Content -LiteralPath $undo -Encoding Ascii -Value $undoLines
 
         Set-ThemeValue $panelClass '(default)' 'Z LAG Dock' 'String'
         Set-ThemeValue $panelClass 'InfoTip' 'Taskbar, Start menu, notifications and File Explorer look' 'String'
@@ -106,7 +155,7 @@ if ($toolArguments) {
         Set-ThemeValue $ZLagKey 'FxInstalled' 1
         if ($fxTaskbar) { & (Join-Path $PSScriptRoot 'dock_policy.ps1') }
 
-        Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue   # no sign-out needed
+        Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue   # no sign-out needed; in hosted mode the loader injects into the running Explorer
     } catch {
         Write-Output ('[Z-LAG] Z LAG Dock was not installed: ' + $_.Exception.Message)
         exit 1

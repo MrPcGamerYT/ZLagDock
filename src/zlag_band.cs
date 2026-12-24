@@ -1,0 +1,359 @@
+// Z LAG Dock, hosted inside explorer.exe (StartAllBack-style).
+//
+// Compiled (with the rest of the dock sources) into ZLagDockHost.dll
+// and loaded into explorer.exe by the one-shot ZLagDockLoader
+// (src/zlag_inject.cs), which runs HostEntry.RunHost there; the
+// COM deskband registration is kept as an alternative host. The
+// dock then runs in-process: the band's window is detached from the
+// taskbar frame and shown as our own top-level dock, the stock
+// taskbar is hidden, and a watcher thread keeps it hidden -- the
+// same behaviour as the .exe supervisor, minus the separate
+// process. Uninstalling unregisters the band and restarts Explorer.
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace ZLag
+{
+    [ComImport, Guid("00000114-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IOleWindowZ
+    {
+        [PreserveSig] int GetWindow(out IntPtr phwnd);
+    }
+
+    [ComImport, Guid("BDB57FF1-30CE-11D2-85F8-00C04FC2A8E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IDockingWindowZ : IOleWindowZ
+    {
+        [PreserveSig] int ContextSensitiveHelp([MarshalAs(UnmanagedType.Bool)] bool fEnterMode);
+        [PreserveSig] int ShowDW([MarshalAs(UnmanagedType.Bool)] bool fShow);
+        [PreserveSig] int ResizeBorderDW(ref RectZ prc, [MarshalAs(UnmanagedType.IUnknown)] object puiObject, [MarshalAs(UnmanagedType.Bool)] bool bReserved);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RectZ { public int Left, Top, Right, Bottom; }
+
+    [ComImport, Guid("EB0FE172-1A80-11D2-A55E-00C04FD72B00"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IDeskBandZ : IDockingWindowZ
+    {
+        [PreserveSig] int GetBandInfo(uint dwBandID, uint dwViewMode, ref DeskBandInfoZ pdbi);
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 8)]
+    public struct DeskBandInfoZ
+    {
+        public uint dwMask;
+        public int MinX, MinY, MaxX, MaxY, IntegralX, IntegralY, GrowX, GrowY;
+        public uint dwStateMask;
+        public uint wID;
+        public IntPtr pszTitle;
+    }
+
+    [ComImport, Guid("0000010C-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IPersistZ
+    {
+        [PreserveSig] int GetClassID(out Guid pClassID);
+    }
+
+    [ComImport, Guid("00000109-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IPersistStreamZ : IPersistZ
+    {
+        [PreserveSig] int IsDirty();
+        [PreserveSig] int Load(IntPtr pStm);
+        [PreserveSig] int Save(IntPtr pStm, [MarshalAs(UnmanagedType.Bool)] bool fClearDirty);
+        [PreserveSig] int GetSizeMax(out long pcbSize);
+    }
+
+    [ComImport, Guid("FC4801A3-2BA9-11CF-A229-00AA003D02F1"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IObjectWithSiteZ
+    {
+        [PreserveSig] int SetSite([MarshalAs(UnmanagedType.IUnknown)] object pUnkSite);
+        [PreserveSig] int GetSite(ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppvSite);
+    }
+
+    [ComVisible(true)]
+    [Guid("7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F")]
+    [ClassInterface(ClassInterfaceType.None)]
+    [ProgId("ZLagDock.DeskBand")]
+    public sealed class DeskBand : IDeskBandZ, IPersistStreamZ, IObjectWithSiteZ
+    {
+        private const int S_OK = 0;
+        private const int S_FALSE = 1;
+        private const int E_NOINTERFACE = unchecked((int)0x80004002);
+
+        private static readonly Guid BandGuid = new Guid("7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F");
+        private static readonly object Gate = new object();
+        private static bool started;
+        private static Dock dock;
+        private static IntPtr site;
+
+        [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr w);
+        [DllImport("user32.dll")] private static extern IntPtr SetParent(IntPtr w, IntPtr parent);
+        [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+        public DeskBand()
+        {
+            // Whichever shell host creates us first -- deskband,
+            // shell service object, or browser helper object --
+            // starts the dock. Explorer creates all of these on its
+            // main thread while the shell starts.
+            StartDock();
+        }
+
+        internal static void Log(string text)
+        {
+            // Explorer's environment may resolve %TEMP% somewhere the
+            // reader does not look, so write to every plausible temp
+            // directory that accepts the append.
+            string line = DateTime.Now.ToString("HH:mm:ss") + " " + text + "\r\n";
+            List<string> dirs = new List<string>(TempDirs());
+            foreach (string dir in dirs)
+            {
+                if (string.IsNullOrEmpty(dir)) { continue; }
+                try { File.AppendAllText(Path.Combine(dir, "zlagdock-hosted.log"), line); } catch (Exception) { }
+            }
+        }
+
+        private static void Log(Exception e) { Log("ERR " + e); }
+
+        internal static string[] TempDirs()
+        {
+            List<string> dirs = new List<string>();
+            try { dirs.Add(Path.GetTempPath()); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp")); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "Local", "Temp")); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp")); } catch (Exception) { }
+            try { dirs.Add(Environment.GetFolderPath(Environment.SpecialFolder.Windows)); } catch (Exception) { }
+            return dirs.ToArray();
+        }
+
+        private static void LogTrayState(string when)
+        {
+            try
+            {
+                IntPtr w = Taskbar.Window;
+                Native.Rect r;
+                string rect = Native.GetWindowRect(w, out r) ? (r.Left + "," + r.Top + "-" + r.Right + "," + r.Bottom) : "?";
+                Log("tray " + when + " hwnd=0x" + w.ToInt64().ToString("X") +
+                    " visible=" + (w != IntPtr.Zero && Native.IsWindowVisible(w)) + " rect=" + rect);
+            }
+            catch (Exception e) { Log("tray state err " + e.Message); }
+        }
+
+        // Runs once, on Explorer's main thread (the band is created
+        // there): hide the stock taskbar, keep it hidden from a
+        // watcher thread, and open the dock exactly as the .exe
+        // child does. No Application.Run -- Explorer's own message
+        // loop pumps our timers and windows.
+        internal static void StartDock()
+        {
+            lock (Gate)
+            {
+                if (started) { return; }
+                started = true;
+            }
+            try
+            {
+                Log("hosted start (pid " + System.Diagnostics.Process.GetCurrentProcess().Id + ")");
+                // The dock only writes its layout file if it already
+                // exists (the exe-mode test pre-creates it). In hosted
+                // mode nobody does, and Explorer's %TEMP% resolution may
+                // differ from any reader's, so create it everywhere.
+                foreach (string dir in TempDirs())
+                {
+                    try { File.WriteAllText(Path.Combine(dir, "zlagdock-layout.txt"), ""); } catch (Exception) { }
+                }
+                Taskbar.Hide();
+                LogTrayState("after first hide");
+                Banners.SuppressGlobal();
+                ManualResetEvent stop = new ManualResetEvent(false);
+                bool watchErrLogged = false;
+                int watchIterations = 0;
+                bool? lastTrayVisible = null;
+                Thread watcher = new Thread(delegate()
+                {
+                    while (true)
+                    {
+                        bool stopped;
+                        try { stopped = stop.WaitOne(25); }
+                        catch (ObjectDisposedException) { return; }
+                        if (stopped) { return; }
+                        watchIterations++;
+                        try { if (Taskbar.HeldActive) { Taskbar.ShowLight(); } else { Taskbar.Hide(); } }
+                        catch (Exception e)
+                        {
+                            if (!watchErrLogged) { watchErrLogged = true; Log("watcher err " + e); }
+                        }
+                        try
+                        {
+                            IntPtr tw = Taskbar.Window;
+                            bool vis = tw != IntPtr.Zero && Native.IsWindowVisible(tw);
+                            if (lastTrayVisible != null && vis != lastTrayVisible.Value)
+                            {
+                                Log("tray transition visible=" + vis + " held=" + Taskbar.HeldActive +
+                                    " cursor=" + System.Windows.Forms.Cursor.Position.X + "," + System.Windows.Forms.Cursor.Position.Y);
+                            }
+                            lastTrayVisible = vis;
+                        }
+                        catch (Exception) { }
+                        if (watchIterations == 80) { LogTrayState("watcher ~2s"); }
+                        if (watchIterations == 200)
+                        {
+                            foreach (string dir in TempDirs())
+                            {
+                                try
+                                {
+                                    FileInfo fi = new FileInfo(Path.Combine(dir, "zlagdock-layout.txt"));
+                                    string kinds = "";
+                                    if (fi.Exists && fi.Length > 0)
+                                    {
+                                        List<string> found = new List<string>();
+                                        using (StreamReader reader = fi.OpenText())
+                                        {
+                                            string line;
+                                            while ((line = reader.ReadLine()) != null)
+                                            {
+                                                string[] parts = line.Split('|');
+                                                if (parts.Length > 0) { found.Add(parts[0]); }
+                                            }
+                                        }
+                                        kinds = string.Join(",", found.ToArray());
+                                    }
+                                    Log("layout cand " + dir + " exists=" + fi.Exists + " len=" + (fi.Exists ? fi.Length : -1) + " kinds=[" + kinds + "]");
+                                }
+                                catch (Exception) { }
+                            }
+                        }
+                    }
+                });
+                watcher.IsBackground = true;
+                watcher.Name = "ZLagDockTaskbarWatch";
+                watcher.Start();
+
+                dock = new Dock();
+                dock.Open();
+                System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+                timer.Interval = 500;
+                timer.Tick += delegate
+                {
+                    try { dock.Tick(); }
+                    catch (Exception e) { Log(e); }
+                };
+                timer.Start();
+                Log("hosted dock open");
+            }
+            catch (Exception e) { Log(e); }
+        }
+
+        // The band window must be our own top-level dock, not a child
+        // of the taskbar frame (which we hide). Re-assert that every
+        // time Explorer touches the band.
+        private static void DetachTopLevel()
+        {
+            try
+            {
+                if (dock == null || !dock.IsHandleCreated) { return; }
+                if (GetParent(dock.Handle) != IntPtr.Zero) { SetParent(dock.Handle, IntPtr.Zero); }
+                SetWindowPos(dock.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13);   // TOPMOST, NOMOVE|NOSIZE|NOACTIVATE
+            }
+            catch (Exception e) { Log(e); }
+        }
+
+        public int GetWindow(out IntPtr phwnd)
+        {
+            StartDock();
+            DetachTopLevel();
+            phwnd = dock != null && dock.IsHandleCreated ? dock.Handle : IntPtr.Zero;
+            return phwnd == IntPtr.Zero ? E_NOINTERFACE : S_OK;
+        }
+
+        public int ContextSensitiveHelp(bool fEnterMode) { return S_OK; }
+
+        public int ShowDW(bool fShow)
+        {
+            StartDock();
+            DetachTopLevel();
+            return S_OK;
+        }
+
+        public int ResizeBorderDW(ref RectZ prc, object puiObject, bool bReserved) { return S_OK; }
+
+        public int GetBandInfo(uint dwBandID, uint dwViewMode, ref DeskBandInfoZ pdbi)
+        {
+            pdbi.dwMask = 0x1 | 0x2 | 0x4;   // DBIM_MINSIZE | DBIM_MAXSIZE | DBIM_INTEGRALSIZE
+            pdbi.MinX = 360; pdbi.MinY = 44;
+            pdbi.MaxX = 4000; pdbi.MaxY = 240;
+            pdbi.IntegralX = 1; pdbi.IntegralY = 1;
+            pdbi.GrowX = 1; pdbi.GrowY = 1;
+            pdbi.dwStateMask = 0;
+            pdbi.wID = dwBandID;
+            pdbi.pszTitle = IntPtr.Zero;
+            return S_OK;
+        }
+
+        public int GetClassID(out Guid pClassID)
+        {
+            pClassID = BandGuid;
+            return S_OK;
+        }
+
+        public int IsDirty() { return S_FALSE; }
+        public int Load(IntPtr pStm) { return S_OK; }
+        public int Save(IntPtr pStm, bool fClearDirty) { return S_OK; }
+
+        public int GetSizeMax(out long pcbSize)
+        {
+            pcbSize = 0;
+            return S_OK;
+        }
+
+        public int SetSite(object pUnkSite)
+        {
+            site = pUnkSite == null ? IntPtr.Zero : Marshal.GetIUnknownForObject(pUnkSite);
+            return S_OK;
+        }
+
+        public int GetSite(ref Guid riid, out object ppvSite)
+        {
+            ppvSite = null;
+            return E_NOINTERFACE;
+        }
+    }
+    // Entry point for the injected loader: starts the dock on its
+    // own STA thread inside Explorer (with its own message pump),
+    // sharing DeskBand.StartDock with the COM hosts.
+    public static class HostEntry
+    {
+        public static int RunHost(string argument)
+        {
+            DeskBand.Log("RunHost entered: " + argument);
+            try
+            {
+                Thread thread = new Thread(HostThread);
+                thread.SetApartmentState(ApartmentState.STA);
+                thread.Name = "ZLagDockHost";
+                thread.Start();
+                return 1;
+            }
+            catch (Exception e)
+            {
+                DeskBand.Log("RunHost err " + e);
+                return 0;
+            }
+        }
+
+        private static void HostThread()
+        {
+            try
+            {
+                DeskBand.StartDock();
+                Application.Run();
+            }
+            catch (Exception e) { DeskBand.Log("HostThread err " + e); }
+        }
+    }
+
+}
