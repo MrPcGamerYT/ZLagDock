@@ -369,6 +369,7 @@ namespace ZLag
         private readonly List<Item> slots = new List<Item>();
         private readonly ToolTip tip = new ToolTip();
         private TrayHost host;
+        private TrayOverflow overflow;
         private Notifications notifications;
         private StartMenu start;         // Windows 10 only
         private WinKeyHook winKey;
@@ -558,14 +559,13 @@ namespace ZLag
         private void Draw()
         {
             int icon = S(40), gap = S(12), pad = S(12), height = S(62), lift = S(14), clockWidth = showClock ? S(78) : 0;
-            // Tray icons are 16px by nature, so they are drawn smaller
-            // than app icons and always visible in one row -- no overflow
-            // arrow to hover-expand (that flickered in practice: icons
-            // popped in and out around the pointer). Small but present.
-            int small = S(22), smallGap = S(8), statusWidth = showStatus ? S(46) : 0;
+            // Tray icons live behind the ^ overflow button (Windows 11
+            // style); clicking it opens the TrayOverflow panel above the
+            // dock with every icon in a big slot (see zlag_tray.cs).
+            int small = S(26), smallGap = S(8), statusWidth = showStatus ? S(46) : 0;
             List<TrayIcon> trayIcons = host != null && showTray ? host.Visible() : new List<TrayIcon>();
-            int trayWidth = trayIcons.Count * (small + smallGap);
-            dockWidth = pad * 2 + (apps.Count + 1) * (icon + gap) + S(14) + trayWidth + statusWidth + smallGap
+            int trayArea = trayIcons.Count > 0 ? small + smallGap : 0;
+            dockWidth = pad * 2 + (apps.Count + 1) * (icon + gap) + S(14) + trayArea + statusWidth + smallGap
                         + (showClock ? gap + clockWidth : 0);
             int width = dockWidth + S(20), fullHeight = height + lift;
             Rectangle screen = Screen.PrimaryScreen.Bounds;
@@ -630,21 +630,21 @@ namespace ZLag
                         }
                     }
 
-                    // Notification-area icons of running apps, all shown
-                    // in one small row. Their clicks and right-clicks are
-                    // the apps' own, forwarded exactly like the stock tray
-                    // (see host.Click) -- e.g. Discord's real Exit menu.
-                    foreach (TrayIcon trayIcon in trayIcons)
+                    // The ^ overflow button: all tray icons gather here;
+                    // clicking it opens their panel above the dock, where
+                    // every icon keeps its real click/right-click behaviour
+                    // (forwarded to the owning app, like Discord's Exit).
+                    if (trayIcons.Count > 0)
                     {
-                        Item item = AddSlot("tray", new Rectangle(x, top + (icon - small) / 2, small, small));
-                        item.Icon = trayIcon;
-                        Rectangle draw = item.Area;
-                        if (slots.Count - 1 == zoomSlot && zoom > 0f)
+                        Item chevron = AddSlot("traybutton", new Rectangle(x, top + (icon - small) / 2, small, small));
+                        float chevronZoom = slots.Count - 1 == zoomSlot ? shownZoom : 0f;
+                        using (Font glyphs = new Font("Segoe MDL2 Assets", (10.5f + 2.5f * chevronZoom) * scale))
+                        using (StringFormat middle = new StringFormat())
                         {
-                            int grow = (int)Math.Round(S(4) * shownZoom);
-                            draw = Rectangle.Inflate(item.Area, grow, grow);
+                            middle.Alignment = StringAlignment.Center;
+                            middle.LineAlignment = StringAlignment.Center;
+                            g.DrawString("\uE70E", glyphs, chevronZoom > 0f ? Brushes.White : Brushes.Gainsboro, chevron.Area, middle);
                         }
-                        g.DrawImage(trayIcon.Image, draw);
                         x += small + smallGap;
                     }
 
@@ -754,6 +754,7 @@ namespace ZLag
         {
             zoomTimer.Stop();
             if (uninstalling) { Taskbar.Show(); }
+            if (overflow != null) { overflow.Hide(); overflow.Dispose(); overflow = null; }
             if (host != null) { host.Dispose(); host = null; }
             if (notifications != null) { notifications.Dispose(); notifications = null; }
             UseOwnStart(false);
@@ -842,7 +843,11 @@ namespace ZLag
             // the dock waits below it until the pointer reaches the bottom edge.
             covered = (alwaysHide || MaximizedApp()) && !Wanted();
             SetHidden(covered);
-            if (covered) { return; }
+            if (covered)
+            {
+                if (overflow != null && overflow.Visible) { overflow.Hide(); }
+                return;
+            }
             RaiseDock();
             if (IsHandleCreated)
             {
@@ -859,6 +864,7 @@ namespace ZLag
             if (host != null) { host.Visible(); state.Append(host.Changes); }
             if (notifications != null) { state.Append('n').Append(notifications.Changes); }
             if (state.ToString() != signature) { signature = state.ToString(); Draw(); }
+            if (overflow != null && overflow.Visible) { overflow.RefreshIcons(); }
         }
 
         // ---- window switcher: ours instead of Task View / Alt+Tab ------------
@@ -1179,7 +1185,14 @@ namespace ZLag
             int slot = SlotAt(e.Location);
             if (slot < 0) { return; }
             Item item = slots[slot];
-            if (item.Kind == "tray")
+            if (item.Kind != "traybutton" && overflow != null && overflow.Visible) { overflow.Hide(); }
+            if (item.Kind == "traybutton")
+            {
+                if (overflow == null) { overflow = new TrayOverflow(host, scale); }
+                Point centre = PointToScreen(new Point(item.Area.X + item.Area.Width / 2, item.Area.Y));
+                overflow.Toggle(centre, PointToScreen(new Point(0, 0)).Y);
+            }
+            else if (item.Kind == "tray")
             {
                 if (host != null) { host.Click(item.Icon, e.Button == MouseButtons.Right, Cursor.Position); }
             }

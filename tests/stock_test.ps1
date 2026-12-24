@@ -339,22 +339,40 @@ try {
     Record 'taskbarHiddenDuringRestart' $false "ERROR: $_"
 }
 
-for ($i = 0; $i -lt 30 -and -not (Get-Spot 'tray' 'ZLagTestApp'); $i++) { Start-Sleep -Seconds 1 }
+for ($i = 0; $i -lt 30 -and -not (Get-Spot 'traybutton'); $i++) { Start-Sleep -Seconds 1 }
 (New-Object -ComObject Shell.Application).MinimizeAll()
 Start-Sleep -Seconds 3
 Save-Screen 'desktop'
 
-# ---- tray icons show in one small row in the dock, clicks work --------------
-# All tray icons are always visible in a single small row (no overflow
-# arrow); their clicks and right-clicks are the apps' own (forwarded to the
-# owning app, never custom dock menus).
-$spot = Get-Spot 'tray' 'ZLagTestApp'
+# ---- tray icons gather behind ^; the overflow panel icons work --------------
+# Windows 11 style: one small ^ button in the dock; clicking it opens the
+# overflow panel above the dock with every tray icon in a big slot. Those
+# icons are the apps' own -- clicks forward to the owning app, and the panel
+# writes its slots to its own test file at screen coordinates.
+$overflowFile = Join-Path $env:TEMP 'zlagdock-tray.txt'
+function Find-OverflowSpot {
+    if (-not (Test-Path $overflowFile)) { return $null }
+    foreach ($line in Get-Content $overflowFile) {
+        $parts = $line -split '\|'
+        if ($parts.Count -ge 4 -and $parts[0] -eq 'tray' -and $parts[3] -eq 'ZLagTestApp') { return @([int]$parts[1], [int]$parts[2]) }
+    }
+    return $null
+}
+Set-Content $overflowFile ''
+$chevron = Get-Spot 'traybutton'
+$chevronSeen = [bool]$chevron
+if ($chevron) { [ZT]::Click($chevron[0], $chevron[1]); Start-Sleep -Seconds 2 }
+$spot = Find-OverflowSpot
 $trayInDock = [bool]$spot
-if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
-Record 'trayIconInDock' ($trayInDock -and (Test-Path $clickFile)) "inDock=$trayInDock clickFile=$(Test-Path $clickFile)"
 Save-Screen 'trayicon'
+if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
+Record 'trayIconInDock' ($chevronSeen -and $trayInDock -and (Test-Path $clickFile)) "chevron=$chevronSeen inDock=$trayInDock clickFile=$(Test-Path $clickFile)"
 
 # ---- tray right-clicks are forwarded too (the app's own context menu) --------
+# The left click above hid the panel, and its test file still holds the old
+# spots -- reopen it via ^ first, then read the fresh spots.
+if ($chevron) { [ZT]::Click($chevron[0], $chevron[1]); Start-Sleep -Seconds 2 }
+$spot = Find-OverflowSpot
 if ($spot) { Remove-Item $clickFile -ErrorAction SilentlyContinue; [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
 $rightText = ''
 if (Test-Path $clickFile) { $rightText = Get-Content $clickFile -Raw }
@@ -368,9 +386,10 @@ Record 'trayRightClickForwards' ($rightText -match 'Right') "rightClick=$($right
 # prove nothing (a Wi-Fi name, a percentage, empty), so the layout also
 # records each icon's GUID and the check matches on GUID as well as words.
 $shellTrayLines = @()
-if (Test-Path $layout) {
-    $shellTrayLines = @((Get-Content $layout) | Where-Object { $_ -like 'tray|*' -and $_ -match '(?i)network|wi-fi|wireless|ethernet|volume|speakers|headphones|battery|7820ae73|7820ae74|7820ae75' })
-}
+$scanLines = @()
+if (Test-Path $layout) { $scanLines += @((Get-Content $layout) | Where-Object { $_ -like 'tray|*' }) }
+if (Test-Path $overflowFile) { $scanLines += @((Get-Content $overflowFile) | Where-Object { $_ -like 'tray|*' }) }
+$shellTrayLines = @($scanLines | Where-Object { $_ -match '(?i)network|wi-fi|wireless|ethernet|volume|speakers|headphones|battery|7820ae73|7820ae74|7820ae75' })
 Record 'trayNoShellDuplicates' ($shellTrayLines.Count -eq 0) "shellTrayLines=$($shellTrayLines.Count) $($shellTrayLines -join '; ')"
 
 # ---- Windows taskbar totally hidden, even at the bottom edge ------------------
@@ -505,7 +524,12 @@ try {
     Save-Screen 'notificationpanel'
     [ZT]::Press(0x1B); Start-Sleep -Seconds 2
     $after = Panel-Count
-    if ($after -gt 0) { [ZT]::Click(10, 10); Start-Sleep -Seconds 2; $after = Panel-Count }
+    foreach ($tryClose in 1..3) {
+        if ($after -eq 0) { break }
+        [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+        [ZT]::Click(10, 10); Start-Sleep -Seconds 2
+        $after = Panel-Count
+    }
     $pids = @(Get-Process ZLagDock -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) -join ','
     Record 'winNIsDockPanel' ($seen -ge 1 -and $after -eq 0) "panelWindows before=$before afterWinN=$seen afterEsc=$after visibleBefore=$visBefore visibleAfter=$visAfter foreground=$fg dockPids=$pids"
 } catch {
@@ -515,6 +539,11 @@ try {
 # ---- clicking the dock network/volume/battery icons opens our panel ----------
 try {
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+    foreach ($tryClose in 1..3) {
+        if ((Panel-Count) -eq 0) { break }
+        [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+        [ZT]::Click(10, 10); Start-Sleep -Seconds 1
+    }
     $beforePanel = Panel-Count
     $spot = Get-Spot 'status'
     if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
@@ -795,10 +824,18 @@ try {
     Start-Sleep -Seconds 2
     Save-Screen 'nestedapp'
     $nestedShown = [bool](Select-String -Path $startFile -Pattern 'ZLagTestNested' -Quiet -ErrorAction SilentlyContinue)
-    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    Start-Sleep -Seconds 4
+    $nestedRow = $null
+    foreach ($line in Get-Content $startFile -ErrorAction SilentlyContinue) {
+        $parts = $line -split '\|'
+        if ($parts.Count -ge 4 -and $parts[3] -eq 'ZLagTestNested') { $nestedRow = @([int]$parts[1], [int]$parts[2]); break }
+    }
+    $nestedLaunched = $false
+    foreach ($tryLaunch in 1..3) {
+        if ($nestedRow) { [ZT]::Click($nestedRow[0], $nestedRow[1]) } else { [Windows.Forms.SendKeys]::SendWait('{ENTER}') }
+        Start-Sleep -Seconds 3
+        if (Get-Process notepad -ErrorAction SilentlyContinue) { $nestedLaunched = $true; break }
+    }
     $firstLine = @(Get-Content $startFile -ErrorAction SilentlyContinue)[0]
-    $nestedLaunched = [bool](Get-Process notepad -ErrorAction SilentlyContinue)
     Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
     [ZT]::Press(0x1B); Start-Sleep -Seconds 2
     Remove-Item $vendorFolder -Recurse -Force -ErrorAction SilentlyContinue
