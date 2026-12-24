@@ -611,7 +611,11 @@ namespace ZLag
 
         private void OnFocusRetryTick(object sender, EventArgs e)
         {
-            if (!Visible || search.Focused || ++focusTries > 6) { focusRetry.Stop(); return; }
+            // Focused alone is not enough: Focus() on a still-inactive form
+            // can report focused while the form never became foreground
+            // (CI caught the menu visible but inactive, foreground stuck
+            // on the desktop). Keep retrying until we really are active.
+            if (!Visible || (search.Focused && ActiveForm == this) || ++focusTries > 12) { focusRetry.Stop(); return; }
             FocusSearch();
         }
 

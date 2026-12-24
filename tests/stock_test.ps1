@@ -261,6 +261,18 @@ function Visible-Count {
     $total
 }
 
+function Close-DockPopups {
+    # Escape only reaches the panel/Start while it is the active window;
+    # one shown under the foreground lock can linger inactive. Clicking
+    # the desktop activates something else, which closes it on deactivate.
+    for ($i = 0; $i -lt 5 -and ((Panel-Count) -gt 0 -or (Visible-Count) -gt 1); $i++) {
+        [ZT]::Press(0x1B); Start-Sleep -Milliseconds 400
+        if ((Panel-Count) -eq 0 -and (Visible-Count) -le 1) { break }
+        [ZT]::Click([int]([ZT]::GetSystemMetrics(0) / 2), [int]([ZT]::GetSystemMetrics(1) / 6))
+        Start-Sleep -Milliseconds 600
+    }
+}
+
 function Dock-Windows {
     $text = ''
     foreach ($proc in (Get-Process ZLagDock -ErrorAction SilentlyContinue)) { $text += [ZT]::WindowDump($proc.Id) + '|' }
@@ -593,6 +605,7 @@ try {
 try {
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     $dumpEntry = Dock-Windows
+    Close-DockPopups
 
     # Win+A: quick settings / action centre is our panel now
     [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Down(0x41); [ZT]::Up(0x41); [ZT]::Up(0x5B)
@@ -601,6 +614,7 @@ try {
     [ZT]::Press(0x1B); Start-Sleep -Seconds 2
 
     # Win+S: search is our Start menu, not the stock Search panel
+    Close-DockPopups
     $visBefore = Visible-Count
     [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Down(0x53); [ZT]::Up(0x53); [ZT]::Up(0x5B)
     $fgS = [ZT]::ForegroundClass()
@@ -628,6 +642,7 @@ try {
 
     # Win+Tab held: our switcher shows (Task View does not); releasing Win opens
     # the selected window and closes the switcher
+    Close-DockPopups
     $visBefore = Visible-Count
     [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Down(0x09)
     $tabShown = $false
@@ -641,6 +656,7 @@ try {
     $tabClosed = (Visible-Count) -le $visBefore
 
     # Alt+Tab held: the same switcher replaces the Windows one
+    Close-DockPopups
     $visBefore = Visible-Count
     [ZT]::Down(0x12); Start-Sleep -Milliseconds 200; [ZT]::Down(0x09)
     $altShown = $false
