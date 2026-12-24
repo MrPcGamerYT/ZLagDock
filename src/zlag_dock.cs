@@ -1323,13 +1323,20 @@ namespace ZLag
                 // Windows 11's volume surface is Quick Settings, which
                 // Win+A opens natively. Synthesize it marked as ours so
                 // our own Win+A interception (dock panel) leaves it
-                // alone -- the hook ignores marked events.
+                // alone -- the hook ignores marked events. Pace the
+                // chord (an instantaneous down/up can be missed by the
+                // shell hotkey) and verify before claiming success.
                 IntPtr ours = WinKeyHook.Ours;
                 Native.keybd_event(0x5B, 0, 1, ours);
+                Thread.Sleep(60);
                 Native.keybd_event(0x41, 0, 0, IntPtr.Zero);
+                Thread.Sleep(60);
                 Native.keybd_event(0x41, 0, 2, IntPtr.Zero);
+                Thread.Sleep(60);
                 Native.keybd_event(0x5B, 0, 2 | 1, ours);
-                return;
+                Thread.Sleep(600);
+                string fgWinA = Native.ClassOf(Native.GetForegroundWindow());
+                if (fgWinA == "Windows.UI.Core.CoreWindow" || fgWinA == "ControlCenterWindow") { return; }
             }
             if (host != null && host.ClickToolbarButton(guid, right)) { return; }
             if (host != null && host.ClickByGuid(guid, right, Cursor.Position)) { return; }

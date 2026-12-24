@@ -340,6 +340,28 @@ try {
     $audioDevs = @(Get-PnpDevice -Class Media -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FriendlyName)=$($_.Status)" }) -join '; '
     Write-Host ("::notice title=audioDevices::endpoints=[$endpoints] media=[$audioDevs]")
 } catch { }
+# A device-less VM has no speaker flyout to open (Explorer just shows
+# the "No Audio Output Device" balloon), so give it a virtual cable
+# endpoint the way a desktop would have speakers. Best effort only:
+# any failure leaves the original device-less behaviour untouched.
+try {
+    $hasEndpoint = [bool](Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue)
+    if (-not $hasEndpoint) {
+        $zip = Join-Path $env:TEMP 'VBCABLE_Driver_Pack.zip'
+        $dir = Join-Path $env:TEMP 'VBCABLE'
+        Invoke-WebRequest -Uri 'https://vb-audio.com/Cable/VBCABLE_Driver_Pack45.zip' -OutFile $zip -TimeoutSec 60 -ErrorAction Stop
+        if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+        Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+        $setup = Get-ChildItem $dir -Recurse -Filter 'VBCABLE_Setup_x64.exe' | Select-Object -First 1
+        if ($setup) {
+            $proc = Start-Process $setup.FullName -ArgumentList '-i', '-h' -PassThru -ErrorAction Stop
+            if ($proc.WaitForExit(120000)) { Write-Host ("::notice title=virtualAudio::installer exit $($proc.ExitCode)") }
+            Start-Sleep -Seconds 5
+            $endpoints2 = @(Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FriendlyName)=$($_.Status)" }) -join '; '
+            Write-Host ("::notice title=virtualAudio::endpoints=[$endpoints2]")
+        }
+    }
+} catch { Write-Host ("::notice title=virtualAudio::ERROR $_") }
 
 # Dock layout spots (the dock writes them once the test creates the file).
 $layout = Join-Path $env:TEMP 'zlagdock-layout.txt'
