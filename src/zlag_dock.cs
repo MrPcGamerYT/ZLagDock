@@ -392,6 +392,9 @@ namespace ZLag
         private readonly System.Windows.Forms.Timer zoomTimer = new System.Windows.Forms.Timer();
         private int zoomSlot = -1;              // slot the zoom animation is sized for
         private float zoom;                     // 0 = resting size, 1 = fully zoomed
+        private int zoomLastTick;               // TickCount of the last zoom frame
+        private bool zoomAnimating;             // true between first and final zoom frame
+        private bool trayExpanded;              // tray icons gathered behind the chevron until hovered
 
         public Dock()
         {
@@ -562,11 +565,17 @@ namespace ZLag
             int small = S(26), smallGap = S(8), statusWidth = showStatus ? S(46) : 0;
             List<TrayIcon> trayIcons = host != null && showTray ? host.Visible() : new List<TrayIcon>();
             int trayWidth = trayIcons.Count * (small + smallGap);
-            dockWidth = pad * 2 + (apps.Count + 1) * (icon + gap) + S(14) + trayWidth + statusWidth + smallGap
+            // All tray icons gather behind one small chevron button (like
+            // the stock overflow arrow); hovering it expands the dock to
+            // show every icon, and moving away gathers them again.
+            bool showTrayIcons = trayExpanded && trayIcons.Count > 0;
+            int trayArea = trayIcons.Count == 0 ? 0 : showTrayIcons ? trayWidth : small + smallGap;
+            dockWidth = pad * 2 + (apps.Count + 1) * (icon + gap) + S(14) + trayArea + statusWidth + smallGap
                         + (showClock ? gap + clockWidth : 0);
             int width = dockWidth + S(20), fullHeight = height + lift;
             Rectangle screen = Screen.PrimaryScreen.Bounds;
             int left = screen.Left + (screen.Width - width) / 2, windowTop = screen.Bottom - fullHeight - S(6);
+            float shownZoom = 1f - (1f - zoom) * (1f - zoom);   // ease-out
 
             using (Bitmap canvas = new Bitmap(width, fullHeight, PixelFormat.Format32bppArgb))
             {
@@ -597,7 +606,7 @@ namespace ZLag
                         // 0 -> 1 over a few frames instead of jumping.
                         if (i == zoomSlot && zoom > 0f)
                         {
-                            int grow = (int)Math.Round(S(6) * zoom);
+                            int grow = (int)Math.Round(S(6) * shownZoom);
                             draw = Rectangle.Inflate(item.Area, grow, grow);
                         }
                         if (i == 0)
@@ -626,15 +635,32 @@ namespace ZLag
                         }
                     }
 
-                    // Notification-area icons of running apps.
-                    foreach (TrayIcon trayIcon in trayIcons)
+                    // Notification-area icons of running apps: gathered
+                    // behind the chevron until hovered (see trayArea).
+                    // Expanded icons keep their real behaviour -- clicks
+                    // and right-clicks forward to the owning app exactly
+                    // like the stock tray (see host.Click).
+                    if (trayIcons.Count > 0 && !showTrayIcons)
+                    {
+                        Item chevron = AddSlot("traybutton", new Rectangle(x, top + (icon - small) / 2, small, small));
+                        float chevronZoom = slots.Count - 1 == zoomSlot ? shownZoom : 0f;
+                        using (Font glyphs = new Font("Segoe MDL2 Assets", (10.5f + 2.5f * chevronZoom) * scale))
+                        using (StringFormat middle = new StringFormat())
+                        {
+                            middle.Alignment = StringAlignment.Center;
+                            middle.LineAlignment = StringAlignment.Center;
+                            g.DrawString("\uE70E", glyphs, chevronZoom > 0f ? Brushes.White : Brushes.Gainsboro, chevron.Area, middle);
+                        }
+                        x += small + smallGap;
+                    }
+                    foreach (TrayIcon trayIcon in showTrayIcons ? trayIcons : new List<TrayIcon>())
                     {
                         Item item = AddSlot("tray", new Rectangle(x, top + (icon - small) / 2, small, small));
                         item.Icon = trayIcon;
                         Rectangle draw = item.Area;
                         if (slots.Count - 1 == zoomSlot && zoom > 0f)
                         {
-                            int grow = (int)Math.Round(S(4) * zoom);
+                            int grow = (int)Math.Round(S(4) * shownZoom);
                             draw = Rectangle.Inflate(item.Area, grow, grow);
                         }
                         g.DrawImage(trayIcon.Image, draw);
@@ -646,7 +672,7 @@ namespace ZLag
                     if (showStatus)
                     {
                         Item status = AddSlot("status", new Rectangle(x, top, statusWidth, icon));
-                        float statusZoom = slots.Count - 1 == zoomSlot ? zoom : 0f;
+                        float statusZoom = slots.Count - 1 == zoomSlot ? shownZoom : 0f;
                         using (Font glyphs = new Font("Segoe MDL2 Assets", (10.5f + 2.5f * statusZoom) * scale))
                         using (StringFormat middle = new StringFormat())
                         {
@@ -676,9 +702,13 @@ namespace ZLag
                         }
                     }
                 }
-                WriteLayout(left, windowTop);
+                // During a zoom animation only the pixels move: skipping
+                // the layout write and the topmost re-assert per frame
+                // keeps the frames on schedule (they run again on the
+                // final frame, when zoomAnimating goes false).
+                if (!zoomAnimating) { WriteLayout(left, windowTop); }
                 Push(canvas, left, windowTop);
-                RaiseDock();
+                if (!zoomAnimating) { RaiseDock(); }
             }
         }
 
@@ -966,13 +996,26 @@ namespace ZLag
         private void ZoomTick(object sender, EventArgs e)
         {
             float target = hover >= 0 && animateZoom ? 1f : 0f;
-            if (hover >= 0 && zoomSlot != hover) { zoomSlot = hover; zoom = 0f; }
-            if (zoom < target) { zoom = Math.Min(1f, zoom + 0.22f); }
-            else if (zoom > target) { zoom = Math.Max(0f, zoom - 0.22f); }
+            // Keep the current zoom when the pointer moves to a neighbouring
+            // icon: restarting from 0 made the animation look like two
+            // disconnected jumps instead of one motion.
+            if (hover >= 0 && zoomSlot != hover) { zoomSlot = hover; }
+            // Advance by real elapsed time (~90 ms end to end), not by a
+            // fixed step per timer tick: fixed steps bunch into visible
+            // half-size jumps whenever a frame lands late.
+            int now = Environment.TickCount;
+            int delta = zoomLastTick == 0 ? 16 : now - zoomLastTick;
+            zoomLastTick = now;
+            if (delta < 0) { delta = 0; }
+            float step = delta / 90f;
+            if (zoom < target) { zoom = Math.Min(target, zoom + step); }
+            else if (zoom > target) { zoom = Math.Max(target, zoom - step); }
+            zoomAnimating = zoom != target;
             Draw();
-            if (zoom == target)
+            if (!zoomAnimating)
             {
                 zoomTimer.Stop();
+                zoomLastTick = 0;
                 if (target == 0f) { zoomSlot = -1; }
             }
         }
@@ -983,7 +1026,10 @@ namespace ZLag
             if (slot != hover)
             {
                 hover = slot;
-                if (slot >= 0 && animateZoom) { zoomSlot = slot; zoom = 0f; zoomTimer.Start(); }
+                // Tray icons gather behind the chevron: entering the tray
+                // zone expands them, leaving it anywhere else gathers them.
+                trayExpanded = slot >= 0 && (slots[slot].Kind == "tray" || slots[slot].Kind == "traybutton");
+                if (slot >= 0 && animateZoom) { zoomSlot = slot; zoomLastTick = 0; zoomTimer.Start(); }
                 string text = slot < 0 ? "" : (slots[slot].Icon != null ? slots[slot].Icon.Tip
                               : (slots[slot].App != null ? slots[slot].App.Title
                               : (slots[slot].Kind == "status" ? "Network, volume and battery \u00B7 click for notifications \u00B7 scroll here for volume"
@@ -996,7 +1042,7 @@ namespace ZLag
         protected override void OnMouseLeave(EventArgs e)
         {
             // Shrink back smoothly (ZoomTick drives it to 0 and stops).
-            if (hover != -1) { hover = -1; zoomTimer.Start(); }
+            if (hover != -1) { hover = -1; trayExpanded = false; zoomLastTick = 0; zoomTimer.Start(); }
         }
 
         // The same Z start menu on Windows 10 and Windows 11: the Z button and
@@ -1040,12 +1086,12 @@ namespace ZLag
         }
 
         // ---- auto-update -------------------------------------------------------
-        // Once a day, in the background: offer the new version as a dock
+        // On every startup, in the background: offer the new version as a dock
         // popup that stays until it is answered. Nothing downloads until the
         // user clicks it, and the click installs quietly (see Updater).
         private void MaybeOfferUpdate()
         {
-            if (Settings.Get("autoupdate", 1) != 1 || !Updater.IsDue()) { return; }
+            if (Settings.Get("autoupdate", 1) != 1) { return; }
             Thread thread = new Thread(delegate()
             {
                 Updater.MarkChecked();
@@ -1159,7 +1205,7 @@ namespace ZLag
             {
                 if (host != null) { host.Click(item.Icon, e.Button == MouseButtons.Right, Cursor.Position); }
             }
-            else if (e.Button == MouseButtons.Right) { ShowMenu(item); }
+            else if (e.Button == MouseButtons.Right && item.Kind != "status") { ShowMenu(item); }
             else if (item.Kind == "z") { if (start != null) { start.Toggle(); } else { WinKey(0); } }
             else if (item.Kind == "app")
             {
@@ -1215,17 +1261,6 @@ namespace ZLag
                         foreach (IntPtr w in app.Windows) { Native.PostMessage(w, 0x10, IntPtr.Zero, IntPtr.Zero); }
                     });
                 }
-            }
-            else if (item.Kind == "status")
-            {
-                // The stock network/volume/power tray icons are hidden (the
-                // dock's glyphs replace them), so their own right-click
-                // menus can no longer come from Explorer. Offer the same
-                // places those menus lead to, from the status button.
-                menu.Items.Add("Notifications", null, delegate { if (notifications != null) { notifications.ShowPanel(); } });
-                menu.Items.Add("Network settings", null, delegate { Start("ms-settings:network-status"); });
-                menu.Items.Add("Sound settings", null, delegate { Start("ms-settings:sound"); });
-                menu.Items.Add("Battery settings", null, delegate { Start("ms-settings:batterysaver"); });
             }
             if (menu.Items.Count == 0) { return; }
             Native.SetForegroundWindow(Handle);

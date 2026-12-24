@@ -339,16 +339,26 @@ try {
     Record 'taskbarHiddenDuringRestart' $false "ERROR: $_"
 }
 
-for ($i = 0; $i -lt 30 -and -not (Get-Spot 'tray' 'ZLagTestApp'); $i++) { Start-Sleep -Seconds 1 }
+for ($i = 0; $i -lt 30 -and -not (Get-Spot 'traybutton') -and -not (Get-Spot 'tray' 'ZLagTestApp'); $i++) { Start-Sleep -Seconds 1 }
 (New-Object -ComObject Shell.Application).MinimizeAll()
 Start-Sleep -Seconds 3
 Save-Screen 'desktop'
 
-# ---- tray icon lives in the dock, and clicks work ----------------------------
+# ---- tray icons gather behind one chevron; hovering expands them ------------
+# All tray icons sit behind a single small overflow button (like the stock
+# taskbar arrow). Hovering it expands the dock to show every icon; clicks on
+# the expanded icons are the apps' own (forwarded, never custom menus).
+$chevron = Get-Spot 'traybutton'
+$chevronSeen = [bool]$chevron
 $spot = Get-Spot 'tray' 'ZLagTestApp'
+if (-not $spot -and $chevron) {
+    [void][ZT]::SetCursorPos($chevron[0], $chevron[1])
+    Start-Sleep -Seconds 2
+    $spot = Get-Spot 'tray' 'ZLagTestApp'
+}
 $trayInDock = [bool]$spot
 if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
-Record 'trayIconInDock' ($trayInDock -and (Test-Path $clickFile)) "inDock=$trayInDock clickFile=$(Test-Path $clickFile)"
+Record 'trayIconInDock' ($chevronSeen -and $trayInDock -and (Test-Path $clickFile)) "chevron=$chevronSeen inDock=$trayInDock clickFile=$(Test-Path $clickFile)"
 Save-Screen 'trayicon'
 
 # ---- tray right-clicks are forwarded too (the app's own context menu) --------
