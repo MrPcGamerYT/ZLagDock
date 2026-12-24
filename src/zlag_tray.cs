@@ -315,7 +315,7 @@ namespace ZLag
                         savedCursorX = cursor.X; savedCursorY = cursor.Y; savedCursor = true;
                     }
                     catch (Exception) { }
-                    SetCursorPos(bounds.Right - 150, bounds.Bottom - 1);
+                    SetCursorPos(bounds.Right - 180, bounds.Bottom - 2);
                     Thread.Sleep(250);
                     LogTray(which + ": ensureCursor state=" + AppBarState(tray) + " vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
                 }
@@ -931,6 +931,7 @@ namespace ZLag
                         hitInfo += " atPoint=" + (atPoint == IntPtr.Zero ? "-" : AccWindowClass(atPoint));
                     }
                     LogTray(hitInfo);
+                    if (!TrayFullyShown(trayWnd)) { EnsureTaskbarVisible(trayWnd, which); }
                     if (hit.Var is int && hit.HasRect && RealClick(hit.X + hit.W / 2, hit.Y + hit.H / 2, false))
                     {
                         LogTray(which + ": acc real click name='" + hit.Name + "'");

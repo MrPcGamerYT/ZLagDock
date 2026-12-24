@@ -165,6 +165,27 @@ namespace ZLag
             heldUntil = DateTime.MinValue;
         }
 
+        public static bool HeldActive
+        {
+            get { return held && DateTime.Now < heldUntil; }
+        }
+
+        // Light show for the watcher thread during a hold: Explorer's
+        // own auto-hide timer keeps putting the bar away (2px sliver
+        // or hidden) whenever the appbar state change does not stick,
+        // so during an attempt the watcher re-shows instead of
+        // hiding -- at 25 ms it wins the race against Explorer's
+        // much slower timer, and no tree query ever sees a bare bar.
+        public static void ShowLight()
+        {
+            IntPtr w = Window;
+            if (w != IntPtr.Zero)
+            {
+                Native.ShowWindow(w, 5);   // SW_SHOW
+                Native.SetWindowPos(w, new IntPtr(-1), 0, 0, 0, 0, 0x13);   // TOPMOST, NOMOVE|NOSIZE|SHOWWINDOW
+            }
+        }
+
         public static void Hide()
         {
             if (held && DateTime.Now < heldUntil) { return; }
@@ -1493,7 +1514,7 @@ namespace ZLag
                             try { stopped = stop.WaitOne(25); }
                             catch (ObjectDisposedException) { return; }
                             if (stopped) { return; }
-                            try { Taskbar.Hide(); }
+                            try { if (Taskbar.HeldActive) { Taskbar.ShowLight(); } else { Taskbar.Hide(); } }
                             catch (Exception) { }
                         }
                     });
