@@ -1,9 +1,11 @@
 // Z LAG Dock hosted loader: starts the dock inside explorer.exe.
 //
 // One-shot: finds Explorer, loads mscoree there, then runs a small
-// x64 stub in the target that calls CLRCreateInstance(ICLRRuntimeHost),
-// Start(), and ExecuteInDefaultAppDomain(ZLagDockHost.dll,
-// ZLag.HostEntry.RunHost). RunHost spins the dock up on its own
+// x64 stub in the target that calls mscoree's exported
+// ExecuteInDefaultAppDomain(ZLagDockHost.dll, ZLag.HostEntry.RunHost)
+// directly (no CLRCreateInstance: that returns E_NOINTERFACE when a
+// CLR is already loaded in the target, which Explorer may have).
+// RunHost spins the dock up on its own
 // STA thread inside Explorer; this loader exits immediately after.
 // The scheduled task runs it at every sign-in (Explorer restart
 // therefore needs a sign-out/in, like most shell replacements).
@@ -101,6 +103,43 @@ internal static class Injector
         code.AddRange(BitConverter.GetBytes(value));
     }
 
+    // x64 stub (simple path): one call to mscoree's exported
+    // ExecuteInDefaultAppDomain(assembly, type, method, argument, &ret).
+    // Data block layout mirrors BuildStub (return value at +0x228).
+    private static byte[] BuildSimpleStub(long baseAddr, long executeInDefaultAppDomain, string assemblyPath, string typeName, string methodName, string argument, out long returnValueAddr)
+    {
+        returnValueAddr = baseAddr + 0x228;
+        long cursor = baseAddr + 0x230;
+        long asmAddr = cursor; cursor += (assemblyPath.Length + 1) * 2;
+        long typeAddr = cursor; cursor += (typeName.Length + 1) * 2;
+        long methAddr = cursor; cursor += (methodName.Length + 1) * 2;
+        long argAddr = cursor;
+
+        List<byte> code = new List<byte>();
+        Emit(code, 0x48, 0x83, 0xEC, 0x38);                                  // sub rsp,38h
+        EmitImm64(code, 0x48, 0xB9, asmAddr);                               // mov rcx, assemblyPath
+        EmitImm64(code, 0x48, 0xBA, typeAddr);                              // mov rdx, typeName
+        EmitImm64(code, 0x49, 0xB8, methAddr);                              // mov r8, methodName
+        EmitImm64(code, 0x49, 0xB9, argAddr);                               // mov r9, argument
+        EmitImm64(code, 0x49, 0xBA, returnValueAddr);                       // mov r10,&returnValue
+        Emit(code, 0x4C, 0x89, 0x54, 0x24, 0x20);                           // mov [rsp+20h],r10
+        EmitImm64(code, 0x48, 0xB8, executeInDefaultAppDomain);             // mov rax, ExecuteInDefaultAppDomain
+        Emit(code, 0xFF, 0xD0);                                             // call rax
+        EmitImm64(code, 0x49, 0xBA, returnValueAddr + 4);                   // mov r10,&hresult
+        Emit(code, 0x41, 0x89, 0x02);                                       // mov [r10],eax
+        Emit(code, 0x48, 0x83, 0xC4, 0x38);                                 // add rsp,38h
+        Emit(code, 0xC3);                                                   // ret
+
+        int total = (int)(argAddr - baseAddr) + (argument.Length + 1) * 2 + 16;
+        byte[] image = new byte[total];
+        Array.Copy(code.ToArray(), 0, image, 0, code.Count);
+        Array.Copy(System.Text.Encoding.Unicode.GetBytes(assemblyPath + "\0"), 0, image, 0x230, (assemblyPath.Length + 1) * 2);
+        Array.Copy(System.Text.Encoding.Unicode.GetBytes(typeName + "\0"), 0, image, (int)(typeAddr - baseAddr), (typeName.Length + 1) * 2);
+        Array.Copy(System.Text.Encoding.Unicode.GetBytes(methodName + "\0"), 0, image, (int)(methAddr - baseAddr), (methodName.Length + 1) * 2);
+        Array.Copy(System.Text.Encoding.Unicode.GetBytes(argument + "\0"), 0, image, (int)(argAddr - baseAddr), (argument.Length + 1) * 2);
+        return image;
+    }
+
     // x64 stub: CLRCreateInstance -> Start -> ExecuteInDefaultAppDomain.
     // Data block layout (offsets from allocation base):
     //   0x200 CLSID (16), 0x210 IID (16), 0x220 host ptr (8), 0x228 return value (4),
@@ -192,6 +231,9 @@ internal static class Injector
             if (localMscoree == IntPtr.Zero) { Log("local mscoree load failed"); return 3; }
             IntPtr localCreate = GetProcAddress(localMscoree, "CLRCreateInstance");
             if (localCreate == IntPtr.Zero) { Log("CLRCreateInstance export missing"); return 3; }
+            IntPtr localExec = GetProcAddress(localMscoree, "ExecuteInDefaultAppDomain");
+            Log("ExecuteInDefaultAppDomain export " + (localExec != IntPtr.Zero ? "present" : "missing") +
+                " clrAlreadyLoaded=" + (RemoteModuleBase(explorer, "clr.dll") != IntPtr.Zero));
 
             IntPtr proc = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_QUERY_INFORMATION, false, explorer.Id);
             if (proc == IntPtr.Zero) { Log("OpenProcess failed " + Marshal.GetLastWin32Error()); return 4; }
@@ -205,15 +247,24 @@ internal static class Injector
                 IntPtr remoteMscoree = RemoteModuleBase(explorer, "mscoree.dll");
                 if (remoteMscoree == IntPtr.Zero) { Log("remote mscoree base not found"); return 5; }
                 long remoteCreate = remoteMscoree.ToInt64() + (localCreate.ToInt64() - localMscoree.ToInt64());
+                long remoteExec = localExec != IntPtr.Zero
+                    ? remoteMscoree.ToInt64() + (localExec.ToInt64() - localMscoree.ToInt64())
+                    : 0;
+                bool simple = remoteExec != 0;
+                Log("stub path " + (simple ? "ExecuteInDefaultAppDomain" : "CLRCreateInstance"));
 
                 long retAddr;
                 // Provisional base 0 to size the image, then rebuild with the real base.
-                byte[] probe = BuildStub(0, remoteCreate, dllPath, "ZLag.HostEntry", "RunHost", "", out retAddr);
+                byte[] probe = simple
+                    ? BuildSimpleStub(0, remoteExec, dllPath, "ZLag.HostEntry", "RunHost", "", out retAddr)
+                    : BuildStub(0, remoteCreate, dllPath, "ZLag.HostEntry", "RunHost", "", out retAddr);
                 IntPtr alloc = VirtualAllocEx(proc, IntPtr.Zero, (UIntPtr)probe.Length, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
                 if (alloc == IntPtr.Zero) { Log("stub alloc failed " + Marshal.GetLastWin32Error()); return 6; }
                 try
                 {
-                    byte[] image = BuildStub(alloc.ToInt64(), remoteCreate, dllPath, "ZLag.HostEntry", "RunHost", "", out retAddr);
+                    byte[] image = simple
+                        ? BuildSimpleStub(alloc.ToInt64(), remoteExec, dllPath, "ZLag.HostEntry", "RunHost", "", out retAddr)
+                        : BuildStub(alloc.ToInt64(), remoteCreate, dllPath, "ZLag.HostEntry", "RunHost", "", out retAddr);
                     IntPtr written;
                     if (!WriteProcessMemory(proc, alloc, image, image.Length, out written) || written.ToInt64() != image.Length)
                     {
