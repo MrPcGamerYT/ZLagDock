@@ -394,7 +394,6 @@ namespace ZLag
         private float zoom;                     // 0 = resting size, 1 = fully zoomed
         private int zoomLastTick;               // TickCount of the last zoom frame
         private bool zoomAnimating;             // true between first and final zoom frame
-        private bool trayExpanded;              // tray icons gathered behind the chevron until hovered
 
         public Dock()
         {
@@ -559,18 +558,14 @@ namespace ZLag
         private void Draw()
         {
             int icon = S(40), gap = S(12), pad = S(12), height = S(62), lift = S(14), clockWidth = showClock ? S(78) : 0;
-            // Tray icons are 16px by nature, so they are drawn a little
-            // smaller than app icons -- but only a little: at 20 units they
-            // looked lost and uneven next to the 40-unit app icons.
-            int small = S(26), smallGap = S(8), statusWidth = showStatus ? S(46) : 0;
+            // Tray icons are 16px by nature, so they are drawn smaller
+            // than app icons and always visible in one row -- no overflow
+            // arrow to hover-expand (that flickered in practice: icons
+            // popped in and out around the pointer). Small but present.
+            int small = S(22), smallGap = S(8), statusWidth = showStatus ? S(46) : 0;
             List<TrayIcon> trayIcons = host != null && showTray ? host.Visible() : new List<TrayIcon>();
             int trayWidth = trayIcons.Count * (small + smallGap);
-            // All tray icons gather behind one small chevron button (like
-            // the stock overflow arrow); hovering it expands the dock to
-            // show every icon, and moving away gathers them again.
-            bool showTrayIcons = trayExpanded && trayIcons.Count > 0;
-            int trayArea = trayIcons.Count == 0 ? 0 : showTrayIcons ? trayWidth : small + smallGap;
-            dockWidth = pad * 2 + (apps.Count + 1) * (icon + gap) + S(14) + trayArea + statusWidth + smallGap
+            dockWidth = pad * 2 + (apps.Count + 1) * (icon + gap) + S(14) + trayWidth + statusWidth + smallGap
                         + (showClock ? gap + clockWidth : 0);
             int width = dockWidth + S(20), fullHeight = height + lift;
             Rectangle screen = Screen.PrimaryScreen.Bounds;
@@ -635,25 +630,11 @@ namespace ZLag
                         }
                     }
 
-                    // Notification-area icons of running apps: gathered
-                    // behind the chevron until hovered (see trayArea).
-                    // Expanded icons keep their real behaviour -- clicks
-                    // and right-clicks forward to the owning app exactly
-                    // like the stock tray (see host.Click).
-                    if (trayIcons.Count > 0 && !showTrayIcons)
-                    {
-                        Item chevron = AddSlot("traybutton", new Rectangle(x, top + (icon - small) / 2, small, small));
-                        float chevronZoom = slots.Count - 1 == zoomSlot ? shownZoom : 0f;
-                        using (Font glyphs = new Font("Segoe MDL2 Assets", (10.5f + 2.5f * chevronZoom) * scale))
-                        using (StringFormat middle = new StringFormat())
-                        {
-                            middle.Alignment = StringAlignment.Center;
-                            middle.LineAlignment = StringAlignment.Center;
-                            g.DrawString("\uE70E", glyphs, chevronZoom > 0f ? Brushes.White : Brushes.Gainsboro, chevron.Area, middle);
-                        }
-                        x += small + smallGap;
-                    }
-                    foreach (TrayIcon trayIcon in showTrayIcons ? trayIcons : new List<TrayIcon>())
+                    // Notification-area icons of running apps, all shown
+                    // in one small row. Their clicks and right-clicks are
+                    // the apps' own, forwarded exactly like the stock tray
+                    // (see host.Click) -- e.g. Discord's real Exit menu.
+                    foreach (TrayIcon trayIcon in trayIcons)
                     {
                         Item item = AddSlot("tray", new Rectangle(x, top + (icon - small) / 2, small, small));
                         item.Icon = trayIcon;
@@ -1026,9 +1007,6 @@ namespace ZLag
             if (slot != hover)
             {
                 hover = slot;
-                // Tray icons gather behind the chevron: entering the tray
-                // zone expands them, leaving it anywhere else gathers them.
-                trayExpanded = slot >= 0 && (slots[slot].Kind == "tray" || slots[slot].Kind == "traybutton");
                 if (slot >= 0 && animateZoom) { zoomSlot = slot; zoomLastTick = 0; zoomTimer.Start(); }
                 string text = slot < 0 ? "" : (slots[slot].Icon != null ? slots[slot].Icon.Tip
                               : (slots[slot].App != null ? slots[slot].App.Title
@@ -1042,7 +1020,7 @@ namespace ZLag
         protected override void OnMouseLeave(EventArgs e)
         {
             // Shrink back smoothly (ZoomTick drives it to 0 and stops).
-            if (hover != -1) { hover = -1; trayExpanded = false; zoomLastTick = 0; zoomTimer.Start(); }
+            if (hover != -1) { hover = -1; zoomLastTick = 0; zoomTimer.Start(); }
         }
 
         // The same Z start menu on Windows 10 and Windows 11: the Z button and
