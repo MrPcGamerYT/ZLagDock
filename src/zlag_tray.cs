@@ -1,0 +1,191 @@
+// Z LAG Dock tray: receives the notification-area icons that apps publish and
+// shows them in the dock. Every message is passed on to Explorer's own tray, so
+// the Windows taskbar keeps a complete copy and works again if the dock closes.
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Runtime.InteropServices;
+
+namespace ZLag
+{
+    internal sealed class TrayIcon
+    {
+        public IntPtr Window;
+        public int Id, Callback, Version;
+        public Guid Guid;
+        public string Tip = "";
+        public Bitmap Image;
+        public bool Hidden;
+    }
+
+    internal sealed class TrayHost : IDisposable
+    {
+        private delegate IntPtr WindowProc(IntPtr w, int message, IntPtr wp, IntPtr lp);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct WindowClass
+        {
+            public int Style; public WindowProc Proc; public int ClassExtra, WindowExtra;
+            public IntPtr Instance, Icon, Cursor, Background; public string Menu, Name;
+        }
+
+        [StructLayout(LayoutKind.Sequential)] private struct CopyData { public IntPtr Kind; public int Size; public IntPtr Data; }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern ushort RegisterClass(ref WindowClass c);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CreateWindowEx(int ex, string cls, string title, int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+        [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr w);
+        [DllImport("user32.dll")] private static extern IntPtr DefWindowProc(IntPtr w, int message, IntPtr wp, IntPtr lp);
+        [DllImport("user32.dll")] private static extern bool SendNotifyMessage(IntPtr w, int message, IntPtr wp, IntPtr lp);
+        [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr w);
+        [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(uint pid);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string name);
+
+        private readonly List<TrayIcon> icons = new List<TrayIcon>();
+        private readonly WindowProc procedure;   // kept alive for the native window
+        private IntPtr window;
+
+        public int Changes;                      // bumps whenever an icon changes
+        public IntPtr Handle { get { return window; } }
+
+        public TrayHost()
+        {
+            procedure = Handle32;
+            WindowClass c = new WindowClass();
+            c.Proc = procedure;
+            c.Instance = GetModuleHandle(null);
+            c.Name = "Shell_TrayWnd";            // apps look the tray up by this name
+            RegisterClass(ref c);
+            window = CreateWindowEx(0x80 | 0x8, c.Name, "", unchecked((int)0x80000000), 0, 0, 0, 0,
+                                    IntPtr.Zero, IntPtr.Zero, c.Instance, IntPtr.Zero);
+            Raise();
+            Announce();
+        }
+
+        // FindWindow returns the highest window of that name, so stay above Explorer's.
+        public void Raise()
+        {
+            if (window != IntPtr.Zero) { Native.SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, 0x13); }
+        }
+
+        // Ask running apps to publish their icons again.
+        private static void Announce()
+        {
+            SendNotifyMessage(new IntPtr(0xFFFF), Native.RegisterWindowMessage("TaskbarCreated"), IntPtr.Zero, IntPtr.Zero);
+        }
+
+        public List<TrayIcon> Visible()
+        {
+            if (icons.RemoveAll(delegate(TrayIcon i) { return !IsWindow(i.Window); }) > 0) { Changes++; }
+            return icons.FindAll(delegate(TrayIcon i) { return !i.Hidden && i.Image != null; });
+        }
+
+        private IntPtr Handle32(IntPtr w, int message, IntPtr wp, IntPtr lp)
+        {
+            bool forward = message == 0x4A || message == 0x1C || message == 0x111 || message >= 0x400;
+            if (message == 0x4A)
+            {
+                try
+                {
+                    CopyData data = (CopyData)Marshal.PtrToStructure(lp, typeof(CopyData));
+                    if (data.Kind.ToInt64() == 1 && data.Size >= 32) { Read(data.Data, data.Size); }
+                }
+                catch (ArgumentException) { }
+                catch (ExternalException) { }
+            }
+            if (forward)
+            {
+                IntPtr explorer = Taskbar.Window;
+                if (explorer != IntPtr.Zero)
+                {
+                    IntPtr result;
+                    Native.SendMessageTimeout(explorer, message, wp, lp, 2, 3000, out result);
+                    return result;
+                }
+                return IntPtr.Zero;
+            }
+            return DefWindowProc(w, message, wp, lp);
+        }
+
+        // Layout: signature, operation, then a 32-bit NOTIFYICONDATA.
+        private void Read(IntPtr data, int size)
+        {
+            int operation = Marshal.ReadInt32(data, 4);
+            IntPtr n = new IntPtr(data.ToInt64() + 8);
+            int length = Math.Min(Marshal.ReadInt32(n, 0), size - 8);
+            if (length < 24) { return; }
+            IntPtr owner = new IntPtr(Marshal.ReadInt32(n, 4));
+            int id = Marshal.ReadInt32(n, 8), flags = Marshal.ReadInt32(n, 12);
+            Guid guid = Guid.Empty;
+            if ((flags & 0x20) != 0 && length >= 952)
+            {
+                byte[] raw = new byte[16];
+                Marshal.Copy(new IntPtr(n.ToInt64() + 936), raw, 0, 16);
+                guid = new Guid(raw);
+            }
+            TrayIcon icon = icons.Find(delegate(TrayIcon i)
+            {
+                return guid != Guid.Empty ? i.Guid == guid : i.Window == owner && i.Id == id;
+            });
+            if (operation == 2) { if (icon != null) { icons.Remove(icon); Changes++; } return; }
+            if (operation == 4) { if (icon != null && length >= 804) { icon.Version = Marshal.ReadInt32(n, 800); } return; }
+            if (operation != 0 && operation != 1) { return; }
+            if (icon == null)
+            {
+                icon = new TrayIcon();
+                icon.Guid = guid;
+                icons.Add(icon);
+            }
+            icon.Window = owner;
+            icon.Id = id;
+            if ((flags & 1) != 0) { icon.Callback = Marshal.ReadInt32(n, 16); }
+            if ((flags & 2) != 0)
+            {
+                IntPtr handle = new IntPtr(Marshal.ReadInt32(n, 20));
+                try { using (Icon source = Icon.FromHandle(handle)) { icon.Image = source.ToBitmap(); } }
+                catch (ArgumentException) { }
+                catch (ExternalException) { }
+            }
+            if ((flags & 4) != 0 && length >= 280)
+            {
+                string tip = Marshal.PtrToStringUni(new IntPtr(n.ToInt64() + 24), 128);
+                int end = tip.IndexOf('\0');
+                icon.Tip = end >= 0 ? tip.Substring(0, end) : tip;
+            }
+            if ((flags & 8) != 0 && length >= 288 && (Marshal.ReadInt32(n, 284) & 1) != 0)
+            {
+                icon.Hidden = (Marshal.ReadInt32(n, 280) & 1) != 0;
+            }
+            Changes++;
+        }
+
+        public void Click(TrayIcon icon, bool right, Point cursor)
+        {
+            if (icon.Callback == 0 || !IsWindow(icon.Window)) { return; }
+            uint pid;
+            Native.GetWindowThreadProcessId(icon.Window, out pid);
+            AllowSetForegroundWindow(pid);
+            Send(icon, right ? 0x204 : 0x201, cursor);
+            Send(icon, right ? 0x205 : 0x202, cursor);
+            if (icon.Version >= 3) { Send(icon, right ? 0x7B : 0x400, cursor); }
+        }
+
+        private static void Send(TrayIcon icon, int what, Point cursor)
+        {
+            IntPtr wp = new IntPtr(icon.Id), lp = new IntPtr(what);
+            if (icon.Version >= 4)
+            {
+                wp = new IntPtr((cursor.Y << 16) | (cursor.X & 0xFFFF));
+                lp = new IntPtr((icon.Id << 16) | what);
+            }
+            Native.PostMessage(icon.Window, icon.Callback, wp, lp);
+        }
+
+        public void Dispose()
+        {
+            if (window == IntPtr.Zero) { return; }
+            DestroyWindow(window);
+            window = IntPtr.Zero;
+            Announce();   // apps go back to Explorer's tray directly
+        }
+    }
+}

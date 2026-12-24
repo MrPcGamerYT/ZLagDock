@@ -1,0 +1,1253 @@
+// Z LAG Dock: our own taskbar replacement for Windows 10 and 11.
+//   --dock    floating neon dock with the Z start button; hides the Windows taskbar
+//   --glass   see-through File Explorer windows (violet title bar on Windows 11)
+//   --settings the Control Panel page
+//   --stop     used by uninstall: exit and put everything back
+//   --restore  used by uninstall: show the Windows taskbar again
+// The Windows taskbar stays hidden until uninstall; after a crash the dock restarts. Tray icons are in zlag_tray.cs, notification
+// popups and history in zlag_notify.cs, the Start menu (the same on Windows 10 and 11) in zlag_start.cs, and the version plus
+// auto-update check in zlag_update.cs.
+// Nothing is injected into other programs. Built by build.ps1
+// with the .NET Framework that ships with Windows, so it must stay C# 5.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+// Assembly title/product/version live in zlag_version.cs (the default) and in
+// the file build.ps1 generates from -Version, so there is exactly one place
+// that stamps the version the release workflow was given.
+
+namespace ZLag
+{
+    internal static class Native
+    {
+        [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential)] public struct Pt { public int X, Y; public Pt(int x, int y) { X = x; Y = y; } }
+        [StructLayout(LayoutKind.Sequential)] public struct Sz { public int W, H; public Sz(int w, int h) { W = w; H = h; } }
+        [StructLayout(LayoutKind.Sequential, Pack = 1)] public struct Blend { public byte Op, Flags, Alpha, Format; }
+        [StructLayout(LayoutKind.Sequential)] public struct AppBarData
+        {
+            public int Size; public IntPtr Window; public int Message; public int Edge; public Rect Area; public IntPtr Param;
+        }
+        public delegate bool EnumProc(IntPtr window, IntPtr param);
+
+        [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc proc, IntPtr param);
+        [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
+        [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr w);
+        [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w);
+        [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr w);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, StringBuilder text, int max);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr w, StringBuilder text, int max);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] public static extern int GetWindowLong(IntPtr w, int index);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] public static extern int SetWindowLong(IntPtr w, int index, int value);
+        [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr w, int command);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+        [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr w, bool altTab);
+        [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int command);
+        [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out Rect r);
+        [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
+        [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, int message, IntPtr wp, IntPtr lp);
+        [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr w, int message, IntPtr wp, IntPtr lp, int flags, int timeout, out IntPtr result);
+        [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")] public static extern IntPtr GetClassLongPtr(IntPtr w, int index);
+        [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, int flags, IntPtr extra);
+        [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+        // Per-monitor V2 awareness, set before any window exists: the dock then
+        // gets the monitor's real pixel resolution and DPI, so it draws at
+        // display resolution instead of being stretched (blurry) by Windows'
+        // 96-DPI virtualization on scaled displays.
+        public static void DpiAware()
+        {
+            try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) { return; } }
+            catch (EntryPointNotFoundException) { }
+            catch (DllNotFoundException) { }
+            SetProcessDPIAware();
+        }
+        [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr w, int key, byte alpha, int flags);
+        [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr w, out int key, out byte alpha, out int flags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int RegisterWindowMessage(string name);
+        [DllImport("user32.dll")] public static extern bool UpdateLayeredWindow(IntPtr w, IntPtr screen, ref Pt position, ref Sz size, IntPtr source, ref Pt sourcePosition, int key, ref Blend blend, int flags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int PrivateExtractIcons(string file, int index, int cx, int cy, IntPtr[] icons, int[] ids, int count, int flags);
+        [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr icon);
+        [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr w);
+        [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr w, IntPtr dc);
+        [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleDC(IntPtr dc);
+        [DllImport("gdi32.dll")] public static extern bool DeleteDC(IntPtr dc);
+        [DllImport("gdi32.dll")] public static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
+        [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr obj);
+        [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(int access, bool inherit, uint pid);
+        [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder name, ref int size);
+        [DllImport("shell32.dll")] public static extern IntPtr SHAppBarMessage(int message, ref AppBarData data);
+        [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr w, int attribute, out int value, int size);
+        [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr w, int attribute, ref int value, int size);
+
+        public static string ClassOf(IntPtr w)
+        {
+            StringBuilder text = new StringBuilder(256);
+            GetClassName(w, text, text.Capacity);
+            return text.ToString();
+        }
+    }
+
+    internal static class Taskbar
+    {
+        // Explorer's taskbar, never a dock's tray window of the same name: only the
+        // real one has a notification area inside it. This also holds for a
+        // separate --stop or --restore process.
+        public static IntPtr Window
+        {
+            get
+            {
+                IntPtr w = IntPtr.Zero;
+                while ((w = Native.FindWindowEx(IntPtr.Zero, w, "Shell_TrayWnd", null)) != IntPtr.Zero)
+                {
+                    if (Native.FindWindowEx(w, IntPtr.Zero, "TrayNotifyWnd", null) != IntPtr.Zero) { return w; }
+                }
+                return IntPtr.Zero;
+            }
+        }
+
+        private static void SetAutoHide(bool autoHide)
+        {
+            Native.AppBarData data = new Native.AppBarData();
+            data.Size = Marshal.SizeOf(typeof(Native.AppBarData));
+            data.Window = Window;
+            data.Param = new IntPtr(autoHide ? 1 : 2);  // ABS_AUTOHIDE : ABS_ALWAYSONTOP
+            Native.SHAppBarMessage(10, ref data);        // ABM_SETSTATE
+        }
+
+        // Taskbars on the other monitors.
+        private static void Others(bool show)
+        {
+            IntPtr w = IntPtr.Zero;
+            while ((w = Native.FindWindowEx(IntPtr.Zero, w, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+            {
+                if (Native.IsWindowVisible(w) != show) { Native.ShowWindow(w, show ? 5 : 0); }
+            }
+        }
+
+        public static void Hide()
+        {
+            Others(false);
+            IntPtr w = Window;
+            if (w != IntPtr.Zero && Native.IsWindowVisible(w)) { SetAutoHide(true); Native.ShowWindow(w, 0); }
+        }
+
+        public static void Show()
+        {
+            Others(true);
+            IntPtr w = Window;
+            if (w != IntPtr.Zero) { Native.ShowWindow(w, 5); SetAutoHide(false); }
+        }
+    }
+
+    // Ours instead of Task View and the Alt+Tab switcher: a centred list of
+    // the open windows. Tab cycles while Win (or Alt) is held; releasing it
+    // opens the selected window, Esc cancels, clicking a row opens it too.
+    internal sealed class SwitcherForm : Form
+    {
+        private readonly float scale;
+        private readonly List<Dock.SwitchItem> items;
+        private readonly Dock owner;
+        private int selected;
+        private int offset;
+
+        public SwitcherForm(float scale, List<Dock.SwitchItem> items, Dock owner)
+        {
+            this.scale = scale;
+            this.items = items;
+            this.owner = owner;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            DoubleBuffered = true;
+            BackColor = Color.FromArgb(12, 8, 32);
+            Rectangle area = Look.AboveDock(scale);
+            int rows = Math.Min(items.Count, MaxRows(area));
+            Size = new Size(Math.Min(S(520), Math.Max(S(200), area.Width - S(24))), S(20) + rows * RowHeight);
+            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
+            using (GraphicsPath path = Look.Round(new RectangleF(0, 0, Width, Height), 14 * scale)) { Region = new Region(path); }
+        }
+
+        private int S(int value) { return (int)Math.Round(value * scale); }
+        private int RowHeight { get { return S(36); } }
+        private int MaxRows(Rectangle area) { return Math.Max(1, (area.Height - S(64)) / RowHeight); }
+
+        public int Selected { get { return items.Count == 0 ? -1 : selected; } }
+
+        public void Select(int index)
+        {
+            if (items.Count == 0) { return; }
+            selected = ((index % items.Count) + items.Count) % items.Count;
+            AdjustOffset();
+            Invalidate();
+        }
+
+        public void Step(int direction)
+        {
+            if (items.Count == 0) { return; }
+            Select(selected + direction);
+        }
+
+        private void AdjustOffset()
+        {
+            int visible = Math.Max(1, (Height - S(20)) / RowHeight);
+            if (selected < offset) { offset = selected; }
+            if (selected >= offset + visible) { offset = selected - visible + 1; }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            using (GraphicsPath path = Look.Round(new RectangleF(1, 1, Width - 3, Height - 3), 14 * scale))
+            using (Pen pen = new Pen(Color.FromArgb(120, 90, 255), S(2)))
+            using (Font font = new Font("Segoe UI", 10f))
+            using (StringFormat line = new StringFormat(StringFormatFlags.NoWrap))
+            {
+                g.DrawPath(pen, path);
+                line.Trimming = StringTrimming.EllipsisCharacter;
+                line.LineAlignment = StringAlignment.Center;
+                int visible = Math.Max(1, (Height - S(20)) / RowHeight);
+                for (int i = offset; i < items.Count && i < offset + visible; i++)
+                {
+                    int y = S(10) + (i - offset) * RowHeight;
+                    Rectangle row = new Rectangle(S(8), y, Width - S(16), RowHeight - S(4));
+                    if (i == selected)
+                    {
+                        using (GraphicsPath chip = Look.Round(row, 8 * scale))
+                        using (LinearGradientBrush fill = new LinearGradientBrush(row, Color.FromArgb(70, 40, 160), Color.FromArgb(30, 90, 200), 0f))
+                        {
+                            g.FillPath(fill, chip);
+                        }
+                    }
+                    Dock.SwitchItem item = items[i];
+                    if (item.Icon != null)
+                    {
+                        int iconSize = S(24);
+                        g.DrawImage(item.Icon, new Rectangle(row.X + S(8), row.Y + (row.Height - iconSize) / 2, iconSize, iconSize));
+                    }
+                    g.DrawString(item.Title, font, Brushes.White, new RectangleF(row.X + S(42), row.Y, row.Width - S(50), row.Height), line);
+                }
+            }
+        }
+
+        private int IndexAt(Point point)
+        {
+            int i = offset + (point.Y - S(10)) / RowHeight;
+            if (i < offset || i >= items.Count) { return -1; }
+            Rectangle row = new Rectangle(S(8), S(10) + (i - offset) * RowHeight, Width - S(16), RowHeight - S(4));
+            return row.Contains(point) ? i : -1;
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            int index = IndexAt(e.Location);
+            if (index >= 0) { owner.ActivateSwitchItem(index); }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape) { owner.SwitchCancel(); } }
+
+        protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); owner.SwitchCancel(); }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                foreach (Dock.SwitchItem item in items)
+                {
+                    if (item.Icon != null) { item.Icon.Dispose(); }
+                }
+            }
+            base.Dispose(disposing);
+        }
+    }
+
+    internal sealed class Glass
+    {
+        // Window handle -> extended style before we touched it, so Restore can
+        // put back exactly the layered-ness we changed and nothing else.
+        private readonly Dictionary<IntPtr, int> changed = new Dictionary<IntPtr, int>();
+        private readonly HashSet<IntPtr> coloured = new HashSet<IntPtr>();
+
+        private readonly byte alpha = (byte)Settings.Get("glass", 226);
+
+        public void Apply()
+        {
+            // "Off" in Settings means no effects at all, violet title included.
+            if (alpha >= 255) { Restore(); return; }
+            Native.EnumWindows(delegate(IntPtr w, IntPtr p)
+            {
+                if (!Native.IsWindowVisible(w) || Native.ClassOf(w) != "CabinetWClass") { return true; }
+                int style = Native.GetWindowLong(w, -20);
+                if (!changed.ContainsKey(w)) { changed[w] = style; }
+                int wanted = changed[w] | 0x80000;   // WS_EX_LAYERED
+                if (style != wanted) { Native.SetWindowLong(w, -20, wanted); }
+                int key, flags;
+                byte current;
+                if (!Native.GetLayeredWindowAttributes(w, out key, out current, out flags) || current != alpha)
+                {
+                    Native.SetLayeredWindowAttributes(w, 0, alpha, 2);
+                }
+                if (Environment.OSVersion.Version.Build >= 22000 && !coloured.Contains(w))
+                {
+                    int caption = 0x0048101E, border = 0x00FF50A0;   // 0x00BBGGRR
+                    Native.DwmSetWindowAttribute(w, 35, ref caption, 4);
+                    Native.DwmSetWindowAttribute(w, 34, ref border, 4);
+                    coloured.Add(w);
+                }
+                return true;
+            }, IntPtr.Zero);
+            // Forget closed Explorer windows so Restore never recolours an
+            // unrelated window that later reused the handle. A merely hidden
+            // or minimized window is still a window, so it stays tracked.
+            List<IntPtr> stale = new List<IntPtr>();
+            foreach (IntPtr w in changed.Keys) { if (!Native.IsWindow(w)) { stale.Add(w); } }
+            foreach (IntPtr w in stale) { changed.Remove(w); coloured.Remove(w); }
+        }
+
+        public void Restore()
+        {
+            foreach (KeyValuePair<IntPtr, int> entry in changed)
+            {
+                IntPtr w = entry.Key;
+                if (!Native.IsWindow(w)) { continue; }
+                Native.SetLayeredWindowAttributes(w, 0, 255, 2);
+                int now = Native.GetWindowLong(w, -20);
+                int restored = (now & ~0x80000) | (entry.Value & 0x80000);
+                if (now != restored) { Native.SetWindowLong(w, -20, restored); }
+                int standard = -1;   // DWMWA_COLOR_DEFAULT
+                Native.DwmSetWindowAttribute(w, 35, ref standard, 4);
+                Native.DwmSetWindowAttribute(w, 34, ref standard, 4);
+            }
+            changed.Clear();
+            coloured.Clear();
+        }
+    }
+
+    internal sealed class App
+    {
+        public string Key, Path, Title;
+        public bool Pinned, Active;
+        public List<IntPtr> Windows = new List<IntPtr>();
+    }
+
+    internal sealed class Item
+    {
+        public Rectangle Area;
+        public string Kind;        // z, app, tray, status, arrow, clock
+        public App App;
+        public TrayIcon Icon;
+    }
+
+    internal sealed class Dock : Form
+    {
+        private float scale;   // follows the monitor DPI while running (see Tick)
+        private readonly Dictionary<string, Bitmap> icons = new Dictionary<string, Bitmap>();
+        private readonly List<string> pins = new List<string>();
+        private readonly List<string> order = new List<string>();
+        private readonly List<App> apps = new List<App>();
+        private readonly List<Item> slots = new List<Item>();
+        private readonly ToolTip tip = new ToolTip();
+        private TrayHost host;
+        private Notifications notifications;
+        private StartMenu start;         // Windows 10 only
+        private WinKeyHook winKey;
+        private SwitcherForm switcher;
+        private List<SwitchItem> switchItems;
+        private int switcherStart = -1;
+        private readonly string layoutFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zlagdock-layout.txt");
+        private readonly string pinFile = System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Z-LAG\\dock-pins.txt");
+        private readonly int taskbarCreated = Native.RegisterWindowMessage("TaskbarCreated");
+        private Bitmap logo;
+        private string signature = "";
+        private int hover = -1, dockWidth;
+        private bool hidden, covered, menuOpen;
+        private readonly bool alwaysHide = Settings.Get("alwayshide", 0) == 1;
+        private readonly bool showTray = Settings.Get("showtray", 1) == 1, showStatus = Settings.Get("showstatus", 1) == 1;
+        private readonly System.Windows.Forms.Timer edge = new System.Windows.Forms.Timer();
+
+        public Dock()
+        {
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) { scale = g.DpiX / 96f * Settings.Get("size", 100) / 100f; }
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            string logoPath = System.IO.Path.Combine(Application.StartupPath, "zlogo.png");
+            if (File.Exists(logoPath)) { logo = new Bitmap(logoPath); }
+            LoadPins();
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams p = base.CreateParams;
+                p.ExStyle |= 0x80000 | 0x80 | 0x08000000;   // layered, tool window, never activated
+                return p;
+            }
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        private int S(int value) { return (int)Math.Round(value * scale); }
+
+        // ---- pins ------------------------------------------------------------
+        private void LoadPins()
+        {
+            if (File.Exists(pinFile)) { pins.AddRange(File.ReadAllLines(pinFile)); }
+            else { pins.Add(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")); }
+        }
+
+        private void SavePins()
+        {
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(pinFile));
+            File.WriteAllLines(pinFile, pins.ToArray());
+        }
+
+        // ---- windows ---------------------------------------------------------
+        private static string PathOf(IntPtr w)
+        {
+            uint pid;
+            Native.GetWindowThreadProcessId(w, out pid);
+            IntPtr process = Native.OpenProcess(0x1000, false, pid);
+            if (process == IntPtr.Zero) { return ""; }
+            StringBuilder name = new StringBuilder(1024);
+            int size = name.Capacity;
+            bool ok = Native.QueryFullProcessImageName(process, 0, name, ref size);
+            Native.CloseHandle(process);
+            return ok ? name.ToString() : "";
+        }
+
+        private static bool BelongsOnDock(IntPtr w)
+        {
+            if (!Native.IsWindowVisible(w)) { return false; }
+            int style = Native.GetWindowLong(w, -20);
+            bool appWindow = (style & 0x40000) != 0;
+            if (!appWindow && ((style & 0x80) != 0 || Native.GetWindow(w, 4) != IntPtr.Zero)) { return false; }
+            int cloaked;
+            if (Native.DwmGetWindowAttribute(w, 14, out cloaked, 4) == 0 && cloaked != 0) { return false; }
+            string cls = Native.ClassOf(w);
+            return cls != "Progman" && cls != "WorkerW" && cls != "Shell_TrayWnd";
+        }
+
+        private void ReadWindows()
+        {
+            apps.Clear();
+            Dictionary<string, App> byKey = new Dictionary<string, App>();
+            foreach (string pin in pins)
+            {
+                App app = new App();
+                app.Key = pin.ToLowerInvariant();
+                app.Path = pin;
+                app.Title = System.IO.Path.GetFileNameWithoutExtension(pin);
+                app.Pinned = true;
+                if (!byKey.ContainsKey(app.Key)) { byKey.Add(app.Key, app); apps.Add(app); }
+            }
+            IntPtr foreground = Native.GetForegroundWindow();
+            int own = Process.GetCurrentProcess().Id;
+            List<App> running = new List<App>();
+            Native.EnumWindows(delegate(IntPtr w, IntPtr p)
+            {
+                uint pid;
+                Native.GetWindowThreadProcessId(w, out pid);
+                if (pid == own || !BelongsOnDock(w)) { return true; }
+                StringBuilder title = new StringBuilder(256);
+                if (Native.GetWindowText(w, title, title.Capacity) == 0) { return true; }
+                string path = PathOf(w);
+                string key = path.ToLowerInvariant();
+                // Store apps all live in one host process, so keep them apart by title.
+                if (key.Length == 0 || key.EndsWith("applicationframehost.exe")) { key = "title:" + title; }
+                App app;
+                if (!byKey.TryGetValue(key, out app))
+                {
+                    app = new App();
+                    app.Key = key;
+                    app.Path = path;
+                    app.Title = title.ToString();
+                    byKey.Add(key, app);
+                    running.Add(app);
+                }
+                app.Windows.Add(w);
+                if (w == foreground) { app.Active = true; }
+                return true;
+            }, IntPtr.Zero);
+            // Keep running apps in the order they first appeared.
+            foreach (App app in running) { if (!order.Contains(app.Key)) { order.Add(app.Key); } }
+            order.RemoveAll(delegate(string key) { return !byKey.ContainsKey(key); });
+            running.Sort(delegate(App a, App b) { return order.IndexOf(a.Key).CompareTo(order.IndexOf(b.Key)); });
+            apps.AddRange(running);
+        }
+
+        private Bitmap IconFor(App app)
+        {
+            Bitmap image;
+            if (icons.TryGetValue(app.Key, out image)) { return image; }
+            IntPtr handle = IntPtr.Zero;
+            bool owned = false;
+            if (app.Path.Length > 0 && !app.Key.StartsWith("title:"))
+            {
+                IntPtr[] found = new IntPtr[1];
+                if (Native.PrivateExtractIcons(app.Path, 0, 96, 96, found, new int[1], 1, 0) == 1) { handle = found[0]; owned = true; }
+            }
+            if (handle == IntPtr.Zero && app.Windows.Count > 0)
+            {
+                IntPtr result;
+                Native.SendMessageTimeout(app.Windows[0], 0x7F, new IntPtr(1), IntPtr.Zero, 2, 100, out result);
+                handle = result != IntPtr.Zero ? result : Native.GetClassLongPtr(app.Windows[0], -14);
+            }
+            try
+            {
+                using (Icon icon = handle != IntPtr.Zero ? Icon.FromHandle(handle) : (Icon)SystemIcons.Application.Clone())
+                {
+                    image = icon.ToBitmap();
+                }
+            }
+            catch (ArgumentException) { image = SystemIcons.Application.ToBitmap(); }
+            if (owned) { Native.DestroyIcon(handle); }
+            icons[app.Key] = image;
+            return image;
+        }
+
+        // ---- drawing ---------------------------------------------------------
+        private static GraphicsPath Rounded(RectangleF r, float radius)
+        {
+            float d = radius * 2;
+            GraphicsPath path = new GraphicsPath();
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private void Draw()
+        {
+            int icon = S(40), gap = S(12), pad = S(12), height = S(62), lift = S(14), clockWidth = S(78);
+            int small = S(20), smallGap = S(8), statusWidth = showStatus ? S(46) : 0;
+            List<TrayIcon> trayIcons = host != null && showTray ? host.Visible() : new List<TrayIcon>();
+            int trayWidth = trayIcons.Count * (small + smallGap);
+            dockWidth = pad * 2 + (apps.Count + 1) * (icon + gap) + S(14) + trayWidth + statusWidth + smallGap
+                        + gap + clockWidth;
+            int width = dockWidth + S(20), fullHeight = height + lift;
+            Rectangle screen = Screen.PrimaryScreen.Bounds;
+            int left = screen.Left + (screen.Width - width) / 2, windowTop = screen.Bottom - fullHeight - S(6);
+
+            using (Bitmap canvas = new Bitmap(width, fullHeight, PixelFormat.Format32bppArgb))
+            {
+                using (Graphics g = Graphics.FromImage(canvas))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    RectangleF body = new RectangleF(S(10), lift, dockWidth, height - S(2));
+                    using (GraphicsPath path = Rounded(body, S(20)))
+                    using (SolidBrush fill = new SolidBrush(Color.FromArgb(165, 22, 10, 58)))
+                    using (LinearGradientBrush neon = new LinearGradientBrush(body, Color.FromArgb(0, 183, 255), Color.FromArgb(160, 80, 255), 0f))
+                    using (Pen edge = new Pen(neon, 1.6f * scale))
+                    {
+                        g.FillPath(fill, path);
+                        g.DrawPath(edge, path);
+                    }
+
+                    slots.Clear();
+                    int x = S(10) + pad, top = lift + S(9);
+                    for (int i = 0; i <= apps.Count; i++)
+                    {
+                        Item item = AddSlot(i == 0 ? "z" : "app", new Rectangle(x, top, icon, icon));
+                        Rectangle draw = item.Area;
+                        if (i == hover) { draw = new Rectangle(x - S(5), top - S(10), icon + S(10), icon + S(10)); }
+                        if (i == 0)
+                        {
+                            if (logo != null) { g.DrawImage(logo, Rectangle.Inflate(draw, S(4), S(4))); }
+                        }
+                        else
+                        {
+                            App app = apps[i - 1];
+                            item.App = app;
+                            g.DrawImage(IconFor(app), Rectangle.Inflate(draw, -S(2), -S(2)));
+                            if (app.Windows.Count > 0)
+                            {
+                                int mark = app.Active ? S(18) : S(5);
+                                using (SolidBrush dot = new SolidBrush(app.Active ? Color.FromArgb(0, 200, 255) : Color.FromArgb(200, 185, 255)))
+                                {
+                                    g.FillRectangle(dot, x + (icon - mark) / 2, top + icon + S(3), mark, S(3));
+                                }
+                            }
+                        }
+                        x += icon + gap;
+                        if (i == 0)
+                        {
+                            using (Pen line = new Pen(Color.FromArgb(90, 150, 130, 255), scale)) { g.DrawLine(line, x, top + S(4), x, top + icon - S(4)); }
+                            x += S(14);
+                        }
+                    }
+
+                    // Notification-area icons of running apps.
+                    foreach (TrayIcon trayIcon in trayIcons)
+                    {
+                        Item item = AddSlot("tray", new Rectangle(x, top + (icon - small) / 2, small, small));
+                        item.Icon = trayIcon;
+                        Rectangle draw = hover == slots.Count - 1 ? Rectangle.Inflate(item.Area, S(2), S(2)) : item.Area;
+                        g.DrawImage(trayIcon.Image, draw);
+                        x += small + smallGap;
+                    }
+
+                    // Network, volume and battery: opens quick settings, wheel changes volume.
+                    if (showStatus)
+                    {
+                        Item status = AddSlot("status", new Rectangle(x, top, statusWidth, icon));
+                        using (Font glyphs = new Font("Segoe MDL2 Assets", 10.5f * scale))
+                        using (StringFormat middle = new StringFormat())
+                        {
+                            middle.Alignment = StringAlignment.Center;
+                            middle.LineAlignment = StringAlignment.Center;
+                            g.DrawString(StatusGlyphs(), glyphs, hover == slots.Count - 1 ? Brushes.White : Brushes.Gainsboro, status.Area, middle);
+                        }
+                        x += statusWidth + smallGap;
+                    }
+                    AddSlot("clock", new Rectangle(x, top, clockWidth, icon));
+                    using (Font time = new Font("Segoe UI Semibold", 11f * scale))
+                    using (Font date = new Font("Segoe UI", 8f * scale))
+                    using (StringFormat center = new StringFormat())
+                    {
+                        center.Alignment = StringAlignment.Center;
+                        g.DrawString(DateTime.Now.ToShortTimeString(), time, Brushes.White, new RectangleF(x, top, clockWidth, S(22)), center);
+                        g.DrawString(DateTime.Now.ToShortDateString(), date, Brushes.Silver, new RectangleF(x, top + S(22), clockWidth, S(18)), center);
+                        if (notifications != null && notifications.Unread > 0)
+                        {
+                            using (SolidBrush dot = new SolidBrush(Color.FromArgb(0, 200, 255)))
+                            {
+                                g.FillEllipse(dot, x + clockWidth - S(8), top + S(4), S(8), S(8));
+                            }
+                        }
+                    }
+                }
+                WriteLayout(left, windowTop);
+                Push(canvas, left, windowTop);
+            }
+        }
+
+        private Item AddSlot(string kind, Rectangle area)
+        {
+            Item item = new Item();
+            item.Kind = kind;
+            item.Area = area;
+            slots.Add(item);
+            return item;
+        }
+
+        // For the automated test only: written when the test has created the file.
+        private void WriteLayout(int left, int top)
+        {
+            if (!File.Exists(layoutFile)) { return; }
+            StringBuilder lines = new StringBuilder();
+            foreach (Item item in slots)
+            {
+                string name = item.Icon != null ? item.Icon.Tip : (item.App != null ? item.App.Title : "");
+                lines.AppendLine(item.Kind + "|" + (left + item.Area.X + item.Area.Width / 2) + "|"
+                                 + (top + item.Area.Y + item.Area.Height / 2) + "|" + name);
+            }
+            try { File.WriteAllText(layoutFile, lines.ToString()); }
+            catch (IOException) { }
+        }
+
+        private static string StatusGlyphs()
+        {
+            bool online = System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable();
+            string text = (online ? "\uE774" : "\uEB55") + " \uE767";
+            PowerStatus power = SystemInformation.PowerStatus;
+            if ((power.BatteryChargeStatus & BatteryChargeStatus.NoSystemBattery) == 0 && power.BatteryLifePercent <= 1f)
+            {
+                text += " " + (char)(0xE850 + (int)Math.Round(power.BatteryLifePercent * 9));
+            }
+            return text;
+        }
+
+        private void Push(Bitmap canvas, int left, int top)
+        {
+            IntPtr screenDc = Native.GetDC(IntPtr.Zero);
+            IntPtr memory = Native.CreateCompatibleDC(screenDc);
+            IntPtr bitmap = canvas.GetHbitmap(Color.FromArgb(0));
+            IntPtr old = Native.SelectObject(memory, bitmap);
+            Native.Pt position = new Native.Pt(left, top), origin = new Native.Pt(0, 0);
+            Native.Sz size = new Native.Sz(canvas.Width, canvas.Height);
+            Native.Blend blend = new Native.Blend();
+            blend.Alpha = 255;
+            blend.Format = 1;
+            Native.UpdateLayeredWindow(Handle, screenDc, ref position, ref size, memory, ref origin, 0, ref blend, 2);
+            Native.SelectObject(memory, old);
+            Native.DeleteObject(bitmap);
+            Native.DeleteDC(memory);
+            Native.ReleaseDC(IntPtr.Zero, screenDc);
+        }
+
+        // ---- closing ----------------------------------------------------------
+        // Only uninstall (--stop) brings the Windows taskbar back.
+        public void Release(bool uninstalling)
+        {
+            if (uninstalling) { Taskbar.Show(); }
+            if (host != null) { host.Dispose(); host = null; }
+            if (notifications != null) { notifications.Dispose(); notifications = null; }
+            UseOwnStart(false);
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            // Alt+F4 or a polite "end task" must not take the taskbar away.
+            if (e.CloseReason == CloseReason.UserClosing || e.CloseReason == CloseReason.TaskManagerClosing) { e.Cancel = true; }
+            else { Release(false); }   // sign-out, shutdown
+            base.OnFormClosing(e);
+        }
+
+        // ---- timer -------------------------------------------------------------
+        private static bool FullScreenApp()
+        {
+            IntPtr w = Native.GetForegroundWindow();
+            if (w == IntPtr.Zero) { return false; }
+            string cls = Native.ClassOf(w);
+            if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Windows.UI.Core.CoreWindow") { return false; }
+            Native.Rect r;
+            Native.GetWindowRect(w, out r);
+            // A maximized window with a title bar also covers the screen now.
+            if (Native.IsZoomed(w) && (Native.GetWindowLong(w, -16) & 0xC00000) == 0xC00000) { return false; }
+            Rectangle s = Screen.PrimaryScreen.Bounds;
+            return r.Left <= s.Left && r.Top <= s.Top && r.Right >= s.Right && r.Bottom >= s.Bottom;
+        }
+
+        // The front-most app window on the main screen is maximized.
+        private static bool MaximizedApp()
+        {
+            bool maximized = false;
+            Native.EnumWindows(delegate(IntPtr w, IntPtr p)
+            {
+                if (!BelongsOnDock(w) || Native.IsIconic(w) || !Screen.FromHandle(w).Primary) { return true; }
+                maximized = Native.IsZoomed(w);
+                return false;
+            }, IntPtr.Zero);
+            return maximized;
+        }
+
+        // Something of ours is open, or the pointer is at the dock's place.
+        private bool Wanted()
+        {
+            if (menuOpen || (start != null && start.Visible) || (notifications != null && notifications.PanelOpen)) { return true; }
+            Rectangle screen = Screen.PrimaryScreen.Bounds;
+            Point pointer = Cursor.Position;
+            if (Math.Abs(pointer.X - (screen.Left + screen.Width / 2)) > dockWidth / 2 + S(60)) { return false; }
+            return pointer.Y >= screen.Bottom - (hidden ? 2 : S(84)) && pointer.Y < screen.Bottom;
+        }
+
+        private void SetHidden(bool value)
+        {
+            if (hidden == value) { return; }
+            hidden = value;
+            Native.ShowWindow(Handle, value ? 0 : 8);
+            if (!value) { Native.SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13); signature = ""; }
+        }
+
+        public void Tick()
+        {
+            if (host != null) { host.Raise(); }
+            if (notifications != null) { notifications.Tick(); }
+            Taskbar.Hide();
+            covered = false;
+            if (FullScreenApp()) { SetHidden(true); return; }
+            // No screen space is reserved: a maximized app gets the whole screen and
+            // the dock waits below it until the pointer reaches the bottom edge.
+            covered = (alwaysHide || MaximizedApp()) && !Wanted();
+            SetHidden(covered);
+            if (covered) { return; }
+            if (IsHandleCreated)
+            {
+                using (Graphics g = Graphics.FromHwnd(Handle))
+                {
+                    float now = g.DpiX / 96f * Settings.Get("size", 100) / 100f;
+                    if (Math.Abs(now - scale) > 0.01f) { scale = now; signature = ""; }
+                }
+            }
+            ReadWindows();
+            StringBuilder state = new StringBuilder(DateTime.Now.ToString("g"));
+            foreach (App app in apps) { state.Append('|').Append(app.Key).Append(app.Windows.Count).Append(app.Active); }
+            state.Append(Screen.PrimaryScreen.Bounds).Append(StatusGlyphs());
+            if (host != null) { host.Visible(); state.Append(host.Changes); }
+            if (notifications != null) { state.Append('n').Append(notifications.Changes); }
+            if (state.ToString() != signature) { signature = state.ToString(); Draw(); }
+        }
+
+        // ---- window switcher: ours instead of Task View / Alt+Tab ------------
+
+        internal sealed class SwitchItem
+        {
+            public IntPtr Window;
+            public string Title;
+            public Image Icon;
+        }
+
+        private static Image WindowIcon(IntPtr w)
+        {
+            IntPtr result;
+            Native.SendMessageTimeout(w, 0x7F, new IntPtr(2), IntPtr.Zero, 2, 100, out result);   // WM_GETICON, ICON_BIG
+            IntPtr handle = result != IntPtr.Zero ? result : Native.GetClassLongPtr(w, -14);        // GCL_HICONSM
+            try
+            {
+                using (Icon icon = handle != IntPtr.Zero ? Icon.FromHandle(handle) : (Icon)SystemIcons.Application.Clone())
+                {
+                    return icon.ToBitmap();
+                }
+            }
+            catch (ArgumentException) { return SystemIcons.Application.ToBitmap(); }
+        }
+
+        private List<SwitchItem> ReadSwitchItems()
+        {
+            List<SwitchItem> items = new List<SwitchItem>();
+            int own = Process.GetCurrentProcess().Id;
+            IntPtr foreground = Native.GetForegroundWindow();
+            switcherStart = -1;
+            Native.EnumWindows(delegate(IntPtr w, IntPtr p)
+            {
+                uint pid;
+                Native.GetWindowThreadProcessId(w, out pid);
+                if (pid == own || !BelongsOnDock(w)) { return true; }
+                StringBuilder title = new StringBuilder(256);
+                if (Native.GetWindowText(w, title, title.Capacity) == 0) { return true; }
+                if (w == foreground) { switcherStart = items.Count; }
+                SwitchItem item = new SwitchItem();
+                item.Window = w;
+                item.Title = title.ToString();
+                item.Icon = WindowIcon(w);
+                items.Add(item);
+                return true;
+            }, IntPtr.Zero);
+            return items;
+        }
+
+        private void SwitchTab()
+        {
+            if (switcher == null)
+            {
+                switchItems = ReadSwitchItems();
+                if (switchItems.Count == 0) { return; }
+                switcher = new SwitcherForm(scale, switchItems, this);
+                switcher.Select(switcherStart >= 0 ? (switcherStart + 1) % switchItems.Count : 0);
+                switcher.Show();
+            }
+            else
+            {
+                switcher.Step(1);
+            }
+        }
+
+        private void SwitchStep(int direction)
+        {
+            if (switcher != null) { switcher.Step(direction); }
+            else if (direction > 0) { SwitchTab(); }
+        }
+
+        private void SwitchDone()
+        {
+            SwitcherForm form = switcher;
+            if (form != null) { ActivateSwitchItem(form.Selected); }
+            else if (winKey != null) { winKey.EndSwitch(); }
+        }
+
+        internal void SwitchCancel()
+        {
+            SwitcherForm form = switcher;
+            switcher = null;
+            if (form != null) { form.Close(); form.Dispose(); }
+            if (winKey != null) { winKey.EndSwitch(); }
+        }
+
+        internal void ActivateSwitchItem(int index)
+        {
+            SwitcherForm form = switcher;
+            switcher = null;
+            if (form != null) { form.Close(); form.Dispose(); }
+            if (winKey != null) { winKey.EndSwitch(); }
+            if (index >= 0 && switchItems != null && index < switchItems.Count)
+            {
+                IntPtr w = switchItems[index].Window;
+                if (Native.IsIconic(w)) { Native.ShowWindow(w, 9); }   // SW_RESTORE
+                Native.SetForegroundWindow(w);
+            }
+        }
+
+        // ---- input -------------------------------------------------------------
+        private int SlotAt(Point point)
+        {
+            for (int i = 0; i < slots.Count; i++)
+            {
+                if (Rectangle.Inflate(slots[i].Area, S(4), S(8)).Contains(point)) { return i; }
+            }
+            return -1;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            int slot = SlotAt(e.Location);
+            if (slot != hover)
+            {
+                hover = slot;
+                string text = slot < 0 ? "" : (slots[slot].Icon != null ? slots[slot].Icon.Tip
+                              : (slots[slot].App != null ? slots[slot].App.Title : ""));
+                Draw();
+                tip.SetToolTip(this, text);
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            if (hover != -1) { hover = -1; Draw(); }
+        }
+
+        // The same Z start menu on Windows 10 and Windows 11: the Z button and
+        // the Windows key open ours on both, never the Windows one.
+        private void UseOwnStart(bool own)
+        {
+            if (own && start == null)
+            {
+                start = new StartMenu(scale);
+                winKey = new WinKeyHook(
+                    delegate { BeginInvoke((MethodInvoker)delegate { if (start != null) { start.Toggle(); } }); },
+                    delegate { BeginInvoke((MethodInvoker)delegate { if (notifications != null) { notifications.ShowPanel(); } }); });
+                winKey.Search = delegate { BeginInvoke((MethodInvoker)delegate { if (start != null) { start.OpenSearch(); } }); };
+                winKey.Tab = delegate { BeginInvoke((MethodInvoker)delegate { SwitchTab(); }); };
+                winKey.Back = delegate { BeginInvoke((MethodInvoker)delegate { SwitchStep(-1); }); };
+                winKey.Done = delegate { BeginInvoke((MethodInvoker)delegate { SwitchDone(); }); };
+                winKey.Cancel = delegate { BeginInvoke((MethodInvoker)delegate { SwitchCancel(); }); };
+            }
+            else if (!own && start != null)
+            {
+                SwitchCancel();
+                winKey.Dispose(); winKey = null;
+                start.Dispose(); start = null;
+            }
+        }
+
+        // ---- auto-update -------------------------------------------------------
+        // Once a day, in the background: offer the new version as a dock
+        // popup that stays until it is answered. Nothing downloads until the
+        // user clicks it, and the click installs quietly (see Updater).
+        private void MaybeOfferUpdate()
+        {
+            if (Settings.Get("autoupdate", 1) != 1 || !Updater.IsDue()) { return; }
+            Thread thread = new Thread(delegate()
+            {
+                Updater.MarkChecked();
+                string error;
+                UpdateInfo info;
+                if (!Updater.TryCheckLatest(out info, out error) || info == null || !AppVersion.IsNewer(info.Version)) { return; }
+                try { BeginInvoke((MethodInvoker)delegate { OfferUpdate(info); }); }
+                catch (Exception) { }   // dock closing while GitHub answered
+            });
+            thread.IsBackground = true;
+            thread.Start();
+        }
+
+        // Right-click Z > Check for updates: the user asked, so answer with a
+        // dialog when there is nothing new or the check failed.
+        private void CheckUpdatesManually()
+        {
+            Thread thread = new Thread(delegate()
+            {
+                Updater.MarkChecked();
+                string error;
+                UpdateInfo info;
+                bool ok = Updater.TryCheckLatest(out info, out error);
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (!ok)
+                        {
+                            MessageBox.Show(this, "Z LAG Dock couldn't check for updates.\n\n" + error,
+                                            "Z LAG Dock update", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        }
+                        else if (info == null || !AppVersion.IsNewer(info.Version))
+                        {
+                            MessageBox.Show(this, "You are using the latest version (" + AppVersion.Display + ").",
+                                            "Z LAG Dock update", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        }
+                        else { OfferUpdate(info); }
+                    });
+                }
+                catch (Exception) { }
+            });
+            thread.IsBackground = true;
+            thread.Start();
+        }
+
+        private void OfferUpdate(UpdateInfo info)
+        {
+            if (notifications == null || info == null) { return; }
+            Toast toast = new Toast();
+            toast.App = "Z LAG Dock";
+            toast.Title = "Update available \u00B7 " + info.Tag;
+            toast.Body = "Click to download and install it now. Windows will ask for permission.";
+            toast.Stays = true;   // our popups normally leave after a few seconds; an update waits to be answered
+            toast.Launch = info.PageUrl;
+            toast.Protocol = true;
+            UpdateInfo wanted = info;
+            toast.OpenNow = delegate
+            {
+                Updater.InstallAsync(wanted, delegate(string error)
+                {
+                    if (error == null) { return; }   // installer launched; it replaces the dock quietly
+                    try
+                    {
+                        BeginInvoke((MethodInvoker)delegate
+                        {
+                            MessageBox.Show(this, "The update couldn't be installed.\n\n" + error,
+                                            "Z LAG Dock update", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        });
+                    }
+                    catch (Exception) { }
+                });
+            };
+            notifications.ShowExternal(toast);
+        }
+
+        private static void WinKey(byte with)
+        {
+            Native.keybd_event(0x5B, 0, 0, WinKeyHook.Ours);
+            if (with != 0) { Native.keybd_event(with, 0, 0, WinKeyHook.Ours); Native.keybd_event(with, 0, 2, WinKeyHook.Ours); }
+            Native.keybd_event(0x5B, 0, 2, WinKeyHook.Ours);
+        }
+
+        private static void Start(string file)
+        {
+            try { Process.Start(file); }
+            catch (System.ComponentModel.Win32Exception) { }
+            catch (FileNotFoundException) { }
+        }
+
+        private static void Focus(IntPtr w)
+        {
+            if (Native.IsIconic(w)) { Native.ShowWindow(w, 9); }
+            if (!Native.SetForegroundWindow(w)) { Native.SwitchToThisWindow(w, true); }
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            // Volume up or down, from anywhere on the dock.
+            byte key = e.Delta > 0 ? (byte)0xAF : (byte)0xAE;
+            Native.keybd_event(key, 0, 0, IntPtr.Zero);
+            Native.keybd_event(key, 0, 2, IntPtr.Zero);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            int slot = SlotAt(e.Location);
+            if (slot < 0) { return; }
+            Item item = slots[slot];
+            if (item.Kind == "tray")
+            {
+                if (host != null) { host.Click(item.Icon, e.Button == MouseButtons.Right, Cursor.Position); }
+            }
+            else if (e.Button == MouseButtons.Right) { ShowMenu(item); }
+            else if (item.Kind == "z") { if (start != null) { start.Toggle(); } else { WinKey(0); } }
+            else if (item.Kind == "app")
+            {
+                App app = item.App;
+                if (app.Windows.Count == 0 || e.Button == MouseButtons.Middle) { Start(app.Path); }
+                else if (app.Active)
+                {
+                    if (app.Windows.Count == 1) { Native.ShowWindow(app.Windows[0], 6); }
+                    else { Focus(app.Windows[app.Windows.Count - 1]); }
+                }
+                else { Focus(app.Windows[0]); }
+            }
+            else if (item.Kind == "status") { WinKey((byte)'A'); }
+            else if (notifications != null) { notifications.ShowPanel(); }
+        }
+
+        private void ShowMenu(Item item)
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            if (item.Kind == "z")
+            {
+                menu.Items.Add("Task Manager", null, delegate { Start("taskmgr.exe"); });
+                menu.Items.Add("Settings", null, delegate { Start("ms-settings:"); });
+                menu.Items.Add("File Explorer", null, delegate { Start("explorer.exe"); });
+                menu.Items.Add("Check for updates", null, delegate { CheckUpdatesManually(); });
+                menu.Items.Add("Z LAG Dock settings", null, delegate { Process.Start(Application.ExecutablePath, "--settings"); });
+            }
+            else if (item.Kind == "app")
+            {
+                App app = item.App;
+                if (!app.Key.StartsWith("title:") && app.Path.Length > 0)
+                {
+                    menu.Items.Add("Open new window", null, delegate { Start(app.Path); });
+                    menu.Items.Add(app.Pinned ? "Unpin from dock" : "Pin to dock", null, delegate
+                    {
+                        if (app.Pinned) { pins.RemoveAll(delegate(string p) { return p.ToLowerInvariant() == app.Key; }); }
+                        else { pins.Add(app.Path); }
+                        SavePins();
+                        signature = "";
+                    });
+                }
+                if (app.Windows.Count > 0)
+                {
+                    menu.Items.Add("Close", null, delegate
+                    {
+                        foreach (IntPtr w in app.Windows) { Native.PostMessage(w, 0x10, IntPtr.Zero, IntPtr.Zero); }
+                    });
+                }
+            }
+            if (menu.Items.Count == 0) { return; }
+            Native.SetForegroundWindow(Handle);
+            menuOpen = true;
+            menu.Closed += delegate { menuOpen = false; };
+            menu.Show(Cursor.Position, ToolStripDropDownDirection.AboveRight);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            // A restarted Explorer (or a display change) brings its taskbar
+            // back at once; hide it now instead of waiting for the next tick.
+            if (m.Msg == taskbarCreated || m.Msg == 0x007E) { signature = ""; Taskbar.Hide(); }   // Explorer restarted or display changed
+            base.WndProc(ref m);
+        }
+
+        public void Open()
+        {
+            Show();
+            host = new TrayHost();
+            notifications = new Notifications(scale);
+            UseOwnStart(true);
+            Taskbar.Hide();
+            // Explorer shows its auto-hide taskbar the moment the pointer
+            // reaches the bottom edge, which is also where the dock waits.
+            // Checking every 25 ms (25x faster than the 500 ms main tick,
+            // 4x faster than the previous 100 ms edge tick) keeps any flash
+            // of it to a frame or two; the checks themselves are a couple of
+            // FindWindow calls. The same fast tick also raises the dock at
+            // the edge without a visible delay.
+            edge.Interval = 25;
+            edge.Tick += delegate { Taskbar.Hide(); if (covered && hidden && Wanted()) { covered = false; SetHidden(false); } };
+            edge.Start();
+            Tick();
+            MaybeOfferUpdate();
+        }
+    }
+
+    internal static class Program
+    {
+        private static void Log(Exception e)
+        {
+            File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zlagdock.log"), e.ToString());
+        }
+
+        [STAThread]
+        private static void Main(string[] args)
+        {
+            Native.DpiAware();
+            AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e) { Log((Exception)e.ExceptionObject); Environment.Exit(1); };
+            try { Run(args); }
+            catch (Exception e) { Log(e); Environment.ExitCode = 1; }
+        }
+
+        // Like Explorer, the dock comes back by itself if it crashes or is killed.
+        private static void Supervise(string[] args, EventWaitHandle stop)
+        {
+            bool first;
+            using (new Mutex(true, "Local\\ZLagDockSupervisor", out first))
+            {
+                if (!first) { return; }
+                stop.Reset();
+                List<DateTime> failures = new List<DateTime>();
+                while (!stop.WaitOne(0))
+                {
+                    using (Process child = Process.Start(Application.ExecutablePath, string.Join(" ", args) + " --child"))
+                    {
+                        child.WaitForExit();
+                        if (child.ExitCode == 2) { continue; }   // settings changed
+                    }
+                    failures.RemoveAll(delegate(DateTime t) { return t < DateTime.Now.AddMinutes(-2); });
+                    failures.Add(DateTime.Now);
+                    // Keep trying, more slowly if it keeps failing.
+                    stop.WaitOne(failures.Count > 4 ? 30000 : 1500);
+                }
+            }
+        }
+
+        private static void Run(string[] args)
+        {
+            List<string> options = new List<string>(args);
+            if (options.Contains("--restore")) { Taskbar.Show(); Banners.Restore(); return; }
+            if (options.Contains("--settings"))
+            {
+                bool only;
+                using (new Mutex(true, "Local\\ZLagDockSettings", out only))
+                {
+                    if (!only) { return; }
+                    Native.SetProcessDPIAware();
+                    Application.EnableVisualStyles();
+                    Application.Run(new SettingsForm());
+                }
+                return;
+            }
+            using (EventWaitHandle stop = new EventWaitHandle(false, EventResetMode.ManualReset, "Local\\ZLagDockStop"))
+            {
+                if (options.Contains("--stop")) { stop.Set(); return; }
+                if (!options.Contains("--child")) { Supervise(args, stop); return; }
+                bool first;
+                using (new Mutex(true, "Local\\ZLagDock", out first))
+                {
+                    if (!first) { return; }
+                    Native.SetProcessDPIAware();
+                    Application.EnableVisualStyles();
+                    // Must be set before the first window exists.
+                    Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                    Glass glass = options.Contains("--glass") ? new Glass() : null;
+                    Dock dock = options.Contains("--dock") ? new Dock() : null;
+                    System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+                    timer.Interval = 500;
+                    DateTime settings = Settings.Stamp;
+                    timer.Tick += delegate
+                    {
+                        if (stop.WaitOne(0)) { Application.ExitThread(); return; }
+                        if (Settings.Stamp != settings) { Environment.ExitCode = 2; Application.ExitThread(); return; }
+                        if (dock != null) { dock.Tick(); }
+                        if (glass != null) { glass.Apply(); }
+                    };
+                    // A failing dock exits and the supervisor starts a fresh one.
+                    Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e) { Log(e.Exception); Environment.ExitCode = 1; Application.ExitThread(); };
+                    try
+                    {
+                        if (dock != null) { dock.Open(); }
+                        timer.Start();
+                        Application.Run();
+                    }
+                    catch (Exception e) { Log(e); Environment.ExitCode = 1; }
+                    finally
+                    {
+                        if (dock != null) { dock.Release(stop.WaitOne(0)); }
+                        if (glass != null) { glass.Restore(); }
+                    }
+                }
+            }
+        }
+    }
+}

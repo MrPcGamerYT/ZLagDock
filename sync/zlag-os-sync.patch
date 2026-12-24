@@ -1,0 +1,3387 @@
+diff --git a/.github/workflows/visual-test.yml b/.github/workflows/visual-test.yml
+index fef057e..9c9c6b4 100644
+--- a/.github/workflows/visual-test.yml
++++ b/.github/workflows/visual-test.yml
+@@ -11,6 +11,8 @@ on:
+       - src/Executables/zlag_notify.cs
+       - src/Executables/zlag_start.cs
+       - src/Executables/zlag_settings.cs
++      - src/Executables/zlag_update.cs
++      - src/Executables/zlag_version.cs
+       - src/Executables/dock_policy.ps1
+       - src/Executables/build_dock.ps1
+       - src/Executables/install_runtimes.ps1
+diff --git a/src/Executables/build_dock.ps1 b/src/Executables/build_dock.ps1
+index ae20f47..5c6e306 100644
+--- a/src/Executables/build_dock.ps1
++++ b/src/Executables/build_dock.ps1
+@@ -8,7 +8,7 @@ foreach ($reference in 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'S
+ $options.GenerateExecutable = $true
+ $options.OutputAssembly = $Output
+ $options.CompilerOptions = '/target:winexe /optimize /win32icon:"' + (Join-Path $PSScriptRoot 'Z_LAG_Theme\zlogo.ico') + '"'
+-$sources = [string[]]@((Join-Path $PSScriptRoot 'zlag_dock.cs'), (Join-Path $PSScriptRoot 'zlag_tray.cs'), (Join-Path $PSScriptRoot 'zlag_notify.cs'), (Join-Path $PSScriptRoot 'zlag_start.cs'), (Join-Path $PSScriptRoot 'zlag_settings.cs'))
++$sources = [string[]]@((Join-Path $PSScriptRoot 'zlag_dock.cs'), (Join-Path $PSScriptRoot 'zlag_tray.cs'), (Join-Path $PSScriptRoot 'zlag_notify.cs'), (Join-Path $PSScriptRoot 'zlag_start.cs'), (Join-Path $PSScriptRoot 'zlag_settings.cs'), (Join-Path $PSScriptRoot 'zlag_update.cs'), (Join-Path $PSScriptRoot 'zlag_version.cs'))
+ $result = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromFile($options, $sources)
+ if ($result.Errors.HasErrors) {
+     throw (($result.Errors | ForEach-Object { '{0}({1}): {2}' -f (Split-Path -Leaf $_.FileName), $_.Line, $_.ErrorText }) -join "`n")
+diff --git a/src/Executables/dock_policy.ps1 b/src/Executables/dock_policy.ps1
+index 6c92c11..07d09c9 100644
+--- a/src/Executables/dock_policy.ps1
++++ b/src/Executables/dock_policy.ps1
+@@ -1,10 +1,11 @@
+-# While Z LAG Dock is installed, Windows' own taskbar and Start settings are
+-# hidden: the dock's Control Panel page is the only place. -Remove undoes it.
++# While Z LAG Dock is installed, Windows' own taskbar, Start and notification
++# settings are hidden: the dock's Control Panel page is the only place to
++# configure the shell. -Remove undoes it.
+ param([switch]$Remove)
+ $ErrorActionPreference = 'Continue'
+ $policy = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+ $blocked = "$policy\DisallowCpl"
+-$pages = 'taskbar', 'personalization-start', 'personalization-start-places'
++$pages = 'taskbar', 'personalization-start', 'personalization-start-places', 'notifications'
+ if (-not (Test-Path $policy)) { New-Item -Path $policy -Force | Out-Null }
+ 
+ # Settings app pages. Anything else already hidden stays hidden.
+diff --git a/src/Executables/zlag_dock.cs b/src/Executables/zlag_dock.cs
+index b4f6ebf..c2a0e1e 100644
+--- a/src/Executables/zlag_dock.cs
++++ b/src/Executables/zlag_dock.cs
+@@ -5,8 +5,9 @@
+ //   --stop     used by uninstall: exit and put everything back
+ //   --restore  used by uninstall: show the Windows taskbar again
+ // The Windows taskbar stays hidden until uninstall; after a crash the dock restarts. Tray icons are in zlag_tray.cs, notification
+-// popups and history in zlag_notify.cs, the Windows 10 Start menu in zlag_start.cs.
+-// Nothing is injected into other programs. Compiled on the PC by zlag_theme.ps1
++// popups and history in zlag_notify.cs, the Start menu (the same on Windows 10 and 11) in zlag_start.cs, and the version plus
++// auto-update check in zlag_update.cs.
++// Nothing is injected into other programs. Built by build.ps1
+ // with the .NET Framework that ships with Windows, so it must stay C# 5.
+ using System;
+ using System.Collections.Generic;
+@@ -21,10 +22,9 @@ using System.Text;
+ using System.Threading;
+ using System.Windows.Forms;
+ 
+-[assembly: System.Reflection.AssemblyTitle("Z LAG Dock")]
+-[assembly: System.Reflection.AssemblyProduct("Z LAG Dock")]
+-[assembly: System.Reflection.AssemblyCompany("Z LAG")]
+-[assembly: System.Reflection.AssemblyVersion("6.0.0.0")]
++// Assembly title/product/version live in zlag_version.cs (the default) and in
++// the file build.ps1 generates from -Version, so there is exactly one place
++// that stamps the version the release workflow was given.
+ 
+ namespace ZLag
+ {
+@@ -42,6 +42,7 @@ namespace ZLag
+ 
+         [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc proc, IntPtr param);
+         [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
++        [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr w);
+         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w);
+         [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr w);
+         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, StringBuilder text, int max);
+@@ -62,7 +63,21 @@ namespace ZLag
+         [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")] public static extern IntPtr GetClassLongPtr(IntPtr w, int index);
+         [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, int flags, IntPtr extra);
+         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
++        [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
++
++        // Per-monitor V2 awareness, set before any window exists: the dock then
++        // gets the monitor's real pixel resolution and DPI, so it draws at
++        // display resolution instead of being stretched (blurry) by Windows'
++        // 96-DPI virtualization on scaled displays.
++        public static void DpiAware()
++        {
++            try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) { return; } }
++            catch (EntryPointNotFoundException) { }
++            catch (DllNotFoundException) { }
++            SetProcessDPIAware();
++        }
+         [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr w, int key, byte alpha, int flags);
++        [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr w, out int key, out byte alpha, out int flags);
+         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int RegisterWindowMessage(string name);
+         [DllImport("user32.dll")] public static extern bool UpdateLayeredWindow(IntPtr w, IntPtr screen, ref Pt position, ref Sz size, IntPtr source, ref Pt sourcePosition, int key, ref Blend blend, int flags);
+         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int PrivateExtractIcons(string file, int index, int cx, int cy, IntPtr[] icons, int[] ids, int count, int flags);
+@@ -140,42 +155,189 @@ namespace ZLag
+         }
+     }
+ 
++    // Ours instead of Task View and the Alt+Tab switcher: a centred list of
++    // the open windows. Tab cycles while Win (or Alt) is held; releasing it
++    // opens the selected window, Esc cancels, clicking a row opens it too.
++    internal sealed class SwitcherForm : Form
++    {
++        private readonly float scale;
++        private readonly List<Dock.SwitchItem> items;
++        private readonly Dock owner;
++        private int selected;
++        private int offset;
++
++        public SwitcherForm(float scale, List<Dock.SwitchItem> items, Dock owner)
++        {
++            this.scale = scale;
++            this.items = items;
++            this.owner = owner;
++            FormBorderStyle = FormBorderStyle.None;
++            ShowInTaskbar = false;
++            TopMost = true;
++            StartPosition = FormStartPosition.Manual;
++            DoubleBuffered = true;
++            BackColor = Color.FromArgb(12, 8, 32);
++            Rectangle area = Look.AboveDock(scale);
++            int rows = Math.Min(items.Count, MaxRows(area));
++            Size = new Size(Math.Min(S(520), Math.Max(S(200), area.Width - S(24))), S(20) + rows * RowHeight);
++            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
++            using (GraphicsPath path = Look.Round(new RectangleF(0, 0, Width, Height), 14 * scale)) { Region = new Region(path); }
++        }
++
++        private int S(int value) { return (int)Math.Round(value * scale); }
++        private int RowHeight { get { return S(36); } }
++        private int MaxRows(Rectangle area) { return Math.Max(1, (area.Height - S(64)) / RowHeight); }
++
++        public int Selected { get { return items.Count == 0 ? -1 : selected; } }
++
++        public void Select(int index)
++        {
++            if (items.Count == 0) { return; }
++            selected = ((index % items.Count) + items.Count) % items.Count;
++            AdjustOffset();
++            Invalidate();
++        }
++
++        public void Step(int direction)
++        {
++            if (items.Count == 0) { return; }
++            Select(selected + direction);
++        }
++
++        private void AdjustOffset()
++        {
++            int visible = Math.Max(1, (Height - S(20)) / RowHeight);
++            if (selected < offset) { offset = selected; }
++            if (selected >= offset + visible) { offset = selected - visible + 1; }
++        }
++
++        protected override void OnPaint(PaintEventArgs e)
++        {
++            Graphics g = e.Graphics;
++            g.SmoothingMode = SmoothingMode.AntiAlias;
++            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
++            using (GraphicsPath path = Look.Round(new RectangleF(1, 1, Width - 3, Height - 3), 14 * scale))
++            using (Pen pen = new Pen(Color.FromArgb(120, 90, 255), S(2)))
++            using (Font font = new Font("Segoe UI", 10f))
++            using (StringFormat line = new StringFormat(StringFormatFlags.NoWrap))
++            {
++                g.DrawPath(pen, path);
++                line.Trimming = StringTrimming.EllipsisCharacter;
++                line.LineAlignment = StringAlignment.Center;
++                int visible = Math.Max(1, (Height - S(20)) / RowHeight);
++                for (int i = offset; i < items.Count && i < offset + visible; i++)
++                {
++                    int y = S(10) + (i - offset) * RowHeight;
++                    Rectangle row = new Rectangle(S(8), y, Width - S(16), RowHeight - S(4));
++                    if (i == selected)
++                    {
++                        using (GraphicsPath chip = Look.Round(row, 8 * scale))
++                        using (LinearGradientBrush fill = new LinearGradientBrush(row, Color.FromArgb(70, 40, 160), Color.FromArgb(30, 90, 200), 0f))
++                        {
++                            g.FillPath(fill, chip);
++                        }
++                    }
++                    Dock.SwitchItem item = items[i];
++                    if (item.Icon != null)
++                    {
++                        int iconSize = S(24);
++                        g.DrawImage(item.Icon, new Rectangle(row.X + S(8), row.Y + (row.Height - iconSize) / 2, iconSize, iconSize));
++                    }
++                    g.DrawString(item.Title, font, Brushes.White, new RectangleF(row.X + S(42), row.Y, row.Width - S(50), row.Height), line);
++                }
++            }
++        }
++
++        private int IndexAt(Point point)
++        {
++            int i = offset + (point.Y - S(10)) / RowHeight;
++            if (i < offset || i >= items.Count) { return -1; }
++            Rectangle row = new Rectangle(S(8), S(10) + (i - offset) * RowHeight, Width - S(16), RowHeight - S(4));
++            return row.Contains(point) ? i : -1;
++        }
++
++        protected override void OnMouseUp(MouseEventArgs e)
++        {
++            int index = IndexAt(e.Location);
++            if (index >= 0) { owner.ActivateSwitchItem(index); }
++        }
++
++        protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape) { owner.SwitchCancel(); } }
++
++        protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); owner.SwitchCancel(); }
++
++        protected override void Dispose(bool disposing)
++        {
++            if (disposing)
++            {
++                foreach (Dock.SwitchItem item in items)
++                {
++                    if (item.Icon != null) { item.Icon.Dispose(); }
++                }
++            }
++            base.Dispose(disposing);
++        }
++    }
++
+     internal sealed class Glass
+     {
+-        private readonly HashSet<IntPtr> changed = new HashSet<IntPtr>();
++        // Window handle -> extended style before we touched it, so Restore can
++        // put back exactly the layered-ness we changed and nothing else.
++        private readonly Dictionary<IntPtr, int> changed = new Dictionary<IntPtr, int>();
++        private readonly HashSet<IntPtr> coloured = new HashSet<IntPtr>();
+ 
+         private readonly byte alpha = (byte)Settings.Get("glass", 226);
+ 
+         public void Apply()
+         {
++            // "Off" in Settings means no effects at all, violet title included.
++            if (alpha >= 255) { Restore(); return; }
+             Native.EnumWindows(delegate(IntPtr w, IntPtr p)
+             {
+-                if (!changed.Contains(w) && Native.IsWindowVisible(w) && Native.ClassOf(w) == "CabinetWClass")
++                if (!Native.IsWindowVisible(w) || Native.ClassOf(w) != "CabinetWClass") { return true; }
++                int style = Native.GetWindowLong(w, -20);
++                if (!changed.ContainsKey(w)) { changed[w] = style; }
++                int wanted = changed[w] | 0x80000;   // WS_EX_LAYERED
++                if (style != wanted) { Native.SetWindowLong(w, -20, wanted); }
++                int key, flags;
++                byte current;
++                if (!Native.GetLayeredWindowAttributes(w, out key, out current, out flags) || current != alpha)
+                 {
+-                    Native.SetWindowLong(w, -20, Native.GetWindowLong(w, -20) | 0x80000);
+                     Native.SetLayeredWindowAttributes(w, 0, alpha, 2);
+-                    if (Environment.OSVersion.Version.Build >= 22000)
+-                    {
+-                        int caption = 0x0048101E, border = 0x00FF50A0;   // 0x00BBGGRR
+-                        Native.DwmSetWindowAttribute(w, 35, ref caption, 4);
+-                        Native.DwmSetWindowAttribute(w, 34, ref border, 4);
+-                    }
+-                    changed.Add(w);
++                }
++                if (Environment.OSVersion.Version.Build >= 22000 && !coloured.Contains(w))
++                {
++                    int caption = 0x0048101E, border = 0x00FF50A0;   // 0x00BBGGRR
++                    Native.DwmSetWindowAttribute(w, 35, ref caption, 4);
++                    Native.DwmSetWindowAttribute(w, 34, ref border, 4);
++                    coloured.Add(w);
+                 }
+                 return true;
+             }, IntPtr.Zero);
++            // Forget closed Explorer windows so Restore never recolours an
++            // unrelated window that later reused the handle. A merely hidden
++            // or minimized window is still a window, so it stays tracked.
++            List<IntPtr> stale = new List<IntPtr>();
++            foreach (IntPtr w in changed.Keys) { if (!Native.IsWindow(w)) { stale.Add(w); } }
++            foreach (IntPtr w in stale) { changed.Remove(w); coloured.Remove(w); }
+         }
+ 
+         public void Restore()
+         {
+-            foreach (IntPtr w in changed)
++            foreach (KeyValuePair<IntPtr, int> entry in changed)
+             {
++                IntPtr w = entry.Key;
++                if (!Native.IsWindow(w)) { continue; }
+                 Native.SetLayeredWindowAttributes(w, 0, 255, 2);
++                int now = Native.GetWindowLong(w, -20);
++                int restored = (now & ~0x80000) | (entry.Value & 0x80000);
++                if (now != restored) { Native.SetWindowLong(w, -20, restored); }
+                 int standard = -1;   // DWMWA_COLOR_DEFAULT
+                 Native.DwmSetWindowAttribute(w, 35, ref standard, 4);
+                 Native.DwmSetWindowAttribute(w, 34, ref standard, 4);
+             }
+             changed.Clear();
++            coloured.Clear();
+         }
+     }
+ 
+@@ -196,7 +358,7 @@ namespace ZLag
+ 
+     internal sealed class Dock : Form
+     {
+-        private readonly float scale;
++        private float scale;   // follows the monitor DPI while running (see Tick)
+         private readonly Dictionary<string, Bitmap> icons = new Dictionary<string, Bitmap>();
+         private readonly List<string> pins = new List<string>();
+         private readonly List<string> order = new List<string>();
+@@ -207,6 +369,9 @@ namespace ZLag
+         private Notifications notifications;
+         private StartMenu start;         // Windows 10 only
+         private WinKeyHook winKey;
++        private SwitcherForm switcher;
++        private List<SwitchItem> switchItems;
++        private int switcherStart = -1;
+         private readonly string layoutFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zlagdock-layout.txt");
+         private readonly string pinFile = System.IO.Path.Combine(
+             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Z-LAG\\dock-pins.txt");
+@@ -451,7 +616,7 @@ namespace ZLag
+                     if (showStatus)
+                     {
+                         Item status = AddSlot("status", new Rectangle(x, top, statusWidth, icon));
+-                        using (Font glyphs = new Font("Segoe MDL2 Assets", 10.5f))
++                        using (Font glyphs = new Font("Segoe MDL2 Assets", 10.5f * scale))
+                         using (StringFormat middle = new StringFormat())
+                         {
+                             middle.Alignment = StringAlignment.Center;
+@@ -461,8 +626,8 @@ namespace ZLag
+                         x += statusWidth + smallGap;
+                     }
+                     AddSlot("clock", new Rectangle(x, top, clockWidth, icon));
+-                    using (Font time = new Font("Segoe UI Semibold", 11f))
+-                    using (Font date = new Font("Segoe UI", 8f))
++                    using (Font time = new Font("Segoe UI Semibold", 11f * scale))
++                    using (Font date = new Font("Segoe UI", 8f * scale))
+                     using (StringFormat center = new StringFormat())
+                     {
+                         center.Alignment = StringAlignment.Center;
+@@ -612,6 +777,14 @@ namespace ZLag
+             covered = (alwaysHide || MaximizedApp()) && !Wanted();
+             SetHidden(covered);
+             if (covered) { return; }
++            if (IsHandleCreated)
++            {
++                using (Graphics g = Graphics.FromHwnd(Handle))
++                {
++                    float now = g.DpiX / 96f * Settings.Get("size", 100) / 100f;
++                    if (Math.Abs(now - scale) > 0.01f) { scale = now; signature = ""; }
++                }
++            }
+             ReadWindows();
+             StringBuilder state = new StringBuilder(DateTime.Now.ToString("g"));
+             foreach (App app in apps) { state.Append('|').Append(app.Key).Append(app.Windows.Count).Append(app.Active); }
+@@ -621,6 +794,105 @@ namespace ZLag
+             if (state.ToString() != signature) { signature = state.ToString(); Draw(); }
+         }
+ 
++        // ---- window switcher: ours instead of Task View / Alt+Tab ------------
++
++        internal sealed class SwitchItem
++        {
++            public IntPtr Window;
++            public string Title;
++            public Image Icon;
++        }
++
++        private static Image WindowIcon(IntPtr w)
++        {
++            IntPtr result;
++            Native.SendMessageTimeout(w, 0x7F, new IntPtr(2), IntPtr.Zero, 2, 100, out result);   // WM_GETICON, ICON_BIG
++            IntPtr handle = result != IntPtr.Zero ? result : Native.GetClassLongPtr(w, -14);        // GCL_HICONSM
++            try
++            {
++                using (Icon icon = handle != IntPtr.Zero ? Icon.FromHandle(handle) : (Icon)SystemIcons.Application.Clone())
++                {
++                    return icon.ToBitmap();
++                }
++            }
++            catch (ArgumentException) { return SystemIcons.Application.ToBitmap(); }
++        }
++
++        private List<SwitchItem> ReadSwitchItems()
++        {
++            List<SwitchItem> items = new List<SwitchItem>();
++            int own = Process.GetCurrentProcess().Id;
++            IntPtr foreground = Native.GetForegroundWindow();
++            switcherStart = -1;
++            Native.EnumWindows(delegate(IntPtr w, IntPtr p)
++            {
++                uint pid;
++                Native.GetWindowThreadProcessId(w, out pid);
++                if (pid == own || !BelongsOnDock(w)) { return true; }
++                StringBuilder title = new StringBuilder(256);
++                if (Native.GetWindowText(w, title, title.Capacity) == 0) { return true; }
++                if (w == foreground) { switcherStart = items.Count; }
++                SwitchItem item = new SwitchItem();
++                item.Window = w;
++                item.Title = title.ToString();
++                item.Icon = WindowIcon(w);
++                items.Add(item);
++                return true;
++            }, IntPtr.Zero);
++            return items;
++        }
++
++        private void SwitchTab()
++        {
++            if (switcher == null)
++            {
++                switchItems = ReadSwitchItems();
++                if (switchItems.Count == 0) { return; }
++                switcher = new SwitcherForm(scale, switchItems, this);
++                switcher.Select(switcherStart >= 0 ? (switcherStart + 1) % switchItems.Count : 0);
++                switcher.Show();
++            }
++            else
++            {
++                switcher.Step(1);
++            }
++        }
++
++        private void SwitchStep(int direction)
++        {
++            if (switcher != null) { switcher.Step(direction); }
++            else if (direction > 0) { SwitchTab(); }
++        }
++
++        private void SwitchDone()
++        {
++            SwitcherForm form = switcher;
++            if (form != null) { ActivateSwitchItem(form.Selected); }
++            else if (winKey != null) { winKey.EndSwitch(); }
++        }
++
++        internal void SwitchCancel()
++        {
++            SwitcherForm form = switcher;
++            switcher = null;
++            if (form != null) { form.Close(); form.Dispose(); }
++            if (winKey != null) { winKey.EndSwitch(); }
++        }
++
++        internal void ActivateSwitchItem(int index)
++        {
++            SwitcherForm form = switcher;
++            switcher = null;
++            if (form != null) { form.Close(); form.Dispose(); }
++            if (winKey != null) { winKey.EndSwitch(); }
++            if (index >= 0 && switchItems != null && index < switchItems.Count)
++            {
++                IntPtr w = switchItems[index].Window;
++                if (Native.IsIconic(w)) { Native.ShowWindow(w, 9); }   // SW_RESTORE
++                Native.SetForegroundWindow(w);
++            }
++        }
++
+         // ---- input -------------------------------------------------------------
+         private int SlotAt(Point point)
+         {
+@@ -649,21 +921,113 @@ namespace ZLag
+             if (hover != -1) { hover = -1; Draw(); }
+         }
+ 
+-        // Windows 11 already has a centred menu; Windows 10 gets ours.
++        // The same Z start menu on Windows 10 and Windows 11: the Z button and
++        // the Windows key open ours on both, never the Windows one.
+         private void UseOwnStart(bool own)
+         {
+-            if (own && Environment.OSVersion.Version.Build < 22000 && start == null)
++            if (own && start == null)
+             {
+                 start = new StartMenu(scale);
+-                winKey = new WinKeyHook(delegate { BeginInvoke((MethodInvoker)delegate { if (start != null) { start.Toggle(); } }); });
++                winKey = new WinKeyHook(
++                    delegate { BeginInvoke((MethodInvoker)delegate { if (start != null) { start.Toggle(); } }); },
++                    delegate { BeginInvoke((MethodInvoker)delegate { if (notifications != null) { notifications.ShowPanel(); } }); });
++                winKey.Search = delegate { BeginInvoke((MethodInvoker)delegate { if (start != null) { start.OpenSearch(); } }); };
++                winKey.Tab = delegate { BeginInvoke((MethodInvoker)delegate { SwitchTab(); }); };
++                winKey.Back = delegate { BeginInvoke((MethodInvoker)delegate { SwitchStep(-1); }); };
++                winKey.Done = delegate { BeginInvoke((MethodInvoker)delegate { SwitchDone(); }); };
++                winKey.Cancel = delegate { BeginInvoke((MethodInvoker)delegate { SwitchCancel(); }); };
+             }
+             else if (!own && start != null)
+             {
++                SwitchCancel();
+                 winKey.Dispose(); winKey = null;
+                 start.Dispose(); start = null;
+             }
+         }
+ 
++        // ---- auto-update -------------------------------------------------------
++        // Once a day, in the background: offer the new version as a dock
++        // popup that stays until it is answered. Nothing downloads until the
++        // user clicks it, and the click installs quietly (see Updater).
++        private void MaybeOfferUpdate()
++        {
++            if (Settings.Get("autoupdate", 1) != 1 || !Updater.IsDue()) { return; }
++            Thread thread = new Thread(delegate()
++            {
++                Updater.MarkChecked();
++                string error;
++                UpdateInfo info;
++                if (!Updater.TryCheckLatest(out info, out error) || info == null || !AppVersion.IsNewer(info.Version)) { return; }
++                try { BeginInvoke((MethodInvoker)delegate { OfferUpdate(info); }); }
++                catch (Exception) { }   // dock closing while GitHub answered
++            });
++            thread.IsBackground = true;
++            thread.Start();
++        }
++
++        // Right-click Z > Check for updates: the user asked, so answer with a
++        // dialog when there is nothing new or the check failed.
++        private void CheckUpdatesManually()
++        {
++            Thread thread = new Thread(delegate()
++            {
++                Updater.MarkChecked();
++                string error;
++                UpdateInfo info;
++                bool ok = Updater.TryCheckLatest(out info, out error);
++                try
++                {
++                    BeginInvoke((MethodInvoker)delegate
++                    {
++                        if (!ok)
++                        {
++                            MessageBox.Show(this, "Z LAG Dock couldn't check for updates.\n\n" + error,
++                                            "Z LAG Dock update", MessageBoxButtons.OK, MessageBoxIcon.Error);
++                        }
++                        else if (info == null || !AppVersion.IsNewer(info.Version))
++                        {
++                            MessageBox.Show(this, "You are using the latest version (" + AppVersion.Display + ").",
++                                            "Z LAG Dock update", MessageBoxButtons.OK, MessageBoxIcon.Information);
++                        }
++                        else { OfferUpdate(info); }
++                    });
++                }
++                catch (Exception) { }
++            });
++            thread.IsBackground = true;
++            thread.Start();
++        }
++
++        private void OfferUpdate(UpdateInfo info)
++        {
++            if (notifications == null || info == null) { return; }
++            Toast toast = new Toast();
++            toast.App = "Z LAG Dock";
++            toast.Title = "Update available \u00B7 " + info.Tag;
++            toast.Body = "Click to download and install it now. Windows will ask for permission.";
++            toast.Stays = true;   // our popups normally leave after a few seconds; an update waits to be answered
++            toast.Launch = info.PageUrl;
++            toast.Protocol = true;
++            UpdateInfo wanted = info;
++            toast.OpenNow = delegate
++            {
++                Updater.InstallAsync(wanted, delegate(string error)
++                {
++                    if (error == null) { return; }   // installer launched; it replaces the dock quietly
++                    try
++                    {
++                        BeginInvoke((MethodInvoker)delegate
++                        {
++                            MessageBox.Show(this, "The update couldn't be installed.\n\n" + error,
++                                            "Z LAG Dock update", MessageBoxButtons.OK, MessageBoxIcon.Error);
++                        });
++                    }
++                    catch (Exception) { }
++                });
++            };
++            notifications.ShowExternal(toast);
++        }
++
+         private static void WinKey(byte with)
+         {
+             Native.keybd_event(0x5B, 0, 0, WinKeyHook.Ours);
+@@ -726,6 +1090,7 @@ namespace ZLag
+                 menu.Items.Add("Task Manager", null, delegate { Start("taskmgr.exe"); });
+                 menu.Items.Add("Settings", null, delegate { Start("ms-settings:"); });
+                 menu.Items.Add("File Explorer", null, delegate { Start("explorer.exe"); });
++                menu.Items.Add("Check for updates", null, delegate { CheckUpdatesManually(); });
+                 menu.Items.Add("Z LAG Dock settings", null, delegate { Process.Start(Application.ExecutablePath, "--settings"); });
+             }
+             else if (item.Kind == "app")
+@@ -759,8 +1124,9 @@ namespace ZLag
+ 
+         protected override void WndProc(ref Message m)
+         {
+-            // The next tick hides a restarted Explorer's taskbar again.
+-            if (m.Msg == taskbarCreated || m.Msg == 0x007E) { signature = ""; }   // Explorer restarted or display changed
++            // A restarted Explorer (or a display change) brings its taskbar
++            // back at once; hide it now instead of waiting for the next tick.
++            if (m.Msg == taskbarCreated || m.Msg == 0x007E) { signature = ""; Taskbar.Hide(); }   // Explorer restarted or display changed
+             base.WndProc(ref m);
+         }
+ 
+@@ -771,10 +1137,18 @@ namespace ZLag
+             notifications = new Notifications(scale);
+             UseOwnStart(true);
+             Taskbar.Hide();
+-            edge.Interval = 100;
++            // Explorer shows its auto-hide taskbar the moment the pointer
++            // reaches the bottom edge, which is also where the dock waits.
++            // Checking every 25 ms (25x faster than the 500 ms main tick,
++            // 4x faster than the previous 100 ms edge tick) keeps any flash
++            // of it to a frame or two; the checks themselves are a couple of
++            // FindWindow calls. The same fast tick also raises the dock at
++            // the edge without a visible delay.
++            edge.Interval = 25;
+             edge.Tick += delegate { Taskbar.Hide(); if (covered && hidden && Wanted()) { covered = false; SetHidden(false); } };
+             edge.Start();
+             Tick();
++            MaybeOfferUpdate();
+         }
+     }
+ 
+@@ -788,6 +1162,7 @@ namespace ZLag
+         [STAThread]
+         private static void Main(string[] args)
+         {
++            Native.DpiAware();
+             AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e) { Log((Exception)e.ExceptionObject); Environment.Exit(1); };
+             try { Run(args); }
+             catch (Exception e) { Log(e); Environment.ExitCode = 1; }
+diff --git a/src/Executables/zlag_notify.cs b/src/Executables/zlag_notify.cs
+index 4a1fce7..52fdfbb 100644
+--- a/src/Executables/zlag_notify.cs
++++ b/src/Executables/zlag_notify.cs
+@@ -21,6 +21,7 @@ namespace ZLag
+         public long Id, Arrived;
+         public string App = "", Title = "", Body = "", Image = "", Launch = "";
+         public bool Protocol, Stays, HasActions;
++        public Action OpenNow;   // our own toasts (e.g. an update): what a click does instead of opening App
+         public DateTime Time { get { return DateTime.FromFileTime(Arrived); } }
+     }
+ 
+@@ -265,6 +266,12 @@ namespace ZLag
+ 
+         public static void Open(Toast toast)
+         {
++            if (toast.OpenNow != null)
++            {
++                try { toast.OpenNow(); }
++                catch (Exception) { }
++                return;
++            }
+             Uri link;
+             bool web = toast.Protocol && Uri.TryCreate(toast.Launch, UriKind.Absolute, out link) && !link.IsFile && !link.IsUnc;
+             try
+@@ -307,14 +314,15 @@ namespace ZLag
+             catch (IOException) { }
+             catch (UnauthorizedAccessException) { }
+             using (Font small = new Font("Segoe UI", 8f))
++            using (Font smallEmoji = new Font("Segoe UI Emoji", 8f))
+             using (Font bold = new Font("Segoe UI Semibold", 10f))
++            using (Font titleEmoji = new Font("Segoe UI Emoji", 10f))
+             using (Font text = new Font("Segoe UI", 9f))
++            using (Font bodyEmoji = new Font("Segoe UI Emoji", 9f))
+             using (Font letter = new Font("Segoe UI Semibold", 15f))
+-            using (StringFormat line = new StringFormat(StringFormatFlags.NoWrap))
+-            using (StringFormat lines = new StringFormat(StringFormatFlags.LineLimit))
++            using (Font letterEmoji = new Font("Segoe UI Emoji", 14f))
+             using (StringFormat center = new StringFormat())
+             {
+-                line.Trimming = lines.Trimming = StringTrimming.EllipsisCharacter;
+                 center.Alignment = center.LineAlignment = StringAlignment.Center;
+                 string app = NameOf(toast.App);
+                 if (picture != null) { g.DrawImage(picture, tile); picture.Dispose(); }
+@@ -325,17 +333,23 @@ namespace ZLag
+                     {
+                         g.FillPath(fill, path);
+                     }
+-                    g.DrawString(app.Length > 0 ? app.Substring(0, 1).ToUpper() : "Z", letter, Brushes.White, tile, center);
++                    string initial = "Z";
++                    if (app.Length > 0)
++                    {
++                        int take = char.IsHighSurrogate(app[0]) && app.Length > 1 ? 2 : 1;
++                        initial = app.Substring(0, take).ToUpper();
++                    }
++                    g.DrawString(initial, EmojiText.IsEmoji(initial) ? letterEmoji : letter, Brushes.White, tile, center);
+                 }
+                 int x = tile.Right + s(12), width = r.Right - x - s(14);
+                 using (SolidBrush accent = new SolidBrush(Color.FromArgb(125, 215, 255)))
+                 {
+-                    g.DrawString(app + "  \u00B7  " + toast.Time.ToShortTimeString(), small, accent, new RectangleF(x, r.Y + s(8), width - s(18), s(18)), line);
++                    EmojiText.Draw(g, app + "  \u00B7  " + toast.Time.ToShortTimeString(), small, smallEmoji, accent, new RectangleF(x, r.Y + s(8), width - s(18), s(18)));
+                 }
+                 g.DrawString("\u00D7", bold, Brushes.Silver, r.Right - s(24), r.Y + s(5));
+-                g.DrawString(toast.Title, bold, Brushes.White, new RectangleF(x, r.Y + s(26), width, s(20)), line);
++                EmojiText.Draw(g, toast.Title, bold, titleEmoji, Brushes.White, new RectangleF(x, r.Y + s(26), width, s(20)));
+                 string body = toast.Body + (toast.HasActions && toast.Body.Length == 0 ? "Open the app to respond" : "");
+-                g.DrawString(body, text, Brushes.Gainsboro, new RectangleF(x, r.Y + s(46), width, s(36)), lines);
++                EmojiText.Draw(g, body, text, bodyEmoji, Brushes.Gainsboro, new RectangleF(x, r.Y + s(46), width, s(36)));
+             }
+         }
+ 
+@@ -353,6 +367,195 @@ namespace ZLag
+         }
+     }
+ 
++    // Notification text can contain emoji, which Segoe UI has no glyphs for:
++    // GDI+ then draws hollow boxes. Emoji runs are drawn with Segoe UI Emoji
++    // instead (monochrome outlines under GDI, but the right shapes), keeping
++    // the same word wrap and ellipsis behaviour as the single-font layout.
++    internal static class EmojiText
++    {
++        private sealed class Token
++        {
++            public string Text;
++            public bool Emoji;
++            public bool SpaceBefore;
++            public float Width;
++        }
++
++        private static bool EmojiStart(int cp)
++        {
++            if (cp >= 0x1F000 && cp <= 0x1FAFF) { return true; }
++            if (cp >= 0x2600 && cp <= 0x27BF) { return true; }
++            if (cp >= 0x2300 && cp <= 0x23FF) { return true; }
++            if (cp >= 0x2B00 && cp <= 0x2BFF) { return true; }
++            if (cp >= 0x2194 && cp <= 0x21AA) { return true; }
++            return cp == 0x203C || cp == 0x2049 || cp == 0x2122 || cp == 0x2139 || cp == 0x24C2
++                || cp == 0x2934 || cp == 0x2935 || cp == 0x3030 || cp == 0x303D || cp == 0x3297 || cp == 0x3299;
++        }
++
++        private static bool Extender(int cp)
++        {
++            return cp == 0xFE0F || cp == 0x20E3 || (cp >= 0x1F3FB && cp <= 0x1F3FF);
++        }
++
++        private static int CodePoint(string s, int i, out int length)
++        {
++            if (char.IsHighSurrogate(s[i]) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
++            {
++                length = 2;
++                return char.ConvertToUtf32(s[i], s[i + 1]);
++            }
++            length = 1;
++            return s[i];
++        }
++
++        private static bool Keycap(string s, int i)
++        {
++            char c = s[i];
++            if (!((c >= '0' && c <= '9') || c == '#' || c == '*')) { return false; }
++            int j = i + 1, len;
++            if (j < s.Length && CodePoint(s, j, out len) == 0xFE0F) { j += len; }
++            return j < s.Length && CodePoint(s, j, out len) == 0x20E3;
++        }
++
++        public static bool IsEmoji(string s)
++        {
++            if (string.IsNullOrEmpty(s)) { return false; }
++            int len;
++            return EmojiStart(CodePoint(s, 0, out len)) || Keycap(s, 0);
++        }
++
++        private static void FlushWord(List<Token> tokens, StringBuilder word, ref bool spaceBefore)
++        {
++            if (word.Length == 0) { return; }
++            Token token = new Token();
++            token.Text = word.ToString();
++            token.Emoji = false;
++            token.SpaceBefore = spaceBefore;
++            tokens.Add(token);
++            word.Length = 0;
++            spaceBefore = false;
++        }
++
++        private static List<Token> Tokens(string s)
++        {
++            List<Token> tokens = new List<Token>();
++            StringBuilder word = new StringBuilder();
++            bool pendingSpace = false;
++            int i = 0, len;
++            while (i < s.Length)
++            {
++                int cp = CodePoint(s, i, out len);
++                if (cp == ' ')
++                {
++                    FlushWord(tokens, word, ref pendingSpace);
++                    pendingSpace = tokens.Count > 0;
++                    i += len;
++                    continue;
++                }
++                if (EmojiStart(cp) || Keycap(s, i))
++                {
++                    FlushWord(tokens, word, ref pendingSpace);
++                    StringBuilder seq = new StringBuilder();
++                    seq.Append(s, i, len);
++                    i += len;
++                    while (i < s.Length)
++                    {
++                        int atLen;
++                        int next = CodePoint(s, i, out atLen);
++                        if (Extender(next)) { seq.Append(s, i, atLen); i += atLen; continue; }
++                        if (next == 0x200D && i + atLen < s.Length)
++                        {
++                            int joinedLen;
++                            int joined = CodePoint(s, i + atLen, out joinedLen);
++                            if (EmojiStart(joined))
++                            {
++                                seq.Append(s, i, atLen + joinedLen);
++                                i += atLen + joinedLen;
++                                continue;
++                            }
++                        }
++                        break;
++                    }
++                    Token token = new Token();
++                    token.Text = seq.ToString();
++                    token.Emoji = true;
++                    token.SpaceBefore = pendingSpace;
++                    tokens.Add(token);
++                    pendingSpace = false;
++                    continue;
++                }
++                word.Append(s, i, len);
++                i += len;
++                if (word.Length >= 24) { FlushWord(tokens, word, ref pendingSpace); }
++            }
++            FlushWord(tokens, word, ref pendingSpace);
++            return tokens;
++        }
++
++        public static void Draw(Graphics g, string text, Font font, Font emojiFont, Brush brush, RectangleF bounds)
++        {
++            if (string.IsNullOrEmpty(text) || bounds.Width <= 0 || bounds.Height <= 0) { return; }
++            using (StringFormat fmt = (StringFormat)StringFormat.GenericTypographic.Clone())
++            {
++                fmt.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
++                float spaceWidth = g.MeasureString(" ", font, new SizeF(100000, 1000), fmt).Width;
++                List<Token> tokens = Tokens(text);
++                foreach (Token token in tokens)
++                {
++                    token.Width = g.MeasureString(token.Text, token.Emoji ? emojiFont : font, new SizeF(100000, 1000), fmt).Width;
++                }
++                float lineHeight = Math.Max(font.GetHeight(g), emojiFont.GetHeight(g));
++                int maxLines = Math.Max(1, (int)(bounds.Height / lineHeight));
++                List<List<Token>> lines = new List<List<Token>>();
++                List<Token> line = new List<Token>();
++                float width = 0;
++                foreach (Token token in tokens)
++                {
++                    float add = token.Width + (token.SpaceBefore && line.Count > 0 ? spaceWidth : 0);
++                    if (line.Count > 0 && width + add > bounds.Width)
++                    {
++                        lines.Add(line);
++                        line = new List<Token>();
++                        width = 0;
++                        add = token.Width;
++                    }
++                    line.Add(token);
++                    width += add;
++                }
++                if (line.Count > 0) { lines.Add(line); }
++                bool ellipsized = lines.Count > maxLines;
++                if (ellipsized) { lines.RemoveRange(maxLines, lines.Count - maxLines); }
++                float ellipsisWidth = g.MeasureString("\u2026", font, new SizeF(100000, 1000), fmt).Width;
++                float y = bounds.Y;
++                for (int li = 0; li < lines.Count; li++)
++                {
++                    List<Token> tokensLine = lines[li];
++                    bool lastLine = ellipsized && li == lines.Count - 1;
++                    if (lastLine)
++                    {
++                        float w = 0;
++                        foreach (Token token in tokensLine) { w += token.Width + (token.SpaceBefore ? spaceWidth : 0); }
++                        while (tokensLine.Count > 0 && w + ellipsisWidth > bounds.Width)
++                        {
++                            Token last = tokensLine[tokensLine.Count - 1];
++                            tokensLine.RemoveAt(tokensLine.Count - 1);
++                            w -= last.Width + (last.SpaceBefore ? spaceWidth : 0);
++                        }
++                    }
++                    float x = bounds.X;
++                    foreach (Token token in tokensLine)
++                    {
++                        if (token.SpaceBefore && x > bounds.X) { x += spaceWidth; }
++                        g.DrawString(token.Text, token.Emoji ? emojiFont : font, brush, new PointF(x, y), fmt);
++                        x += token.Width;
++                    }
++                    if (lastLine) { g.DrawString("\u2026", font, brush, new PointF(x, y), fmt); }
++                    y += lineHeight;
++                }
++            }
++        }
++    }
++
+     internal sealed class Popup : Form
+     {
+         public readonly Toast Toast;
+@@ -600,6 +803,17 @@ namespace ZLag
+             File.WriteAllLines(Path.Combine(folder, "notify-cleared.txt"), lines.ToArray());
+         }
+ 
++        // A toast of our own (the update offer): the same popup, but it is not
++        // part of the Windows record, so it lives only as a popup until it is
++        // answered or dismissed. With Stays set it waits instead of leaving.
++        public void ShowExternal(Toast toast)
++        {
++            if (toast == null || panel != null) { return; }
++            popups.Add(new Popup(toast, scale));
++            if (popups.Count > 3) { popups[0].Dispose(); popups.RemoveAt(0); }
++            Arrange();
++        }
++
+         public void ShowPanel()
+         {
+             // The click that took focus away from the panel must not reopen it.
+diff --git a/src/Executables/zlag_settings.cs b/src/Executables/zlag_settings.cs
+index 68b6e81..6f1f31f 100644
+--- a/src/Executables/zlag_settings.cs
++++ b/src/Executables/zlag_settings.cs
+@@ -4,6 +4,7 @@ using System.Collections.Generic;
+ using System.Diagnostics;
+ using System.Drawing;
+ using System.IO;
++using System.Threading;
+ using System.Windows.Forms;
+ 
+ namespace ZLag
+@@ -32,11 +33,11 @@ namespace ZLag
+     internal sealed class SettingsForm : Form
+     {
+         private readonly ComboBox size, glass, popup;
+-        private readonly CheckBox alwaysHide, tray, status, recent;
++        private readonly CheckBox alwaysHide, tray, status, recent, autoUpdate;
+         private static readonly int[] Sizes = { 85, 100, 120 };
+         private static readonly int[] Alphas = { 255, 240, 226, 205 };
+         private static readonly int[] Seconds = { 5, 7, 10, 20 };
+-        private int row = 64;
++        private int row = 84;
+ 
+         public SettingsForm()
+         {
+@@ -45,26 +46,52 @@ namespace ZLag
+             Font = new Font("Segoe UI", 9f);
+             AutoScaleDimensions = new SizeF(96f, 96f);
+             AutoScaleMode = AutoScaleMode.Dpi;
+-            ClientSize = new Size(460, 500);
++            ClientSize = new Size(460, 580);
+             FormBorderStyle = FormBorderStyle.FixedDialog;
+             MaximizeBox = false;
+             StartPosition = FormStartPosition.CenterScreen;
+             BackColor = Color.White;
+ 
++            // Header like a stock Control Panel page: the applet icon beside
++            // the title (the logo install.ps1 copies next to the EXE).
++            PictureBox icon = new PictureBox();
++            icon.SetBounds(20, 14, 40, 40);
++            icon.SizeMode = PictureBoxSizeMode.Zoom;
++            icon.BackColor = BackColor;
++            string logoPath = Path.Combine(Application.StartupPath, "zlogo.png");
++            if (File.Exists(logoPath))
++            {
++                try
++                {
++                    using (FileStream stream = File.OpenRead(logoPath))
++                    using (Image loaded = Image.FromStream(stream)) { icon.Image = new Bitmap(loaded); }
++                }
++                catch (Exception) { }
++            }
++            Controls.Add(icon);
++
+             Label title = new Label();
+             title.Text = "Customise the taskbar, Start menu, notifications and File Explorer";
+             title.ForeColor = Color.FromArgb(0, 51, 153);
+             title.Font = new Font("Segoe UI", 11f);
+-            title.SetBounds(20, 14, 420, 44);
++            title.SetBounds(68, 14, 372, 44);
+             Controls.Add(title);
+ 
++            // The real software version, stamped into the executable at build
++            // time from the same version the release was made with.
++            Label version = new Label();
++            version.Text = "Version " + AppVersion.Display + "   \u00B7   Windows 10 and Windows 11   \u00B7   the same Start menu on both";
++            version.ForeColor = Color.DimGray;
++            version.SetBounds(68, 58, 372, 20);
++            Controls.Add(version);
++
+             Heading("Taskbar");
+             size = Choice("Size", new string[] { "Small", "Medium", "Large" }, Sizes, Settings.Get("size", 100));
+             alwaysHide = Tick("Always hide (show at the bottom edge of the screen)", Settings.Get("alwayshide", 0) == 1);
+             tray = Tick("Show app icons (tray)", Settings.Get("showtray", 1) == 1);
+             status = Tick("Show network, volume and battery", Settings.Get("showstatus", 1) == 1);
+             row += 8;
+-            Heading("Start menu (Windows 10)");
++            Heading("Start menu");
+             recent = Tick("Show recently opened files", Settings.Get("showrecent", 1) == 1);
+             row += 8;
+             Heading("File Explorer");
+@@ -72,13 +99,76 @@ namespace ZLag
+             Heading("Notifications");
+             popup = Choice("Popups stay for", new string[] { "5 seconds", "7 seconds", "10 seconds", "20 seconds" }, Seconds, Settings.Get("popup", 7));
+ 
+-            Button reset = Push("Reset Start pins", 20, 456);
++            Heading("Updates");
++            autoUpdate = Tick("Automatically check for updates once a day", Settings.Get("autoupdate", 1) == 1);
++            Button check = Push("Check now", 36, row);
++            check.Width = 140;
++            Label updateStatus = new Label();
++            updateStatus.SetBounds(188, row + 4, 252, 22);
++            Controls.Add(updateStatus);
++            row += 36;
++            check.Click += delegate
++            {
++                check.Enabled = false;
++                updateStatus.Text = "Checking GitHub\u2026";
++                Thread thread = new Thread(delegate()
++                {
++                    Updater.MarkChecked();
++                    string error;
++                    UpdateInfo info;
++                    bool found = Updater.TryCheckLatest(out info, out error);
++                    try
++                    {
++                        BeginInvoke((MethodInvoker)delegate
++                        {
++                            check.Enabled = true;
++                            if (!found)
++                            {
++                                updateStatus.Text = "Couldn't check \u2014 try again when online.";
++                                return;
++                            }
++                            if (info == null || !AppVersion.IsNewer(info.Version))
++                            {
++                                updateStatus.Text = "You're up to date (" + AppVersion.Display + ").";
++                                return;
++                            }
++                            updateStatus.Text = info.Tag + " is available.";
++                            if (MessageBox.Show(this, "Z LAG Dock " + info.Tag + " is available.\n\nDownload and install it now?",
++                                                Text, MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) { return; }
++                            check.Enabled = false;
++                            updateStatus.Text = "Downloading\u2026";
++                            Updater.InstallAsync(info, delegate(string installError)
++                            {
++                                try
++                                {
++                                    BeginInvoke((MethodInvoker)delegate
++                                    {
++                                        check.Enabled = true;
++                                        updateStatus.Text = installError == null ? "Installing\u2026" : "Update failed.";
++                                        if (installError != null)
++                                        {
++                                            MessageBox.Show(this, "The update couldn't be installed.\n\n" + installError,
++                                                            Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
++                                        }
++                                    });
++                                }
++                                catch (Exception) { }
++                            });
++                        });
++                    }
++                    catch (Exception) { }   // settings closed while GitHub answered
++                });
++                thread.IsBackground = true;
++                thread.Start();
++            };
++
++            Button reset = Push("Reset Start pins", 20, 536);
+             reset.Click += delegate
+             {
+                 File.Delete(Path.Combine(Settings.Folder, "start-pins.txt"));
+                 Save();
+             };
+-            Button remove = Push("Uninstall...", 140, 456);
++            Button remove = Push("Uninstall...", 140, 536);
+             remove.Click += delegate
+             {
+                 if (MessageBox.Show(this, "Remove Z LAG Dock and go back to the Windows taskbar, popups and File Explorer look?",
+@@ -86,7 +176,7 @@ namespace ZLag
+                 try { Process.Start(Path.Combine(Application.StartupPath, "Remove Z LAG Dock.cmd")); Close(); }
+                 catch (System.ComponentModel.Win32Exception) { }
+             };
+-            Button ok = Push("OK", 240, 456), cancel = Push("Cancel", 344, 456);
++            Button ok = Push("OK", 240, 536), cancel = Push("Cancel", 344, 536);
+             ok.Width = 96;
+             cancel.Width = 96;
+             ok.Click += delegate { Save(); Close(); };
+@@ -149,7 +239,8 @@ namespace ZLag
+             {
+                 "size=" + Sizes[size.SelectedIndex], "alwayshide=" + (alwaysHide.Checked ? 1 : 0),
+                 "showtray=" + (tray.Checked ? 1 : 0), "showstatus=" + (status.Checked ? 1 : 0), "showrecent=" + (recent.Checked ? 1 : 0),
+-                "glass=" + Alphas[glass.SelectedIndex], "popup=" + Seconds[popup.SelectedIndex]
++                "glass=" + Alphas[glass.SelectedIndex], "popup=" + Seconds[popup.SelectedIndex],
++                "autoupdate=" + (autoUpdate.Checked ? 1 : 0)
+             });
+         }
+     }
+diff --git a/src/Executables/zlag_start.cs b/src/Executables/zlag_start.cs
+index bf5f0a8..49cd592 100644
+--- a/src/Executables/zlag_start.cs
++++ b/src/Executables/zlag_start.cs
+@@ -1,5 +1,6 @@
+-// Z LAG Start: a centred, Windows 11 style Start menu for Windows 10. Opened by
+-// the dock's Z button and by the Windows key. Windows 11 keeps its own menu.
++// Z LAG Start: a centred, Windows 11 style Start menu, identical on Windows 10
++// and Windows 11. Opened by the dock's Z button and by the Windows key; the
++// Windows menu is never opened while the dock is running.
+ using System;
+ using System.Collections.Generic;
+ using System.Diagnostics;
+@@ -105,7 +106,12 @@ namespace ZLag
+         }
+     }
+ 
+-    // The Windows key on its own opens our menu; every Win+key shortcut is left alone.
++    // The Windows key on its own opens our menu on Windows 10 and 11 alike;
++    // every Win+key shortcut is left alone. The physical Win key-down is
++    // swallowed (Windows 11 can act on the down event alone), and if another
++    // key follows while Win is held, a marked Win key-down is synthesized
++    // first so the shortcut (Win+R, Win+Tab, ...) reaches Windows intact.
++    // A lone Win key-up then opens our menu and is swallowed too.
+     internal sealed class WinKeyHook : IDisposable
+     {
+         public static readonly IntPtr Ours = new IntPtr(0x5A4C4147);   // marks the dock's own key presses
+@@ -117,20 +123,62 @@ namespace ZLag
+         [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wp, IntPtr lp);
+         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string name);
+ 
++        // The hook runs on its own message-pumping thread, never the dock UI
++        // thread: Windows drops low-level hook events whose callback does not
++        // return within ~300 ms, and a busy UI tick (draw, glass, notification
++        // reads) used to make it skip the Win key-down - after which Win+N
++        // reached Windows and opened its notification centre instead of ours.
++        [StructLayout(LayoutKind.Sequential)]
++        private struct Msg { public IntPtr Window; public uint Message; public IntPtr WParam; public IntPtr LParam; public uint Time; public Point Point; }
++        [DllImport("kernel32.dll")] private static extern int GetCurrentThreadId();
++        [DllImport("user32.dll")] private static extern int GetMessage(out Msg msg, IntPtr window, uint min, uint max);
++        [DllImport("user32.dll")] private static extern bool TranslateMessage(ref Msg msg);
++        [DllImport("user32.dll")] private static extern IntPtr DispatchMessage(ref Msg msg);
++        [DllImport("user32.dll")] private static extern bool PostThreadMessage(int thread, uint message, IntPtr wparam, IntPtr lparam);
++
+         [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+         private static bool Held(int code) { return (GetAsyncKeyState(code) & 0x8000) != 0; }
+ 
+         private readonly Proc proc;
+         private readonly Action pressed;
++        private readonly Action notify;
++        public Action Search, Tab, Back, Done, Cancel;   // wired by the dock after construction
++        private readonly Thread thread;
++        private readonly ManualResetEvent installed;
++        private int threadId;
+         private IntPtr hook;
+         private bool alone;
++        private bool notified;   // Win+N already answered for this Win press
++        private bool injected;   // a marked Win key-down was synthesized for a chord
++        private volatile bool switching;   // our switcher is open (Win+Tab / Alt+Tab)
+         private int held;
+ 
+-        public WinKeyHook(Action pressed)
++        public WinKeyHook(Action pressed) : this(pressed, null) { }
++
++        public WinKeyHook(Action pressed, Action notify)
+         {
+             this.pressed = pressed;
++            this.notify = notify;
+             proc = Callback;
++            installed = new ManualResetEvent(false);
++            thread = new Thread(Pump);
++            thread.IsBackground = true;
++            thread.Start();
++            installed.WaitOne(5000);
++        }
++
++        private void Pump()
++        {
++            threadId = GetCurrentThreadId();
+             hook = SetWindowsHookEx(13, proc, GetModuleHandle(null), 0);
++            installed.Set();
++            Msg msg;
++            while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
++            {
++                TranslateMessage(ref msg);
++                DispatchMessage(ref msg);
++            }
++            if (hook != IntPtr.Zero) { UnhookWindowsHookEx(hook); hook = IntPtr.Zero; }
+         }
+ 
+         private IntPtr Callback(int code, IntPtr wp, IntPtr lp)
+@@ -140,41 +188,130 @@ namespace ZLag
+                 Key key = (Key)Marshal.PtrToStructure(lp, typeof(Key));
+                 if (key.Extra != Ours)
+                 {
+-                    bool down = wp.ToInt32() == 0x100 || wp.ToInt32() == 0x104;
+-                    // Ctrl+Esc is the other way into the Windows 10 menu.
+-                    if (down && key.Code == 0x1B && Held(0x11) && !Held(0x10) && !Held(0x12))
++                    int message = wp.ToInt32();
++                    bool down = message == 0x100 || message == 0x104;
++                    bool up = message == 0x101 || message == 0x105;
++                    if (down && key.Code == 0x1B && switching)
++                    {
++                        switching = false;
++                        if (Cancel != null) { Cancel(); }
++                        return new IntPtr(1);
++                    }
++                    // Ctrl+Esc is the other way into our menu, on both systems.
++                    if (down && key.Code == 0x1B && Held(0x11) && !Held(0x10) && !Held(0x12)
++                        && !Held(0x5B) && !Held(0x5C))
+                     {
+                         pressed();
+                         return new IntPtr(1);
+                     }
+                     bool win = key.Code == 0x5B || key.Code == 0x5C;
+-                    if (down)
++                    if (down && win)
+                     {
+-                        if (!win) { alone = false; }
+-                        else if (held != key.Code) { held = key.Code; alone = true; }
++                        if (held == 0) { held = key.Code; alone = true; injected = false; notified = false; }
++                        return new IntPtr(1);   // swallowed; a chord re-synthesizes it below
+                     }
+-                    else if (win)
++                    // Win+N is Windows' notification centre on both systems:
++                    // ours is the dock panel, so answer it here and keep the
++                    // synthesized Win key-down (and Start) out of it. Repeat
++                    // key-downs while held do not toggle it shut again.
++                    // Win+Ctrl+N (Narrator) and Win+Shift+N stay Windows shortcuts.
++                    if (down && key.Code == 0x4E && (held != 0 || Held(0x5B) || Held(0x5C)) && !Held(0x11) && !Held(0x10) && !Held(0x12))
+                     {
+-                        held = 0;
+-                        if (alone)
++                        if (held == 0) { held = Held(0x5B) ? 0x5B : 0x5C; }
++                        alone = false;
++                        if (!notified) { notified = true; if (notify != null) { notify(); } }
++                        return new IntPtr(1);
++                    }
++                    if (down && key.Code == 0x09 && Held(0x12))
++                    {
++                        // Alt+Tab: our switcher, not the Windows one.
++                        if (!switching) { switching = true; if (Tab != null) { Tab(); } }
++                        else if (Held(0x10)) { if (Back != null) { Back(); } }
++                        else if (Tab != null) { Tab(); }
++                        return new IntPtr(1);
++                    }
++                    if (down && held != 0)
++                    {
++                        alone = false;
++                        // Stock shell surfaces that must never appear while the
++                        // dock runs: quick settings / action centre (Win+A),
++                        // Widgets (Win+W), search (Win+S, Win+Q), tray and
++                        // taskbar focus (Win+B, Win+T), Task View (Win+Tab).
++                        if (key.Code == 0x41 || key.Code == 0x57)
++                        {
++                            if (!notified) { notified = true; if (notify != null) { notify(); } }
++                            return new IntPtr(1);
++                        }
++                        if (key.Code == 0x53 || key.Code == 0x51)
+                         {
+-                            alone = false;
+-                            // A harmless key in between stops Windows opening its own menu.
+-                            Native.keybd_event(0xE8, 0, 0, Ours);
+-                            Native.keybd_event(0xE8, 0, 2, Ours);
+-                            Native.keybd_event((byte)key.Code, 0, 2 | 1, Ours);
+-                            pressed();
++                            if (Search != null) { Search(); }
+                             return new IntPtr(1);
+                         }
++                        if (key.Code == 0x42 || key.Code == 0x54)
++                        {
++                            return new IntPtr(1);
++                        }
++                        if (key.Code == 0x09)
++                        {
++                            if (!switching) { switching = true; if (Tab != null) { Tab(); } }
++                            else if (Held(0x10)) { if (Back != null) { Back(); } }
++                            else if (Tab != null) { Tab(); }
++                            return new IntPtr(1);
++                        }
++                    }
++                    if (down && held != 0)
++                    {
++                        // Win is held and another key (or modifier) arrived: this
++                        // is a Win shortcut, so give Windows its Win key-down
++                        // (marked as ours) and let the key itself through.
++                        alone = false;
++                        if (!injected)
++                        {
++                            Native.keybd_event((byte)held, 0, 0, Ours);
++                            injected = true;
++                        }
++                        return CallNextHookEx(hook, code, wp, lp);
++                    }
++                    if (up && (key.Code == 0xA4 || key.Code == 0xA5) && switching && held == 0)   // VK_LMENU / VK_RMENU (VK_MENU never arrives from the hook)
++                    {
++                        switching = false;
++                        if (Done != null) { Done(); }
++                        return CallNextHookEx(hook, code, wp, lp);
++                    }
++                    if (up && win && held == key.Code)
++                    {
++                        bool wasAlone = alone && !injected;
++                        bool wasInjected = injected;
++                        bool wasSwitching = switching;
++                        switching = false;
++                        held = 0;
++                        alone = false;
++                        notified = false;
++                        injected = false;
++                        if (wasInjected) { Native.keybd_event((byte)key.Code, 0, 2, Ours); }
++                        if (wasAlone) { pressed(); }
++                        if (wasSwitching && Done != null) { Done(); }
++                        return new IntPtr(1);
+                     }
+                 }
+             }
+             return CallNextHookEx(hook, code, wp, lp);
+         }
+ 
++        public void EndSwitch()
++        {
++            switching = false;
++        }
++
+         public void Dispose()
+         {
+-            if (hook != IntPtr.Zero) { UnhookWindowsHookEx(hook); hook = IntPtr.Zero; }
++            if (thread != null)
++            {
++                installed.WaitOne(5000);
++                PostThreadMessage(threadId, 0x0012, IntPtr.Zero, IntPtr.Zero);   // WM_QUIT
++                thread.Join(2000);
++            }
++            installed.Close();
+         }
+     }
+ 
+@@ -325,6 +462,15 @@ namespace ZLag
+             Invalidate();
+         }
+ 
++        // Win+S / Win+Q: our Start with the search box ready, never the stock
++        // Search panel. Toggle would close an open menu, so it cannot be reused.
++        public void OpenSearch()
++        {
++            if (!Visible) { Toggle(); return; }
++            search.Focus();
++            search.SelectAll();
++        }
++
+         // Alt+F4 only closes the menu.
+         protected override void OnFormClosing(FormClosingEventArgs e)
+         {
+diff --git a/src/Executables/zlag_update.cs b/src/Executables/zlag_update.cs
+new file mode 100644
+index 0000000..ca1c6cd
+--- /dev/null
++++ b/src/Executables/zlag_update.cs
+@@ -0,0 +1,304 @@
++// Z LAG Dock version and auto-update.
++//
++// The version shown to the user is the one stamped into the executable at
++// build time (see build.ps1 / zlag_version.cs), never a number typed into
++// the UI code, so the release workflow's version textbox is the single
++// source of truth for the release tag, the file version and this check.
++//
++// Updates come from this repository's latest GitHub release. The check is a
++// plain HTTPS request (no BITS, no "net session", no Windows service), it
++// runs at most once a day in the background, and it never installs anything
++// by itself: it offers a popup in the dock (or answers Settings > Check
++// now), and only a click downloads ZLagDockSetup.exe, verifies its SHA-256
++// against the release checksum when one is published, and launches it
++// quietly elevated. The installer then replaces the dock in place.
++using System;
++using System.Collections.Generic;
++using System.Diagnostics;
++using System.IO;
++using System.Net;
++using System.Reflection;
++using System.Security.Cryptography;
++using System.Text;
++using System.Threading;
++
++namespace ZLag
++{
++    internal static class AppVersion
++    {
++        // Informational version first ("1.2.3"), then the assembly version
++        // ("1.2.3.0"), then a sane fallback for hand-built binaries.
++        public static string Current
++        {
++            get
++            {
++                try
++                {
++                    Assembly assembly = typeof(AppVersion).Assembly;
++                    object[] found = assembly.GetCustomAttributes(typeof(AssemblyInformationalVersionAttribute), false);
++                    if (found.Length > 0)
++                    {
++                        string value = ((AssemblyInformationalVersionAttribute)found[0]).InformationalVersion;
++                        if (!string.IsNullOrEmpty(value)) { return value.Trim(); }
++                    }
++                    Version version = assembly.GetName().Version;
++                    if (version != null) { return version.ToString(); }
++                }
++                catch (Exception) { }
++                return "6.0.0";
++            }
++        }
++
++        // "1.2.3.0" displays as "1.2.3"; a real fourth part is kept.
++        public static string Display
++        {
++            get
++            {
++                List<int> parts = Parts(Current);
++                while (parts.Count < 3) { parts.Add(0); }
++                while (parts.Count > 3 && parts[parts.Count - 1] == 0) { parts.RemoveAt(parts.Count - 1); }
++                StringBuilder text = new StringBuilder();
++                foreach (int part in parts)
++                {
++                    if (text.Length > 0) { text.Append('.'); }
++                    text.Append(part);
++                }
++                return text.ToString();
++            }
++        }
++
++        public static List<int> Parts(string text)
++        {
++            List<int> parts = new List<int>();
++            if (text == null) { return parts; }
++            string value = text.Trim().TrimStart('v', 'V');
++            int cut = value.IndexOfAny(new char[] { '-', '+' });
++            if (cut >= 0) { value = value.Substring(0, cut); }
++            foreach (string piece in value.Split('.'))
++            {
++                int number;
++                parts.Add(int.TryParse(piece, out number) ? number : 0);
++            }
++            return parts;
++        }
++
++        public static int Compare(string left, string right)
++        {
++            List<int> a = Parts(left), b = Parts(right);
++            int count = Math.Max(a.Count, b.Count);
++            for (int i = 0; i < count; i++)
++            {
++                int x = i < a.Count ? a[i] : 0, y = i < b.Count ? b[i] : 0;
++                if (x != y) { return x < y ? -1 : 1; }
++            }
++            return 0;
++        }
++
++        public static bool IsNewer(string candidate)
++        {
++            return Compare(candidate, Current) > 0;
++        }
++    }
++
++    internal sealed class UpdateInfo
++    {
++        public string Tag = "", Version = "", SetupUrl = "", ShaUrl = "", PageUrl = "";
++    }
++
++    internal static class Updater
++    {
++        private const string LatestApi = "https://api.github.com/repos/MrPcGamerYT/ZLagDock/releases/latest";
++        private const string LatestPage = "https://github.com/MrPcGamerYT/ZLagDock/releases/latest";
++        private static readonly string StateFile = Path.Combine(Settings.Folder, "update-check.txt");
++
++        // True when the daily automatic check is due. The timestamp lives in
++        // its own file, not settings.txt, so checking never triggers the
++        // dock's settings-change restart.
++        public static bool IsDue()
++        {
++            try
++            {
++                if (!File.Exists(StateFile)) { return true; }
++                long ticks;
++                if (!long.TryParse(File.ReadAllText(StateFile).Trim(), out ticks)) { return true; }
++                return DateTime.UtcNow.Ticks - ticks > TimeSpan.TicksPerDay;
++            }
++            catch (Exception) { return true; }
++        }
++
++        public static void MarkChecked()
++        {
++            try
++            {
++                Directory.CreateDirectory(Settings.Folder);
++                File.WriteAllText(StateFile, DateTime.UtcNow.Ticks.ToString());
++            }
++            catch (Exception) { }
++        }
++
++        // Fetch the latest release. Returns true when GitHub answered (info
++        // is then the latest release, newer or not); false sets error.
++        public static bool TryCheckLatest(out UpdateInfo info, out string error)
++        {
++            info = null;
++            error = "";
++            try
++            {
++                // 3072 is TLS 1.2, which GitHub requires. Direct HTTPS only:
++                // nothing here needs a Windows service to be running.
++                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;
++                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(LatestApi);
++                request.Method = "GET";
++                request.UserAgent = "ZLagDock-Updater/" + AppVersion.Current;
++                request.Accept = "application/vnd.github+json";
++                request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
++                request.Timeout = 15000;
++                request.ReadWriteTimeout = 15000;
++                string json;
++                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
++                using (StreamReader reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
++                {
++                    json = reader.ReadToEnd();
++                }
++                string tag = JsonString(json, "\"tag_name\"", 0).Trim();
++                if (tag.Length == 0)
++                {
++                    error = "GitHub did not return a version.";
++                    return false;
++                }
++                UpdateInfo latest = new UpdateInfo();
++                latest.Tag = tag.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? tag : "v" + tag;
++                latest.Version = tag.TrimStart('v', 'V');
++                latest.PageUrl = JsonString(json, "\"html_url\"", 0);
++                if (latest.PageUrl.Length == 0) { latest.PageUrl = LatestPage; }
++                latest.SetupUrl = AssetUrl(json, "ZLagDockSetup.exe");
++                latest.ShaUrl = AssetUrl(json, "ZLagDockSetup.exe.sha256");
++                if (latest.SetupUrl.Length == 0)
++                {
++                    error = "The latest release has no ZLagDockSetup.exe download.";
++                    return false;
++                }
++                info = latest;
++                return true;
++            }
++            catch (Exception e)
++            {
++                error = e.Message;
++                info = null;
++                return false;
++            }
++        }
++
++        // Download the setup executable in the background, verify it when a
++        // checksum was published, then launch it quietly (it still asks
++        // Windows for administrator permission, and its own installer stops
++        // the running dock). done is called on a background thread with null
++        // on success or an error message.
++        public static void InstallAsync(UpdateInfo info, Action<string> done)
++        {
++            Thread thread = new Thread(delegate()
++            {
++                string error = null;
++                string file = null;
++                bool badChecksum = false;
++                try
++                {
++                    ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;
++                    file = Path.Combine(Path.GetTempPath(), "ZLagDockSetup-" + info.Version + ".exe");
++                    if (File.Exists(file)) { File.Delete(file); }
++                    using (WebClient client = new WebClient())
++                    {
++                        client.Headers[HttpRequestHeader.UserAgent] = "ZLagDock-Updater/" + AppVersion.Current;
++                        client.DownloadFile(info.SetupUrl, file);
++                    }
++                    if (info.ShaUrl.Length > 0)
++                    {
++                        string expected;
++                        using (WebClient client = new WebClient())
++                        {
++                            client.Headers[HttpRequestHeader.UserAgent] = "ZLagDock-Updater/" + AppVersion.Current;
++                            expected = client.DownloadString(info.ShaUrl).Trim();
++                        }
++                        int split = expected.IndexOfAny(new char[] { ' ', '\t', '\r', '\n' });
++                        if (split > 0) { expected = expected.Substring(0, split); }
++                        if (!expected.Equals(HashFile(file), StringComparison.OrdinalIgnoreCase))
++                        {
++                            badChecksum = true;
++                            throw new Exception("The downloaded installer did not match the release checksum, so nothing was installed.");
++                        }
++                    }
++                    if (!File.Exists(file) || new FileInfo(file).Length < 10240)
++                    {
++                        throw new Exception("The downloaded installer was incomplete.");
++                    }
++                    ProcessStartInfo start = new ProcessStartInfo(file, "/quiet");
++                    start.UseShellExecute = true;
++                    Process.Start(start);
++                }
++                catch (Exception e)
++                {
++                    error = e.Message;
++                    if (badChecksum)
++                    {
++                        try { if (file != null && File.Exists(file)) { File.Delete(file); } }
++                        catch (Exception) { }
++                    }
++                }
++                if (done != null)
++                {
++                    try { done(error); }
++                    catch (Exception) { }
++                }
++            });
++            thread.IsBackground = true;
++            thread.Start();
++        }
++
++        private static string HashFile(string file)
++        {
++            using (SHA256Managed sha = new SHA256Managed())
++            using (FileStream stream = File.OpenRead(file))
++            {
++                StringBuilder hex = new StringBuilder();
++                foreach (byte b in sha.ComputeHash(stream)) { hex.Append(b.ToString("x2")); }
++                return hex.ToString();
++            }
++        }
++
++        // The string value after "key" : in a JSON document, starting the
++        // search at from. Enough for "tag_name", "html_url" and asset URLs,
++        // and it avoids taking a JSON library dependency for three fields.
++        private static string JsonString(string json, string key, int from)
++        {
++            int at = json.IndexOf(key, from, StringComparison.Ordinal);
++            if (at < 0) { return ""; }
++            int colon = json.IndexOf(':', at + key.Length);
++            if (colon < 0) { return ""; }
++            int quote = json.IndexOf('"', colon);
++            if (quote < 0) { return ""; }
++            StringBuilder value = new StringBuilder();
++            for (int i = quote + 1; i < json.Length; i++)
++            {
++                char c = json[i];
++                if (c == '\\' && i + 1 < json.Length) { value.Append(json[++i]); }
++                else if (c == '"') { break; }
++                else { value.Append(c); }
++            }
++            return value.ToString();
++        }
++
++        private static string AssetUrl(string json, string suffix)
++        {
++            int from = 0;
++            while (from < json.Length)
++            {
++                int at = json.IndexOf("\"browser_download_url\"", from, StringComparison.Ordinal);
++                if (at < 0) { return ""; }
++                string url = JsonString(json, "\"browser_download_url\"", at);
++                if (url.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) { return url; }
++                from = at + 1;
++            }
++            return "";
++        }
++    }
++}
+diff --git a/src/Executables/zlag_version.cs b/src/Executables/zlag_version.cs
+new file mode 100644
+index 0000000..6ef94f1
+--- /dev/null
++++ b/src/Executables/zlag_version.cs
+@@ -0,0 +1,14 @@
++// Assembly identity and version. This file is the default used when the
++// sources are compiled by hand. build.ps1 replaces it with a generated file
++// carrying the requested version (-Version, usually from the release
++// workflow's version textbox), so the shipped ZLagDock.exe and
++// ZLagDockSetup.exe report exactly that version in their file properties
++// and in Settings > About.
++using System.Reflection;
++
++[assembly: AssemblyTitle("Z LAG Dock")]
++[assembly: AssemblyProduct("Z LAG Dock")]
++[assembly: AssemblyCompany("Z LAG")]
++[assembly: AssemblyVersion("6.0.0.0")]
++[assembly: AssemblyFileVersion("6.0.0.0")]
++[assembly: AssemblyInformationalVersion("6.0.0")]
+diff --git a/tests/visual_test.ps1 b/tests/visual_test.ps1
+index 4a8cadd..7ba627a 100644
+--- a/tests/visual_test.ps1
++++ b/tests/visual_test.ps1
+@@ -244,7 +244,7 @@ Save-Screen 'maximized'
+ # A maximized app gets the whole screen; the bottom edge brings the dock back.
+ $screenHeight = [ZT]::GetSystemMetrics(1)
+ $area = New-Object ZT+R
+-[void][ZT]::GetWindowRect($notepad.MainWindowHandle, [ref]$area)
++[void][ZT]::GetWindowRect($window, [ref]$area)
+ $fills = $area.B -ge $screenHeight
+ [void][ZT]::SetCursorPos(500, 100)
+ Start-Sleep -Seconds 2
+diff --git a/zlag-dock-src.zip b/zlag-dock-src.zip
+index 3a64902f5b9c33fb3537538e3ac974b6cff433dd..60d73c7d33f7c8cec35291989a8e88e9b98cae58 100644
+GIT binary patch
+delta 52875
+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
+zjJ+Ir(77|{Xp~Si%8+TxE}WP96QJ#P<6TQ%0AuCdJ&S`H{An0KcZg<%ytBIx;eYQP
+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
+
+delta 35990
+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
+K7y7_a0QfIwDz**)
+

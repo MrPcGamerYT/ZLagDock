@@ -1,0 +1,111 @@
+# Installs Z LAG Dock. Run as the signed-in user, elevated.
+#   .\install.ps1              dock and neon File Explorer
+#   .\install.ps1 -NoExplorer  dock only
+#   .\install.ps1 -NoDock      neon File Explorer only
+#Requires -RunAsAdministrator
+param([switch]$NoDock, [switch]$NoExplorer)
+$ErrorActionPreference = 'Continue'
+
+function Set-ThemeValue {
+    param([string]$Path, [string]$Name, $Value, [string]$Type = 'DWord')
+    if (-not (Test-Path -LiteralPath $Path)) { New-Item -Path $Path -Force | Out-Null }
+    New-ItemProperty -LiteralPath $Path -Name $Name -Value $Value -PropertyType $Type -Force -ErrorAction SilentlyContinue | Out-Null
+}
+
+$fxTaskbar = -not $NoDock
+$fxExplorer = -not $NoExplorer
+$assets = Join-Path $PSScriptRoot 'assets'
+$ZLagKey = 'HKLM:\SOFTWARE\Z-LAG-OS'
+if (-not (Test-Path -LiteralPath $ZLagKey)) { New-Item -Path $ZLagKey -Force | Out-Null }
+$shellIcons = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Icons'
+
+$toolDir = Join-Path $env:ProgramFiles 'Z LAG\Dock'
+$tool = Join-Path $toolDir 'ZLagDock.exe'
+$startMenu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'
+$toolLink = Join-Path $startMenu 'Z LAG Dock.lnk'
+$undoLink = Join-Path $startMenu 'Remove Z LAG Dock.lnk'
+$taskName = 'Z-LAG Dock'
+$appKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ZLagDock'   # older builds
+# Built into Control Panel, not listed as an app.
+$panelId = '{6F0B7C2E-3A44-4E0B-9C7D-5A1C0E8B2F31}'
+$panelClass = "HKLM:\SOFTWARE\Classes\CLSID\$panelId"
+$panelItem = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ControlPanel\NameSpace\$panelId"
+
+# Start clean, so unticking an effect on a reinstall removes it.
+Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+if (Test-Path -LiteralPath $tool) {
+    Start-Process -FilePath $tool -ArgumentList '--stop' -Wait
+    Start-Sleep -Seconds 2
+    Stop-Process -Name ZLagDock -Force -ErrorAction SilentlyContinue
+    Start-Process -FilePath $tool -ArgumentList '--restore' -Wait
+    & (Join-Path $PSScriptRoot 'dock_policy.ps1') -Remove
+}
+Remove-Item -LiteralPath $toolLink, $undoLink -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $toolDir -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $appKey, $panelClass, $panelItem -Recurse -Force -ErrorAction SilentlyContinue
+Remove-ItemProperty -LiteralPath $ZLagKey -Name 'FxInstalled' -ErrorAction SilentlyContinue
+
+foreach ($index in '3', '4') { Remove-ItemProperty -LiteralPath $shellIcons -Name $index -Force -ErrorAction SilentlyContinue }
+
+$toolArguments = @()
+if ($fxTaskbar) { $toolArguments += '--dock' }
+if ($fxExplorer) { $toolArguments += '--glass' }
+
+if ($toolArguments) {
+    try {
+        New-Item -ItemType Directory -Path $toolDir -Force | Out-Null
+        # A release ships the program ready built; from source it is compiled here.
+        $prebuilt = Join-Path $PSScriptRoot 'ZLagDock.exe'
+        if (Test-Path -LiteralPath $prebuilt) { Copy-Item -LiteralPath $prebuilt -Destination $tool -Force }
+        else { & (Join-Path $PSScriptRoot 'build.ps1') -Output $tool }
+        Copy-Item -LiteralPath (Join-Path $assets 'zlogo.png'), (Join-Path $assets 'folder.ico') -Destination $toolDir -Force
+        if ($fxExplorer) {
+            foreach ($index in '3', '4') { Set-ThemeValue $shellIcons $index (Join-Path $toolDir 'folder.ico') 'String' }
+        }
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'dock_policy.ps1') -Destination $toolDir -Force
+
+        # Part of Windows from the user's point of view: it starts at every
+        # sign-in for every user, without elevation and with no time limit.
+        $action = New-ScheduledTaskAction -Execute $tool -Argument ($toolArguments -join ' ')
+        $trigger = New-ScheduledTaskTrigger -AtLogOn
+        $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+            -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 4
+        Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal `
+            -Settings $settings -Force -ErrorAction Stop | Out-Null
+
+        $undo = Join-Path $toolDir 'Remove Z LAG Dock.cmd'
+        Set-Content -LiteralPath $undo -Encoding Ascii -Value @(
+            '@echo off',
+            'fltmc >nul 2>&1 || (powershell -NoProfile -Command "Start-Process -Verb RunAs -FilePath ''%~f0''" & exit /b)',
+            ('schtasks /delete /tn "' + $taskName + '" /f >nul 2>&1'),
+            '"%~dp0ZLagDock.exe" --stop',
+            'timeout /t 2 /nobreak >nul',
+            'taskkill /f /im ZLagDock.exe >nul 2>&1',
+            '"%~dp0ZLagDock.exe" --restore',
+            "reg delete `"$($shellIcons -replace '^HKLM:', 'HKLM')`" /v 3 /f >nul 2>&1",
+            "reg delete `"$($shellIcons -replace '^HKLM:', 'HKLM')`" /v 4 /f >nul 2>&1",
+            ('reg delete "' + ($panelClass -replace '^HKLM:', 'HKLM') + '" /f >nul 2>&1'),
+            ('reg delete "' + ($panelItem -replace '^HKLM:', 'HKLM') + '" /f >nul 2>&1'),
+            'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0dock_policy.ps1" -Remove',
+            'echo Z LAG Dock removed. The Windows taskbar is back.',
+            'timeout /t 3 >nul 2>&1',
+            'cd /d "%SystemRoot%"',
+            'start "" /min cmd /c "ping -n 3 127.0.0.1 >nul & rd /s /q "%~dp0.""')
+
+        Set-ThemeValue $panelClass '(default)' 'Z LAG Dock' 'String'
+        Set-ThemeValue $panelClass 'InfoTip' 'Taskbar, Start menu, notifications and File Explorer look' 'String'
+        Set-ThemeValue $panelClass 'System.ControlPanel.Category' '1' 'String'   # Appearance and Personalization
+        Set-ThemeValue "$panelClass\DefaultIcon" '(default)' "$tool,0" 'String'
+        Set-ThemeValue "$panelClass\Shell\Open\Command" '(default)' ('"' + $tool + '" --settings') 'String'
+        Set-ThemeValue $panelItem '(default)' 'Z LAG Dock' 'String'
+        Set-ThemeValue $ZLagKey 'FxInstalled' 1
+        if ($fxTaskbar) { & (Join-Path $PSScriptRoot 'dock_policy.ps1') }
+
+        Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue   # no sign-out needed
+    } catch {
+        Write-Output ('[Z-LAG] Z LAG Dock was not installed: ' + $_.Exception.Message)
+        exit 1
+    }
+}
+exit 0

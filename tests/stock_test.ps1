@@ -1,0 +1,745 @@
+# Stock-feel test: install Z LAG Dock on a throwaway CI runner or test VM and
+# prove it behaves like a built-in Windows feature - the Windows taskbar never
+# shows, the same Start menu opens on Windows 10 and 11 (Z button and Windows
+# key), Win+N opens the dock panel, Win+R still opens Run, the stock taskbar /
+# Start / notification settings are hidden so the dock's Control Panel page is
+# the only place to configure or remove it, and uninstall puts stock Windows
+# back (including with the Server service stopped).
+#
+# Never run this on your own PC: it installs, applies policies and uninstalls.
+#   CI:      .github/workflows/visual-test.yml
+#   VM mode: powershell -ExecutionPolicy Bypass -File .\tests\stock_test.ps1 -Installed
+#            (dock already installed, e.g. by the playbook or ZLagDockSetup.exe)
+param(
+    [string]$OutDir = '',
+    [switch]$Installed,
+    [switch]$SkipUninstall
+)
+$ErrorActionPreference = 'Continue'
+
+$installedMode = $Installed -or [bool]$env:ZLAG_VM
+if ($env:GITHUB_ACTIONS -ne 'true' -and -not $installedMode) {
+    throw 'This test only runs on a GitHub Actions runner or a test VM (pass -Installed there).'
+}
+
+$root = Split-Path -Parent $PSScriptRoot
+if (-not $OutDir) {
+    $OutDir = if ($env:ZLAG_VM) { $env:ZLAG_VM } else { Join-Path $root 'visual-output' }
+}
+New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
+$script:results = [ordered]@{}
+
+function Record {
+    param([string]$Name, [bool]$Pass, [string]$Detail = '')
+    $script:results[$Name] = '{0} {1}' -f ($(if ($Pass) { 'PASS' } else { 'FAIL' })), $Detail
+    Write-Host ('CHECK {0} = {1} {2}' -f $Name, $Pass, $Detail)
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $level = if ($Pass) { 'notice' } else { 'error' }
+        Write-Host ('::{0} title={1}::{2}' -f $level, $Name, $Detail)
+    }
+}
+
+function Complete-Test {
+    $lines = @('Z LAG Dock stock-feel test - build ' + [Environment]::OSVersion.Version.Build)
+    $failed = 0
+    foreach ($entry in $script:results.GetEnumerator()) {
+        $lines += '{0}: {1}' -f $entry.Key, $entry.Value
+        if ($entry.Value -like 'FAIL*') { $failed++ }
+    }
+    $lines += ('TOTAL: {0} checks, {1} failed' -f $script:results.Count, $failed)
+    $lines | Set-Content (Join-Path $OutDir 'stock-results.txt') -Encoding UTF8
+    $lines | ForEach-Object { Write-Host $_ }
+    try {
+        $logPath = Join-Path $env:TEMP 'zlagdock.log'
+        if (Test-Path $logPath) {
+            $logText = ((Get-Content $logPath -Tail 12) -join ' | ') -replace '\s+', ' '
+            if ($logText.Length -gt 1800) { $logText = $logText.Substring($logText.Length - 1800) }
+            Write-Host "::notice title=dockLog::$logText"
+        } else { Write-Host '::notice title=dockLog::no log file' }
+    } catch { Write-Host "::notice title=dockLog::ERROR $_" }
+    if ($failed -gt 0) { exit 1 }
+    exit 0
+}
+
+function Save-Screen {
+    param([string]$Name)
+    try {
+        $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $bitmap = New-Object Drawing.Bitmap $bounds.Width, $bounds.Height
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        $graphics.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size)
+        $codec = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+        $quality = New-Object Drawing.Imaging.EncoderParameters 1
+        $quality.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), ([long]70)
+        $bitmap.Save((Join-Path $OutDir "$Name.jpg"), $codec, $quality)
+        $graphics.Dispose(); $bitmap.Dispose()
+    } catch { Write-Host "screenshot $Name failed: $_" }
+}
+
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class ZT {
+    [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Ri, B; }
+    delegate bool P(IntPtr w, IntPtr p);
+    [DllImport("user32.dll")] static extern bool EnumWindows(P p, IntPtr l);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out int pid);
+    [DllImport("user32.dll", EntryPoint="GetWindowLongW")] static extern int Style(IntPtr w, int i);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out R r);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int c);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(int f, int x, int y, int d, int e);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, int f, IntPtr e);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr w, out int key, out byte alpha, out int flags);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w, StringBuilder t, int m);
+    public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(600); mouse_event(2,0,0,0,0); mouse_event(4,0,0,0,0); }
+    public static void Down(byte k) { keybd_event(k, 0, 0, IntPtr.Zero); }
+    public static void Up(byte k) { keybd_event(k, 0, 2, IntPtr.Zero); }
+    public static void Press(byte k) { Down(k); Up(k); }
+    public static IntPtr ExplorerTray() {
+        IntPtr w = IntPtr.Zero;
+        while ((w = FindWindowEx(IntPtr.Zero, w, "Shell_TrayWnd", null)) != IntPtr.Zero) {
+            if (FindWindowEx(w, IntPtr.Zero, "TrayNotifyWnd", null) != IntPtr.Zero) return w;
+        }
+        return IntPtr.Zero;
+    }
+    public static bool AnySecondaryVisible() {
+        IntPtr w = IntPtr.Zero;
+        while ((w = FindWindowEx(IntPtr.Zero, w, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
+            if (IsWindowVisible(w)) return true;
+        }
+        return false;
+    }
+    public static IntPtr Dock(int pid) {
+        IntPtr found = IntPtr.Zero;
+        IntPtr first = IntPtr.Zero;
+        int screenH = GetSystemMetrics(1);
+        int best = int.MaxValue;
+        EnumWindows(delegate(IntPtr w, IntPtr l) { int id; GetWindowThreadProcessId(w, out id);
+            if (id == pid && (Style(w, -20) & 0x80000) != 0) {
+                if (first == IntPtr.Zero) { first = w; }
+                R r; if (GetWindowRect(w, out r)) {
+                    int gap = screenH - r.B;
+                    int height = r.B - r.T;
+                    if (gap >= -2 && gap <= 12 && height > 20 && height < screenH / 3) {
+                        int score = Math.Abs(gap);
+                        if (score < best) { best = score; found = w; }
+                    }
+                }
+            }
+            return true; }, IntPtr.Zero);
+        return found != IntPtr.Zero ? found : first;
+    }
+    public static int VisibleWindows(int pid) {
+        int count = 0;
+        EnumWindows(delegate(IntPtr w, IntPtr l) { int id; GetWindowThreadProcessId(w, out id);
+            if (id == pid && IsWindowVisible(w)) { count++; }
+            return true; }, IntPtr.Zero);
+        return count;
+    }
+    public static int PanelWindows(int pid) {
+        int count = 0;
+        EnumWindows(delegate(IntPtr w, IntPtr l) { int id; GetWindowThreadProcessId(w, out id);
+            if (id == pid && IsWindowVisible(w) && (Style(w, -20) & 0x80000) == 0) {
+                R r; if (GetWindowRect(w, out r) && r.B - r.T >= 200) count++;
+            }
+            return true; }, IntPtr.Zero);
+        return count;
+    }
+    public static int CabinetAlpha() {
+        int result = -1; bool found = false;
+        EnumWindows(delegate(IntPtr w, IntPtr l) {
+            if (!found && IsWindowVisible(w)) {
+                StringBuilder b = new StringBuilder(256); GetClassName(w, b, b.Capacity);
+                if (b.ToString() == "CabinetWClass") {
+                    found = true; int k, f; byte a;
+                    result = GetLayeredWindowAttributes(w, out k, out a, out f) ? a : 255;
+                    return false;
+                }
+            }
+            return true; }, IntPtr.Zero);
+        return result;
+    }
+    public static string ForegroundClass() {
+        StringBuilder b = new StringBuilder(256);
+        GetClassName(GetForegroundWindow(), b, b.Capacity);
+        return b.ToString();
+    }
+}
+'@
+
+$build = [Environment]::OSVersion.Version.Build
+$toolDir = Join-Path $env:ProgramFiles 'Z LAG\Dock'
+$toolExe = Join-Path $toolDir 'ZLagDock.exe'
+$removeCmd = Join-Path $toolDir 'Remove Z LAG Dock.cmd'
+$panelId = '{6F0B7C2E-3A44-4E0B-9C7D-5A1C0E8B2F31}'
+$panelClass = "HKLM:\SOFTWARE\Classes\CLSID\$panelId"
+$panelItem = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ControlPanel\NameSpace\$panelId"
+$policyKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+
+function Dock-Process {
+    Get-Process ZLagDock -ErrorAction SilentlyContinue |
+        Where-Object { [ZT]::Dock($_.Id) -ne [IntPtr]::Zero } | Select-Object -First 1
+}
+
+# Re-resolve the dock window on every call: the supervising process can restart
+# the child (new pid, new window handle) at any time, so a cached handle goes
+# stale and reads as permanently hidden. Polling with a fresh lookup each time
+# is what keeps the edge/full-screen checks from flaking on busy runners.
+function Dock-Visible {
+    $p = Dock-Process
+    if (-not $p) { return $false }
+    $h = [ZT]::Dock($p.Id)
+    [bool]($h -ne [IntPtr]::Zero -and [ZT]::IsWindowVisible($h))
+}
+
+function Wait-DockHidden {
+    param([int]$Seconds = 6)
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        if (-not (Dock-Visible)) { return $true }
+        Start-Sleep -Milliseconds 250
+    }
+    -not (Dock-Visible)
+}
+
+function Panel-Count {
+    $total = 0
+    foreach ($proc in (Get-Process ZLagDock -ErrorAction SilentlyContinue)) { $total += [ZT]::PanelWindows($proc.Id) }
+    $total
+}
+
+function Visible-Count {
+    $total = 0
+    foreach ($proc in (Get-Process ZLagDock -ErrorAction SilentlyContinue)) { $total += [ZT]::VisibleWindows($proc.Id) }
+    $total
+}
+
+# ---- install (CI mode only) ---------------------------------------------------
+if (-not $installedMode) {
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if (-not $admin) {
+        Record 'install' $false 'not elevated; run the test from an elevated shell'
+        Complete-Test
+    }
+    try {
+        if (-not (Test-Path (Join-Path $root 'ZLagDock.exe'))) { & (Join-Path $root 'build.ps1') }
+        $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $run = Start-Process $ps -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'install.ps1') -Wait -PassThru
+        Record 'install' ($run.ExitCode -eq 0) "install.ps1 exit $($run.ExitCode)"
+    } catch {
+        Record 'install' $false "ERROR: $_"
+    }
+    Start-Sleep -Seconds 5
+}
+
+# ---- version stamped into the installed EXE -----------------------------------
+$exeInfo = Get-Item $toolExe -ErrorAction SilentlyContinue
+$stamped = if ($exeInfo) { [string]$exeInfo.VersionInfo.FileVersion } else { '' }
+Record 'versionStamped' (-not [string]::IsNullOrWhiteSpace($stamped) -and $stamped -ne '0.0.0.0') "installed ZLagDock.exe FileVersion=$stamped"
+
+if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe; Start-Sleep -Seconds 12 }
+
+# Dock layout spots (the dock writes them once the test creates the file).
+$layout = Join-Path $env:TEMP 'zlagdock-layout.txt'
+Set-Content $layout ''
+function Get-Spot {
+    param([string]$Kind, [string]$Name)
+    if (-not (Test-Path $layout)) { return }
+    foreach ($line in Get-Content $layout) {
+        $part = $line.Split('|')
+        if ($part.Count -ge 4 -and $part[0] -eq $Kind -and (-not $Name -or $part[3] -eq $Name)) {
+            return @([int]$part[1], [int]$part[2])
+        }
+    }
+}
+
+# A tray icon from a background app, like a real stock tray icon.
+$clickFile = Join-Path $env:TEMP 'zlag-tray-click.txt'
+Remove-Item $clickFile -ErrorAction SilentlyContinue
+$trayApp = @"
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+`$bitmap = New-Object Drawing.Bitmap 32, 32
+`$g = [Drawing.Graphics]::FromImage(`$bitmap); `$g.Clear([Drawing.Color]::Lime); `$g.Dispose()
+`$icon = New-Object Windows.Forms.NotifyIcon
+`$icon.Icon = [Drawing.Icon]::FromHandle(`$bitmap.GetHicon())
+`$icon.Text = 'ZLagTestApp'
+`$icon.add_MouseUp({ Set-Content '$clickFile' `$_.Button })
+`$icon.Visible = `$true
+[Windows.Forms.Application]::Run()
+"@
+$trayScript = Join-Path $env:TEMP 'zlag-tray-app.ps1'
+Set-Content $trayScript $trayApp
+$trayProcess = Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $trayScript -WindowStyle Hidden -PassThru
+
+$task = Get-ScheduledTask -TaskName 'Z-LAG Dock' -ErrorAction SilentlyContinue
+$autoStarted = [bool](Dock-Process)
+if (-not $autoStarted) { Start-ScheduledTask -TaskName 'Z-LAG Dock' -ErrorAction SilentlyContinue }
+for ($i = 0; $i -lt 30 -and -not (Get-Spot 'z'); $i++) { Start-Sleep -Seconds 1 }
+$dockProcess = Dock-Process
+$dock = if ($dockProcess) { [ZT]::Dock($dockProcess.Id) } else { [IntPtr]::Zero }
+Record 'dockStartsByItself' ([bool]$task -and [bool]$dockProcess) "task=$([bool]$task) autoStarted=$autoStarted pid=$(if ($dockProcess) { $dockProcess.Id })"
+
+for ($i = 0; $i -lt 30 -and -not (Get-Spot 'tray' 'ZLagTestApp'); $i++) { Start-Sleep -Seconds 1 }
+(New-Object -ComObject Shell.Application).MinimizeAll()
+Start-Sleep -Seconds 3
+Save-Screen 'desktop'
+
+# ---- tray icon lives in the dock, and clicks work ----------------------------
+$spot = Get-Spot 'tray' 'ZLagTestApp'
+$trayInDock = [bool]$spot
+if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
+Record 'trayIconInDock' ($trayInDock -and (Test-Path $clickFile)) "inDock=$trayInDock clickFile=$(Test-Path $clickFile)"
+Save-Screen 'trayicon'
+
+# ---- Windows taskbar totally hidden, even at the bottom edge ------------------
+$tray = [ZT]::ExplorerTray()
+$neverShown = $tray -ne [IntPtr]::Zero
+if ($tray -ne [IntPtr]::Zero -and [ZT]::IsWindowVisible($tray)) { $neverShown = $false }
+[void][ZT]::SetCursorPos([int]([ZT]::GetSystemMetrics(0) / 2), [ZT]::GetSystemMetrics(1) - 1)
+foreach ($i in 1..10) {
+    Start-Sleep -Milliseconds 300
+    if ([ZT]::IsWindowVisible([ZT]::ExplorerTray())) { $neverShown = $false }
+}
+$secondaryHidden = -not [ZT]::AnySecondaryVisible()
+Save-Screen 'edge'
+Record 'taskbarTotallyHidden' ($neverShown -and $secondaryHidden) "primaryHidden=$neverShown secondaryHidden=$secondaryHidden trays=$tray"
+[void][ZT]::SetCursorPos(500, 100)
+
+# ---- the same Start menu on Windows 10 and 11 ---------------------------------
+function Show-Dock {
+    $p = Dock-Process
+    if ($p -and -not [ZT]::IsWindowVisible([ZT]::Dock($p.Id))) {
+        [void][ZT]::SetCursorPos([int]([ZT]::GetSystemMetrics(0) / 2), [ZT]::GetSystemMetrics(1) - 1)
+        Start-Sleep -Seconds 2
+    }
+}
+$ownStart = $false
+try {
+    Show-Dock
+    $startFile = Join-Path $env:TEMP 'zlagdock-start.txt'
+    Set-Content $startFile ''
+    $spot = Get-Spot 'z'
+    if ($spot) { [ZT]::Click($spot[0], $spot[1]) }
+    Start-Sleep -Seconds 6
+    Save-Screen 'startmenu'
+    $first = @(Get-Content $startFile -ErrorAction SilentlyContinue)[0]
+    $centred = $first -match 'apps=(\d+) left=(\d+) width=(\d+)' -and [int]$Matches[1] -gt 5 -and
+        [Math]::Abs([int]$Matches[2] + [int]$Matches[3] / 2 - [ZT]::GetSystemMetrics(0) / 2) -le 2
+    [ZT]::Press(0x1B)
+    Start-Sleep -Seconds 2
+    Set-Content $startFile ''
+    [ZT]::Down(0x5B); Start-Sleep -Milliseconds 150; [ZT]::Up(0x5B)
+    Start-Sleep -Seconds 5
+    $byKey = [bool](Select-String -Path $startFile -Pattern '^apps=' -Quiet -ErrorAction SilentlyContinue)
+    Save-Screen 'startkey'
+    $before = @(Get-Process notepad -ErrorAction SilentlyContinue).Count
+    [Windows.Forms.SendKeys]::SendWait('notepad')
+    Start-Sleep -Seconds 2
+    Save-Screen 'startsearch'
+    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Start-Sleep -Seconds 4
+    $launched = @(Get-Process notepad -ErrorAction SilentlyContinue).Count -gt $before
+    Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+    [ZT]::Press(0x1B)
+    Start-Sleep -Seconds 2
+    $ownStart = $centred -and $byKey -and $launched
+    Record 'startMenuSameOnBoth' $ownStart "build=$build centred=$centred winKeyOurs=$byKey searchLaunch=$launched $first"
+} catch {
+    Record 'startMenuSameOnBoth' $false "ERROR: $_"
+}
+
+# ---- Win+R still works (the hook re-synthesizes the chord) --------------------
+try {
+    [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+    [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200
+    [ZT]::Down(0x52); [ZT]::Up(0x52); [ZT]::Up(0x5B)
+    Start-Sleep -Seconds 3
+    $runDialog = [ZT]::FindWindow('#32770', 'Run')
+    Save-Screen 'rundialog'
+    if ($runDialog -ne [IntPtr]::Zero) { [ZT]::Press(0x1B); Start-Sleep -Seconds 1 }
+    Record 'winPlusRStillWorks' ($runDialog -ne [IntPtr]::Zero) "runDialog=$($runDialog -ne [IntPtr]::Zero) foreground=$([ZT]::ForegroundClass())"
+} catch {
+    Record 'winPlusRStillWorks' $false "ERROR: $_"
+}
+
+# ---- only the dock page in Control Panel; stock pages hidden ------------------
+try {
+    $panelNames = @((New-Object -ComObject Shell.Application).NameSpace('shell:::{21EC2020-3AEA-1069-A2DD-08002B30309D}').Items() | ForEach-Object Name)
+    $inPanel = $panelNames -contains 'Z LAG Dock'
+    $noTaskbarItem = @($panelNames | Where-Object { $_ -like 'Taskbar*' }).Count -eq 0
+    $policy = Get-ItemProperty $policyKey -ErrorAction SilentlyContinue
+    $visibility = [string]$policy.SettingsPageVisibility
+    $pagesHidden = ($visibility -match 'taskbar') -and ($visibility -match 'personalization-start') -and ($visibility -match 'notifications')
+    $noSet = $policy.NoSetTaskbar -eq 1
+    $blocked = [string](Get-ItemProperty "$policyKey\DisallowCpl" -ErrorAction SilentlyContinue).ZLagTaskbar -eq 'Microsoft.Taskbar'
+    $command = ''
+    $cmdKey = Get-Item -LiteralPath "$panelClass\Shell\Open\Command" -ErrorAction SilentlyContinue
+    if ($cmdKey) { $command = [string]$cmdKey.GetValue('') }
+    $opensSettings = $command -match '--settings'
+    $listedAsApp = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ZLagDock') -or
+        [bool](Get-ChildItem (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs') -Filter '*Z LAG Dock*' -ErrorAction SilentlyContinue)
+    $stockFree = $inPanel -and $noTaskbarItem -and $pagesHidden -and $noSet -and $blocked -and $opensSettings -and -not $listedAsApp
+    Record 'controlPanelOnlyDock' $stockFree "inPanel=$inPanel noTaskbarItem=$noTaskbarItem pagesHidden=$pagesHidden noSetTaskbar=$noSet blocked=$blocked opensSettings=$opensSettings listedAsApp=$listedAsApp visibility=$visibility"
+} catch {
+    Record 'controlPanelOnlyDock' $false "ERROR: $_"
+}
+Start-Process control.exe -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 6
+Save-Screen 'controlpanel'
+Get-Process control -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Process 'ms-settings:taskbar' -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 8
+Save-Screen 'taskbarsettings'
+Get-Process SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+# Diagnostic: does this runner session honour cursor moves / key injection?
+try {
+    [void][ZT]::SetCursorPos(321, 234); Start-Sleep -Milliseconds 300
+    $probe = [Windows.Forms.Cursor]::Position
+    Write-Host ("::notice title=cursorProbe::pos=$($probe.X),$($probe.Y) foreground=$([ZT]::ForegroundClass()) session=$([System.Diagnostics.Process]::GetCurrentProcess().SessionId)")
+} catch { Write-Host "::notice title=cursorProbe::ERROR $_" }
+
+# ---- Win+N opens the dock panel, not the stock notification centre -----------
+try {
+    [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+    $before = Panel-Count
+    $visBefore = Visible-Count
+    $seen = 0; $fg = ''
+    foreach ($attempt in 1..3) {
+        [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200
+        [ZT]::Down(0x4E); [ZT]::Up(0x4E); [ZT]::Up(0x5B)
+        Start-Sleep -Seconds 3
+        $seen = Panel-Count
+        $visAfter = Visible-Count
+        $fg = [ZT]::ForegroundClass()
+        if ($seen -ge 1) { break }
+        [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+    }
+    Save-Screen 'notificationpanel'
+    [ZT]::Press(0x1B); Start-Sleep -Seconds 2
+    $after = Panel-Count
+    if ($after -gt 0) { [ZT]::Click(10, 10); Start-Sleep -Seconds 2; $after = Panel-Count }
+    $pids = @(Get-Process ZLagDock -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) -join ','
+    Record 'winNIsDockPanel' ($seen -ge 1 -and $after -eq 0) "panelWindows before=$before afterWinN=$seen afterEsc=$after visibleBefore=$visBefore visibleAfter=$visAfter foreground=$fg dockPids=$pids"
+} catch {
+    Record 'winNIsDockPanel' $false "ERROR: $_"
+}
+
+# ---- stock shell surfaces never appear: Win+A/S/W/T/B, Win+Tab, Alt+Tab -------
+try {
+    [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+
+    # Win+A: quick settings / action centre is our panel now
+    [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Down(0x41); [ZT]::Up(0x41); [ZT]::Up(0x5B)
+    Start-Sleep -Seconds 3
+    $winA = (Panel-Count) -ge 1 -and ([ZT]::ForegroundClass() -ne 'Windows.UI.Core.CoreWindow')
+    [ZT]::Press(0x1B); Start-Sleep -Seconds 2
+
+    # Win+S: search is our Start menu, not the stock Search panel
+    $visBefore = Visible-Count
+    [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Down(0x53); [ZT]::Up(0x53); [ZT]::Up(0x5B)
+    Start-Sleep -Seconds 3
+    $fgS = [ZT]::ForegroundClass()
+    $winS = ((Visible-Count) -gt $visBefore) -and ($fgS -ne 'Windows.UI.Core.CoreWindow')
+    [ZT]::Press(0x1B); Start-Sleep -Seconds 2
+
+    # Win+W: widgets board is our panel
+    [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Down(0x57); [ZT]::Up(0x57); [ZT]::Up(0x5B)
+    Start-Sleep -Seconds 3
+    $winW = (Panel-Count) -ge 1 -and ([ZT]::ForegroundClass() -ne 'Windows.UI.Core.CoreWindow')
+    [ZT]::Press(0x1B); Start-Sleep -Seconds 2
+
+    # Win+T and Win+B focus the stock taskbar/tray: nothing may flash back
+    [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Down(0x54); [ZT]::Up(0x54); [ZT]::Up(0x5B)
+    Start-Sleep -Seconds 1
+    [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Down(0x42); [ZT]::Up(0x42); [ZT]::Up(0x5B)
+    Start-Sleep -Seconds 2
+    $winTB = -not [ZT]::IsWindowVisible([ZT]::ExplorerTray())
+
+    # Win+Tab held: our switcher shows (Task View does not); releasing Win opens
+    # the selected window and closes the switcher
+    $visBefore = Visible-Count
+    [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Down(0x09)
+    Start-Sleep -Seconds 2
+    $tabShown = ((Visible-Count) -gt $visBefore) -and ([ZT]::ForegroundClass() -ne 'Windows.UI.Core.CoreWindow')
+    [ZT]::Down(0x09); Start-Sleep -Milliseconds 400; [ZT]::Up(0x09); [ZT]::Up(0x5B)
+    Start-Sleep -Seconds 2
+    $tabClosed = (Visible-Count) -le $visBefore
+
+    # Alt+Tab held: the same switcher replaces the Windows one
+    $visBefore = Visible-Count
+    [ZT]::Down(0x12); Start-Sleep -Milliseconds 200; [ZT]::Down(0x09)
+    Start-Sleep -Seconds 2
+    $altShown = ((Visible-Count) -gt $visBefore) -and ([ZT]::ForegroundClass() -ne 'Windows.UI.Core.CoreWindow')
+    [ZT]::Up(0x09); [ZT]::Up(0x12)
+    Start-Sleep -Seconds 2
+    $altClosed = (Visible-Count) -le $visBefore
+
+    Record 'winAIsDockPanel' $winA "panelAndForegroundOurs=$winA"
+    Record 'winSIsOurStart' $winS "startShown=$winS foreground=$fgS"
+    Record 'winWIsDockPanel' $winW "panelAndForegroundOurs=$winW"
+    Record 'winTBNoStockFlash' $winTB "taskbarStillHidden=$winTB"
+    Record 'winTabOurSwitcher' ($tabShown -and $tabClosed) "shown=$tabShown closedAfterWinUp=$tabClosed"
+    Record 'altTabOurSwitcher' ($altShown -and $altClosed) "shown=$altShown closedAfterAltUp=$altClosed"
+} catch {
+    Record 'winAIsDockPanel' $false "ERROR: $_"
+    Record 'winSIsOurStart' $false "ERROR: $_"
+    Record 'winWIsDockPanel' $false "ERROR: $_"
+    Record 'winTBNoStockFlash' $false "ERROR: $_"
+    Record 'winTabOurSwitcher' $false "ERROR: $_"
+    Record 'altTabOurSwitcher' $false "ERROR: $_"
+}
+
+# ---- notification popups are ours, the Windows banner is off -------------------
+$quietChoice = (Get-ItemProperty 'HKLM:\SOFTWARE\Z-LAG-OS' -ErrorAction SilentlyContinue).DisableNotifications -eq 1
+$bannerKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+$bannerOff = $true
+if ($quietChoice) {
+    Record 'notificationsPopup' $true 'notifications disabled by installer choice'
+} else {
+    try {
+        [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+        [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+        function Send-Toast {
+            param([string]$Title)
+            $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+            $xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$Title</text><text>Restyled by Z LAG Dock at the bottom right.</text></binding></visual></toast>")
+            [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe').Show((New-Object Windows.UI.Notifications.ToastNotification $xml))
+        }
+        $notifyFile = Join-Path $env:TEMP 'zlagdock-notify.txt'
+        Set-Content $notifyFile ''
+        (New-Object -ComObject Shell.Application).MinimizeAll()
+        Send-Toast 'First message'
+        Start-Sleep -Seconds 14
+        $bannerOff = (Get-ItemProperty $bannerKey -ErrorAction SilentlyContinue).ShowBanner -eq 0
+        Send-Toast 'Second message'
+        Start-Sleep -Seconds 3
+        Save-Screen 'popup'
+        $popped = [bool](Select-String -Path $notifyFile -Pattern 'Second message' -Quiet)
+        Start-Sleep -Seconds 10
+        if (-not $popped) {
+            $focus = Select-String -Path $notifyFile -Pattern 'focus=[12]' -Quiet
+            Set-Content $notifyFile 'ignore-quiet'
+            Send-Toast 'Second message'
+            Start-Sleep -Seconds 3
+            Save-Screen 'popupdnd'
+            $popped = $focus -and [bool](Select-String -Path $notifyFile -Pattern 'Second message' -Quiet)
+            Start-Sleep -Seconds 10
+        }
+        Show-Dock
+        $spot = Get-Spot 'clock'
+        if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3; Save-Screen 'history'; [ZT]::Press(0x1B); Start-Sleep -Seconds 1 }
+        Record 'notificationsPopup' ($bannerOff -and $popped) "bannerOff=$bannerOff popup=$popped"
+    } catch {
+        Record 'notificationsPopup' $false "ERROR: $_"
+    }
+}
+
+# ---- File Explorer effect --------------------------------------------------------
+try {
+    $expectedAlpha = 226
+    $settingsFile = Join-Path $env:APPDATA 'Z-LAG\settings.txt'
+    if (Test-Path $settingsFile) {
+        foreach ($line in Get-Content $settingsFile) {
+            if ($line -like 'glass=*') { $expectedAlpha = [int]($line -split '=')[1] }
+        }
+    }
+    (New-Object -ComObject Shell.Application).UndoMinimizeAll()
+    Start-Process explorer.exe 'C:\Windows'
+    Start-Sleep -Seconds 6
+    Save-Screen 'explorer'
+    $alpha = [ZT]::CabinetAlpha()
+    $glassOk = ($alpha -eq $expectedAlpha) -or ($expectedAlpha -ge 255 -and ($alpha -eq -1 -or $alpha -eq 255))
+    Record 'explorerGlass' $glassOk "alpha=$alpha expected=$expectedAlpha"
+} catch {
+    Record 'explorerGlass' $false "ERROR: $_"
+}
+
+# ---- maximized app: whole screen, dock waits at the bottom edge ----------------
+try {
+    $notepad = Start-Process notepad.exe -PassThru
+    Start-Sleep -Seconds 5
+    $window = $notepad.MainWindowHandle
+    if ($notepad.HasExited -or $window -eq [IntPtr]::Zero) {
+        # Windows 11: notepad.exe hands over to the Store app, so the starter
+        # process has no window (synced from Z-LAG-OS d9f11e6).
+        $window = (Get-Process Notepad -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1).MainWindowHandle
+    }
+    if (-not $window) { throw 'no Notepad window appeared to maximize' }
+    [void][ZT]::ShowWindow($window, 3)
+    Start-Sleep -Seconds 3
+    Save-Screen 'maximized'
+    $area = New-Object ZT+R
+    [void][ZT]::GetWindowRect($window, [ref]$area)
+    $fills = $area.B -ge [ZT]::GetSystemMetrics(1)
+    [void][ZT]::SetCursorPos(500, 100)
+    $away = Wait-DockHidden 6
+    $onEdge = $false
+    foreach ($i in 1..12) {
+        [void][ZT]::SetCursorPos([int]([ZT]::GetSystemMetrics(0) / 2), [ZT]::GetSystemMetrics(1) - 1)
+        Start-Sleep -Milliseconds 500
+        if (Dock-Visible) { $onEdge = $true; break }
+    }
+    Save-Screen 'maximizededge'
+    [void][ZT]::SetCursorPos(500, 100)
+    $awayAgain = Wait-DockHidden 6
+    Stop-Process -Id $notepad.Id -Force -ErrorAction SilentlyContinue
+    Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    $cur = [Windows.Forms.Cursor]::Position
+    $dp = Dock-Process
+    $drect = ''
+    if ($dp) { $r = New-Object ZT+R; [void][ZT]::GetWindowRect([ZT]::Dock($dp.Id), [ref]$r); $drect = "pid=$($dp.Id) responding=$($dp.Responding) rect=$($r.L),$($r.T),$($r.Ri),$($r.B)" }
+    Record 'maximizedEdge' ($fills -and $away -and $onEdge -and $awayAgain) "fills=$fills hidden=$away atEdge=$onEdge hiddenAgain=$awayAgain cursor=$($cur.X),$($cur.Y) foreground=$([ZT]::ForegroundClass()) $drect"
+} catch {
+    Record 'maximizedEdge' $false "ERROR: $_"
+}
+
+# ---- full-screen app hides the dock completely ----------------------------------
+try {
+    $game = New-Object Windows.Forms.Form
+    $game.FormBorderStyle = 'None'; $game.BackColor = 'Black'; $game.StartPosition = 'Manual'
+    $game.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $game.Show(); $game.Activate()
+    [ZT]::Click(500, 300)
+    foreach ($i in 1..20) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+    $hiddenInGame = Wait-DockHidden 6
+    $game.Close()
+    $backAfterGame = $false
+    $deadline = (Get-Date).AddSeconds(4)
+    while ((Get-Date) -lt $deadline) {
+        if (Dock-Visible) { $backAfterGame = $true; break }
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not $backAfterGame) {
+        [void][ZT]::SetCursorPos([int]([ZT]::GetSystemMetrics(0) / 2), [ZT]::GetSystemMetrics(1) - 1)
+        $deadline = (Get-Date).AddSeconds(6)
+        while ((Get-Date) -lt $deadline) {
+            if (Dock-Visible) { $backAfterGame = $true; break }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    $cur = [Windows.Forms.Cursor]::Position
+    $dp = Dock-Process
+    $drect = ''
+    if ($dp) { $r = New-Object ZT+R; [void][ZT]::GetWindowRect([ZT]::Dock($dp.Id), [ref]$r); $drect = "pid=$($dp.Id) responding=$($dp.Responding) rect=$($r.L),$($r.T),$($r.Ri),$($r.B)" }
+    Record 'fullScreenHidesDock' ($hiddenInGame -and $backAfterGame) "hiddenInGame=$hiddenInGame backAfter=$backAfterGame cursor=$($cur.X),$($cur.Y) foreground=$([ZT]::ForegroundClass()) $drect"
+} catch {
+    Record 'fullScreenHidesDock' $false "ERROR: $_"
+}
+
+# ---- crash: the dock revives itself and the taskbar never shows ------------------
+try {
+    $dockProcess = Dock-Process
+    if ($dockProcess) { Stop-Process -Id $dockProcess.Id -Force }
+    $neverBack = $true
+    foreach ($i in 1..40) {
+        Start-Sleep -Milliseconds 200
+        if ([ZT]::IsWindowVisible([ZT]::ExplorerTray())) { $neverBack = $false }
+    }
+    $revived = [bool](Dock-Process)
+    Record 'crashRevivesTaskbarNeverBack' ($neverBack -and $revived) "neverBack=$neverBack revived=$revived"
+} catch {
+    Record 'crashRevivesTaskbarNeverBack' $false "ERROR: $_"
+}
+
+# ---- the Control Panel page itself ----------------------------------------------
+try {
+    $page = Start-Process $toolExe -ArgumentList '--settings' -PassThru
+    Start-Sleep -Seconds 4
+    $page.Refresh()
+    $settingsOpen = -not $page.HasExited
+    Save-Screen 'settings'
+    if ($settingsOpen) { $page.CloseMainWindow() | Out-Null; Start-Sleep -Seconds 1 }
+    if (-not $page.HasExited) { Stop-Process -Id $page.Id -Force -ErrorAction SilentlyContinue }
+    Record 'settingsPageOpens' $settingsOpen "pid=$($page.Id) exited=$($page.HasExited)"
+} catch {
+    Record 'settingsPageOpens' $false "ERROR: $_"
+}
+
+# ---- auto-update is armed ---------------------------------------------------------
+try {
+    $autoSetting = 1
+    $settingsFile = Join-Path $env:APPDATA 'Z-LAG\settings.txt'
+    if (Test-Path $settingsFile) {
+        foreach ($line in Get-Content $settingsFile) {
+            if ($line -like 'autoupdate=*') { $autoSetting = [int]($line -split '=')[1] }
+        }
+    }
+    $checkFile = Join-Path $env:APPDATA 'Z-LAG\update-check.txt'
+    $armed = ($autoSetting -eq 0) -or (Test-Path $checkFile)
+    Record 'autoUpdateArmed' $armed "autoupdate=$autoSetting checkFile=$(Test-Path $checkFile)"
+} catch {
+    Record 'autoUpdateArmed' $false "ERROR: $_"
+}
+
+# ---- a changed setting is applied by the running dock ----------------------------
+try {
+    $before = @(Get-Process ZLagDock -ErrorAction SilentlyContinue | ForEach-Object Id)
+    New-Item -ItemType Directory -Path (Join-Path $env:APPDATA 'Z-LAG') -Force | Out-Null
+    Set-Content (Join-Path $env:APPDATA 'Z-LAG\settings.txt') 'size=85' -Encoding Ascii
+    Start-Sleep -Seconds 6
+    $applied = [bool](Get-Process ZLagDock -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id }) -and
+        -not [ZT]::IsWindowVisible([ZT]::ExplorerTray())
+    Save-Screen 'smalldock'
+    Record 'settingsChangeApplied' $applied "newPid=$applied"
+} catch {
+    Record 'settingsChangeApplied' $false "ERROR: $_"
+}
+
+Stop-Process -Id $trayProcess.Id -Force -ErrorAction SilentlyContinue
+
+# ---- uninstall (the Control Panel button runs this) restores stock Windows -------
+if ($SkipUninstall) {
+    Record 'uninstallRestoresStock' $true 'skipped (-SkipUninstall)'
+} else {
+    $detail = ''
+    $ok = $true
+    $server = Get-Service LanmanServer -ErrorAction SilentlyContinue
+    $stoppedServer = $false
+    try { if ($server -and $server.Status -eq 'Running') { Stop-Service LanmanServer -Force -ErrorAction SilentlyContinue; $stoppedServer = $true } } catch { }
+    Start-Sleep -Seconds 2
+    $proc = Start-Process cmd.exe -ArgumentList '/c', "`"$removeCmd`"" -PassThru -WindowStyle Hidden
+    $deadline = (Get-Date).AddSeconds(90)
+    while (-not $proc.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1; $proc.Refresh() }
+    $exited = $proc.HasExited
+    if (-not $exited) {
+        & taskkill.exe /PID $proc.Id /T /F 2>$null | Out-Null
+        $ok = $false
+        $detail += 'remove cmd did not exit within 90s (elevation loop?); '
+    }
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Process ZLagDock -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+    $procGone = -not [bool](Get-Process ZLagDock -ErrorAction SilentlyContinue)
+    $taskGone = -not [bool](Get-ScheduledTask -TaskName 'Z-LAG Dock' -ErrorAction SilentlyContinue)
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Test-Path $toolDir) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+    $folderGone = -not (Test-Path $toolDir)
+    $taskbarBack = $false
+    foreach ($i in 1..20) {
+        if ([ZT]::IsWindowVisible([ZT]::ExplorerTray())) { $taskbarBack = $true; break }
+        Start-Sleep -Milliseconds 500
+    }
+    $policyAfter = Get-ItemProperty $policyKey -ErrorAction SilentlyContinue
+    $visibilityAfter = [string]$policyAfter.SettingsPageVisibility
+    $policiesBack = ($visibilityAfter -notmatch 'taskbar') -and ($visibilityAfter -notmatch 'notifications') -and ($null -eq $policyAfter.NoSetTaskbar)
+    $panelGone = -not (Test-Path $panelItem)
+    $alphaAfter = [ZT]::CabinetAlpha()
+    $glassBack = ($alphaAfter -eq -1 -or $alphaAfter -eq 255)
+    $bannerBack = $true
+    if (-not $quietChoice) {
+        $bannerBack = $null -eq (Get-ItemProperty $bannerKey -ErrorAction SilentlyContinue).ShowBanner
+    }
+    if ($stoppedServer) { try { Start-Service LanmanServer -ErrorAction SilentlyContinue } catch { } }
+    $ok = $ok -and $procGone -and $taskGone -and $folderGone -and $taskbarBack -and $policiesBack -and $panelGone -and $glassBack -and $bannerBack
+    $detail += "exited=$exited processGone=$procGone taskGone=$taskGone folderGone=$folderGone taskbarBack=$taskbarBack policiesBack=$policiesBack panelGone=$panelGone glassAlpha=$alphaAfter bannerBack=$bannerBack serverStoppedForTest=$stoppedServer"
+    Record 'uninstallRestoresStock' $ok $detail
+    Save-Screen 'restored'
+}
+
+Complete-Test
