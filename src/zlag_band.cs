@@ -92,6 +92,15 @@ namespace ZLag
         [DllImport("user32.dll")] private static extern IntPtr SetParent(IntPtr w, IntPtr parent);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
 
+        public DeskBand()
+        {
+            // Whichever shell host creates us first -- deskband,
+            // shell service object, or browser helper object --
+            // starts the dock. Explorer creates all of these on its
+            // main thread while the shell starts.
+            StartDock();
+        }
+
         private static void Log(string text)
         {
             try

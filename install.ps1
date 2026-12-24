@@ -30,6 +30,8 @@ $taskName = 'Z-LAG Dock'
 # (StartAllBack-style) instead of as a scheduled-task process.
 $bandGuid = '{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}'
 $bandKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\DeskBands'
+$ssoKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects'
+$bhoKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Browser Helper Objects'
 $hostDll = Join-Path $toolDir 'ZLagDockHost.dll'
 $regasm = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\RegAsm.exe'
 $appKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ZLagDock'   # older builds
@@ -53,6 +55,8 @@ Remove-Item -LiteralPath $toolLink, $undoLink -Force -ErrorAction SilentlyContin
 $wasHosted = (Get-ItemPropertyValue -LiteralPath $bandKey -Name $bandGuid -ErrorAction SilentlyContinue) -ne $null
 if (Test-Path -LiteralPath $hostDll) { & $regasm /u /nologo $hostDll 2>$null | Out-Null }
 Remove-ItemProperty -LiteralPath $bandKey -Name $bandGuid -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "$ssoKey\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath "$bhoKey\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "HKLM:\SOFTWARE\Classes\CLSID\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
 if ($wasHosted) {
     Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
@@ -107,6 +111,8 @@ if ($toolArguments) {
             & $regasm /codebase /nologo $hostDll | Out-Null
             if (-not (Test-Path -LiteralPath $bandKey)) { New-Item -Path $bandKey -Force | Out-Null }
             New-ItemProperty -LiteralPath $bandKey -Name $bandGuid -Value '' -Force | Out-Null
+            New-Item -Path "$ssoKey\$bandGuid" -Force | Out-Null
+            New-Item -Path "$bhoKey\$bandGuid" -Force | Out-Null
             Set-ThemeValue $ZLagKey 'Hosted' 1
         }
 
@@ -131,6 +137,8 @@ if ($toolArguments) {
         if ($Hosted) {
             $undoLines += ('"' + $regasm + '" /u /nologo "%~dp0ZLagDockHost.dll" >nul 2>&1')
             $undoLines += ('reg delete "' + ($bandKey -replace '^HKLM:', 'HKLM') + '" /v ' + $bandGuid + ' /f >nul 2>&1')
+            $undoLines += ('reg delete "' + ($ssoKey -replace '^HKLM:', 'HKLM') + '\' + $bandGuid + '" /f >nul 2>&1')
+            $undoLines += ('reg delete "' + ($bhoKey -replace '^HKLM:', 'HKLM') + '\' + $bandGuid + '" /f >nul 2>&1')
             $undoLines += 'taskkill /f /im explorer.exe >nul 2>&1'
             $undoLines += 'timeout /t 2 /nobreak >nul'
             $undoLines += 'start explorer.exe'
