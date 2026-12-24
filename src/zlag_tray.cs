@@ -1,6 +1,9 @@
 // Z LAG Dock tray: receives the notification-area icons that apps publish and
 // shows them in the dock. Every message is passed on to Explorer's own tray, so
 // the Windows taskbar keeps a complete copy and works again if the dock closes.
+// Explorer's own network/volume/power copies are received and forwarded like
+// everything else, but not shown a second time next to the dock's status
+// glyphs (see HideSystemStatus).
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -45,6 +48,11 @@ namespace ZLag
         private IntPtr window;
 
         public int Changes;                      // bumps whenever an icon changes
+        // True while the dock draws its own network/volume/power glyphs:
+        // Explorer publishes copies of those three icons to this host too,
+        // and showing them as well duplicates the status icons (and clicking
+        // the copies opens Explorer's stock notification centre).
+        public bool HideSystemStatus;
         public IntPtr Handle { get { return window; } }
 
         public TrayHost()
@@ -76,7 +84,34 @@ namespace ZLag
         public List<TrayIcon> Visible()
         {
             if (icons.RemoveAll(delegate(TrayIcon i) { return !IsWindow(i.Window); }) > 0) { Changes++; }
-            return icons.FindAll(delegate(TrayIcon i) { return !i.Hidden && i.Image != null; });
+            List<TrayIcon> shown = new List<TrayIcon>();
+            IntPtr tray = HideSystemStatus ? Taskbar.Window : IntPtr.Zero;
+            foreach (TrayIcon icon in icons)
+            {
+                if (icon.Hidden || icon.Image == null) { continue; }
+                if (HideSystemStatus && IsSystemStatus(icon, tray)) { continue; }
+                shown.Add(icon);
+            }
+            return shown;
+        }
+
+        // Explorer's own network/volume/power icons: their owner is
+        // Explorer's tray window (or Explorer itself). A real app's tray
+        // icon is owned by the app's own window and process, so those are
+        // never matched here -- their clicks and right-clicks keep working
+        // exactly as before.
+        private static bool IsSystemStatus(TrayIcon icon, IntPtr tray)
+        {
+            if (tray != IntPtr.Zero && icon.Window == tray) { return true; }
+            string cls = Native.ClassOf(icon.Window);
+            if (cls == "Shell_TrayWnd" || cls == "TrayNotifyWnd") { return true; }
+            string path = Dock.PathOf(icon.Window);
+            if (path.Length == 0 || !path.EndsWith("explorer.exe", StringComparison.OrdinalIgnoreCase)) { return false; }
+            string tip = (icon.Tip ?? "").ToLowerInvariant();
+            return tip.Contains("network") || tip.Contains("wi-fi") || tip.Contains("wifi") || tip.Contains("wireless")
+                || tip.Contains("ethernet") || tip.Contains("internet")
+                || tip.Contains("volume") || tip.Contains("speaker") || tip.Contains("headphone")
+                || tip.Contains("battery") || tip.Contains("%");
         }
 
         private IntPtr Handle32(IntPtr w, int message, IntPtr wp, IntPtr lp)

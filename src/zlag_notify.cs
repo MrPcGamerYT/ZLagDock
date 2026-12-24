@@ -1,7 +1,8 @@
 // Z LAG Dock notifications: neon popups at the bottom right and a history panel
 // behind the dock clock. Windows still records every notification; the dock reads
-// that record and switches off only Windows' own banner for the apps it shows.
-// The banner settings are put back whenever the dock stops.
+// that record and switches Windows' own banner off (master switch plus per-app,
+// both restored whenever the dock stops), so a notification gets our popup
+// only -- never the Windows banner as well, and never only the Windows one.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -136,14 +137,70 @@ namespace ZLag
         }
     }
 
-    // Turns Windows' banner off per app, remembering what it was.
+    // Turns Windows' banner off while the dock runs, remembering what it
+    // was. Two levels: the master banner switch (ToastEnabled) plus the
+    // per-app ShowBanner. The master switch is what actually guarantees
+    // that only our popup shows: Windows decides on its banner the instant
+    // a toast arrives, while the dock only polls the record afterwards, so
+    // per-app settings alone raced -- the first toast from a newly
+    // installed app (or one whose setting Windows had cached) showed the
+    // Windows banner, and then ours on top of it. With the master switch
+    // off, Windows records the toast and shows nothing; the dock shows
+    // its popup for every app the user has not individually silenced.
     internal static class Banners
     {
         private const string Settings = "Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings";
+        private const string PushSettings = "Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications";
         private static readonly string Backup = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Z-LAG\\notify-banners.txt");
+        private static readonly string GlobalBackup = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Z-LAG\\notify-banners-global.txt");
+        // Apps the user had already silenced (ShowBanner was 0 before we
+        // touched anything): no popup from us either. Rebuilt by TakeOver.
+        private static readonly HashSet<string> disabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // Calls, alarms and system questions need the buttons on Windows' own banner.
+        public static bool UserDisabled(string app) { return app != null && disabled.Contains(app); }
+
+        // The user had the master notifications switch off themselves
+        // before the dock first touched it: then we stay quiet too.
+        public static bool UserTurnedOffGlobally
+        {
+            get
+            {
+                try { return File.Exists(GlobalBackup) && File.ReadAllText(GlobalBackup).Trim() == "0"; }
+                catch (Exception) { return false; }
+            }
+        }
+
+        // Switch Windows' own banners off, remembering the previous value
+        // first (a missing value means Windows' default: on). The backup
+        // file is also what makes a crash safe: the next run sees it and
+        // does not overwrite the remembered original with our own 0.
+        private static void SuppressGlobal()
+        {
+            try
+            {
+                if (!File.Exists(GlobalBackup))
+                {
+                    object before = null;
+                    using (RegistryKey key = Registry.CurrentUser.OpenSubKey(PushSettings))
+                    {
+                        if (key != null) { before = key.GetValue("ToastEnabled"); }
+                    }
+                    Directory.CreateDirectory(Path.GetDirectoryName(GlobalBackup));
+                    File.WriteAllText(GlobalBackup, before == null ? "" : before.ToString());
+                }
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(PushSettings))
+                {
+                    key.SetValue("ToastEnabled", 0, RegistryValueKind.DWord);
+                }
+            }
+            catch (Exception) { }   // if this fails the per-app settings below still apply
+        }
+
+        // Their per-app setting is left untouched (system handlers), but
+        // the master switch still stops their Windows banner, so the dock
+        // popup is the one that shows; clicking it opens the app.
         private static readonly string[] LeaveAlone =
         {
             "windows.systemtoast.", "windowsalarms", "yourphone", "teams", "whatsapp", "skype",
@@ -162,20 +219,29 @@ namespace ZLag
             return saved;
         }
 
-        // Returns the apps whose popups are ours to show.
+        // Returns the apps whose per-app banner we have switched off.
+        // Also rebuilds the user-silenced set and switches the master
+        // banner switch off for as long as the dock runs.
         public static Dictionary<string, string> TakeOver(List<string> apps)
         {
+            SuppressGlobal();
             Dictionary<string, string> saved = Load();
+            disabled.Clear();
             bool changed = false;
             foreach (string app in apps)
             {
                 string lower = app.ToLowerInvariant();
-                if (app.Length == 0 || app.IndexOf('\n') >= 0 || saved.ContainsKey(app)) { continue; }
-                if (Array.Exists(LeaveAlone, delegate(string part) { return lower.Contains(part); })) { continue; }
+                if (app.Length == 0 || app.IndexOf('\n') >= 0) { continue; }
                 using (RegistryKey key = Registry.CurrentUser.CreateSubKey(Settings + "\\" + app))
                 {
                     object before = key.GetValue("ShowBanner");
-                    if (before is int && (int)before == 0) { continue; }   // the user wants no popups from it
+                    if (before is int && (int)before == 0 && !saved.ContainsKey(app))
+                    {
+                        disabled.Add(app);   // the user wants no popups from it
+                        continue;
+                    }
+                    if (saved.ContainsKey(app)) { continue; }
+                    if (Array.Exists(LeaveAlone, delegate(string part) { return lower.Contains(part); })) { continue; }
                     saved[app] = before == null ? "" : before.ToString();
                     Directory.CreateDirectory(Path.GetDirectoryName(Backup));
                     File.AppendAllText(Backup, app + "|" + saved[app] + "\r\n");   // saved before changing
@@ -200,6 +266,20 @@ namespace ZLag
                 }
             }
             if (File.Exists(Backup)) { File.Delete(Backup); }
+            // Hand the master banner switch back exactly as it was (a
+            // remembered "" means the value did not exist).
+            if (File.Exists(GlobalBackup))
+            {
+                string remembered = File.ReadAllText(GlobalBackup).Trim();
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(PushSettings))
+                {
+                    int before;
+                    if (int.TryParse(remembered, out before)) { key.SetValue("ToastEnabled", before, RegistryValueKind.DWord); }
+                    else { key.DeleteValue("ToastEnabled", false); }
+                }
+                File.Delete(GlobalBackup);
+            }
+            disabled.Clear();
         }
     }
 
@@ -853,8 +933,6 @@ namespace ZLag
 
         private void Read()
         {
-            // Apps seen before this read were already ours, so Windows showed no banner.
-            Dictionary<string, string> before = ours;
             List<Toast> read = NotificationStore.Read();
             if (read == null)
             {
@@ -865,12 +943,20 @@ namespace ZLag
             }
             unreadable = 0;
             if (Restyle) { ours = Banners.TakeOver(NotificationStore.Apps()); }
+            // Windows' banner is switched off (master switch, above), so it
+            // showed no banner for any of these -- including the first toast
+            // of an app installed after the dock started, which used to get
+            // the Windows banner and then ours as well (or, when the app was
+            // not yet known to us, only the Windows one). An app is skipped
+            // here only when the user had silenced it themselves, or had
+            // notifications off entirely before the dock touched anything.
+            bool userOff = Restyle && Banners.UserTurnedOffGlobally;
             long top = newest;
             List<Toast> fresh = new List<Toast>();
             foreach (Toast toast in read)
             {
                 top = Math.Max(top, toast.Arrived);
-                if (newest >= 0 && toast.Arrived > newest && before.ContainsKey(toast.App)) { fresh.Add(toast); }
+                if (newest >= 0 && toast.Arrived > newest && !userOff && !Banners.UserDisabled(toast.App)) { fresh.Add(toast); }
             }
             if (read.Count != toasts.Count || top != newest) { Changes++; if (panel != null) { panel.Invalidate(); } }
             newest = Math.Max(top, 0);
@@ -885,6 +971,8 @@ namespace ZLag
             fresh.Reverse();
             foreach (Toast toast in fresh)
             {
+                // Never show our own popup twice for the same arrival.
+                if (toast.Arrived != 0 && popups.Exists(delegate(Popup p) { return p.Toast.Arrived == toast.Arrived; })) { continue; }
                 popups.Add(new Popup(toast, scale));
                 if (popups.Count > 3) { popups[0].Dispose(); popups.RemoveAt(0); }
             }

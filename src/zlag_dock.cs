@@ -53,6 +53,9 @@ namespace ZLag
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr w, int command);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+        [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr w);
+        [DllImport("user32.dll")] public static extern IntPtr SetActiveWindow(IntPtr w);
+        [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr w);
         [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr w, bool altTab);
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int command);
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
@@ -424,7 +427,9 @@ namespace ZLag
         }
 
         // ---- windows ---------------------------------------------------------
-        private static string PathOf(IntPtr w)
+        // Internal so the tray host can tell Explorer's own system icons
+        // (network, volume, power) from a real app's tray icon.
+        internal static string PathOf(IntPtr w)
         {
             uint pid;
             Native.GetWindowThreadProcessId(w, out pid);
@@ -575,7 +580,9 @@ namespace ZLag
                     {
                         Item item = AddSlot(i == 0 ? "z" : "app", new Rectangle(x, top, icon, icon));
                         Rectangle draw = item.Area;
-                        if (i == hover) { draw = new Rectangle(x - S(5), top - S(10), icon + S(10), icon + S(10)); }
+                        // Hover zooms the icon around its own centre; it does
+                        // not lift (the hit area above stays the un-zoomed slot).
+                        if (i == hover) { draw = Rectangle.Inflate(item.Area, S(6), S(6)); }
                         if (i == 0)
                         {
                             if (logo != null) { g.DrawImage(logo, Rectangle.Inflate(draw, S(4), S(4))); }
@@ -607,21 +614,23 @@ namespace ZLag
                     {
                         Item item = AddSlot("tray", new Rectangle(x, top + (icon - small) / 2, small, small));
                         item.Icon = trayIcon;
-                        Rectangle draw = hover == slots.Count - 1 ? Rectangle.Inflate(item.Area, S(2), S(2)) : item.Area;
+                        Rectangle draw = hover == slots.Count - 1 ? Rectangle.Inflate(item.Area, S(4), S(4)) : item.Area;
                         g.DrawImage(trayIcon.Image, draw);
                         x += small + smallGap;
                     }
 
-                    // Network, volume and battery: opens quick settings, wheel changes volume.
+                    // Network, volume and battery: opens our panel (the surface
+                    // Win+A opens), the mouse wheel anywhere changes volume.
                     if (showStatus)
                     {
                         Item status = AddSlot("status", new Rectangle(x, top, statusWidth, icon));
-                        using (Font glyphs = new Font("Segoe MDL2 Assets", 10.5f * scale))
+                        bool statusHover = hover == slots.Count - 1;
+                        using (Font glyphs = new Font("Segoe MDL2 Assets", (statusHover ? 13f : 10.5f) * scale))
                         using (StringFormat middle = new StringFormat())
                         {
                             middle.Alignment = StringAlignment.Center;
                             middle.LineAlignment = StringAlignment.Center;
-                            g.DrawString(StatusGlyphs(), glyphs, hover == slots.Count - 1 ? Brushes.White : Brushes.Gainsboro, status.Area, middle);
+                            g.DrawString(StatusGlyphs(), glyphs, statusHover ? Brushes.White : Brushes.Gainsboro, status.Area, middle);
                         }
                         x += statusWidth + smallGap;
                     }
@@ -644,6 +653,7 @@ namespace ZLag
                 }
                 WriteLayout(left, windowTop);
                 Push(canvas, left, windowTop);
+                RaiseDock();
             }
         }
 
@@ -738,9 +748,12 @@ namespace ZLag
         private static bool MaximizedApp()
         {
             bool maximized = false;
+            int own = Process.GetCurrentProcess().Id;
             Native.EnumWindows(delegate(IntPtr w, IntPtr p)
             {
-                if (!BelongsOnDock(w) || Native.IsIconic(w) || !Screen.FromHandle(w).Primary) { return true; }
+                uint pid;
+                Native.GetWindowThreadProcessId(w, out pid);
+                if (pid == own || !BelongsOnDock(w) || Native.IsIconic(w) || !Screen.FromHandle(w).Primary) { return true; }
                 maximized = Native.IsZoomed(w);
                 return false;
             }, IntPtr.Zero);
@@ -765,6 +778,21 @@ namespace ZLag
             if (!value) { Native.SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13); signature = ""; }
         }
 
+        // Keep the dock in the topmost band. A plain TopMost window still
+        // slides behind another topmost window that raises itself (a popup,
+        // an always-on-top utility, a window dragged over the dock), which
+        // reads as "the dock went behind my app". Re-asserting HWND_TOPMOST
+        // without activating or moving anything puts the dock back on top
+        // of every normal window. The two cases that must stay above the
+        // dock -- a maximized or full-screen app owning the screen -- are
+        // handled by Tick/SetHidden hiding the dock, and RaiseDock never
+        // un-hides it (it does nothing while hidden).
+        private void RaiseDock()
+        {
+            if (!IsHandleCreated || hidden) { return; }
+            Native.SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13);   // HWND_TOPMOST, NOMOVE|NOSIZE|NOACTIVATE
+        }
+
         public void Tick()
         {
             if (host != null) { host.Raise(); }
@@ -777,6 +805,7 @@ namespace ZLag
             covered = (alwaysHide || MaximizedApp()) && !Wanted();
             SetHidden(covered);
             if (covered) { return; }
+            RaiseDock();
             if (IsHandleCreated)
             {
                 using (Graphics g = Graphics.FromHwnd(Handle))
@@ -910,7 +939,9 @@ namespace ZLag
             {
                 hover = slot;
                 string text = slot < 0 ? "" : (slots[slot].Icon != null ? slots[slot].Icon.Tip
-                              : (slots[slot].App != null ? slots[slot].App.Title : ""));
+                              : (slots[slot].App != null ? slots[slot].App.Title
+                              : (slots[slot].Kind == "status" ? "Network, volume and battery \u00B7 click for notifications \u00B7 scroll here for volume"
+                              : (slots[slot].Kind == "clock" ? "Notifications" : ""))));
                 Draw();
                 tip.SetToolTip(this, text);
             }
@@ -1078,7 +1109,14 @@ namespace ZLag
                 }
                 else { Focus(app.Windows[0]); }
             }
-            else if (item.Kind == "status") { WinKey((byte)'A'); }
+            else if (item.Kind == "status")
+            {
+                // The same panel Win+A opens. Synthesizing Win+A used to ask
+                // Explorer for its stock quick-settings/notification centre,
+                // which cannot show while the taskbar is hidden, so this
+                // click did nothing at all.
+                if (notifications != null) { notifications.ShowPanel(); }
+            }
             else if (notifications != null) { notifications.ShowPanel(); }
         }
 
@@ -1134,6 +1172,9 @@ namespace ZLag
         {
             Show();
             host = new TrayHost();
+            // Our own status glyphs already show network/volume/power, so
+            // Explorer's copies of those tray icons are not shown again.
+            host.HideSystemStatus = showStatus;
             notifications = new Notifications(scale);
             UseOwnStart(true);
             Taskbar.Hide();
@@ -1145,7 +1186,12 @@ namespace ZLag
             // FindWindow calls. The same fast tick also raises the dock at
             // the edge without a visible delay.
             edge.Interval = 25;
-            edge.Tick += delegate { Taskbar.Hide(); if (covered && hidden && Wanted()) { covered = false; SetHidden(false); } };
+            edge.Tick += delegate
+            {
+                Taskbar.Hide();
+                if (covered && hidden && Wanted()) { covered = false; SetHidden(false); }
+                else if (!hidden) { RaiseDock(); }
+            };
             edge.Start();
             Tick();
             MaybeOfferUpdate();

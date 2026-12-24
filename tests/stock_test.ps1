@@ -1,7 +1,10 @@
 # Stock-feel test: install Z LAG Dock on a throwaway CI runner or test VM and
 # prove it behaves like a built-in Windows feature - the Windows taskbar never
 # shows, the same Start menu opens on Windows 10 and 11 (Z button and Windows
-# key), Win+N opens the dock panel, Win+R still opens Run, the stock taskbar /
+# key, the search box takes typed keys straight after the Windows key and
+# shows the custom logo, Explorer's own status icons are not duplicated in
+# the tray, the dock status icons open the dock panel), Win+N opens the
+# dock panel, Win+R still opens Run, the stock taskbar /
 # Start / notification settings are hidden so the dock's Control Panel page is
 # the only place to configure or remove it, and uninstall puts stock Windows
 # back (including with the Server service stopped).
@@ -170,6 +173,7 @@ public static class ZT {
         GetClassName(GetForegroundWindow(), b, b.Capacity);
         return b.ToString();
     }
+    public static int ForegroundPid() { int pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return pid; }
 }
 '@
 
@@ -181,6 +185,18 @@ $panelId = '{6F0B7C2E-3A44-4E0B-9C7D-5A1C0E8B2F31}'
 $panelClass = "HKLM:\SOFTWARE\Classes\CLSID\$panelId"
 $panelItem = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ControlPanel\NameSpace\$panelId"
 $policyKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+# The master notification banner switch the dock turns off while it runs:
+# remember the runner's own value (before install) so uninstall can be
+# checked to have put exactly that back. In VM mode the dock is already
+# installed, so the original is unknowable and only the backup file's
+# disappearance is checked ('skip').
+$pushKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications'
+$globalBackupFile = Join-Path $env:APPDATA 'Z-LAG\notify-banners-global.txt'
+$globalOriginal = 'skip'
+if (-not $installedMode) {
+    $globalValue = (Get-ItemProperty $pushKey -ErrorAction SilentlyContinue).ToastEnabled
+    $globalOriginal = if ($null -eq $globalValue) { '<missing>' } else { [string]$globalValue }
+}
 
 function Dock-Process {
     Get-Process ZLagDock -ErrorAction SilentlyContinue |
@@ -297,6 +313,16 @@ if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
 Record 'trayIconInDock' ($trayInDock -and (Test-Path $clickFile)) "inDock=$trayInDock clickFile=$(Test-Path $clickFile)"
 Save-Screen 'trayicon'
 
+# ---- Explorer's own status icons are not duplicated in the tray section -------
+# The dock draws network/volume/power itself; Explorer publishes copies of
+# the same three icons to the tray host, and showing them again duplicated
+# the status icons (clicking a copy opened the stock notification centre).
+$shellTrayLines = @()
+if (Test-Path $layout) {
+    $shellTrayLines = @((Get-Content $layout) | Where-Object { $_ -like 'tray|*' -and $_ -match '(?i)network|wi-fi|wireless|ethernet|volume|speakers|headphones|battery' })
+}
+Record 'trayNoShellDuplicates' ($shellTrayLines.Count -eq 0) "shellTrayLines=$($shellTrayLines.Count) $($shellTrayLines -join '; ')"
+
 # ---- Windows taskbar totally hidden, even at the bottom edge ------------------
 $tray = [ZT]::ExplorerTray()
 $neverShown = $tray -ne [IntPtr]::Zero
@@ -331,13 +357,18 @@ try {
     $first = @(Get-Content $startFile -ErrorAction SilentlyContinue)[0]
     $centred = $first -match 'apps=(\d+) left=(\d+) width=(\d+)' -and [int]$Matches[1] -gt 5 -and
         [Math]::Abs([int]$Matches[2] + [int]$Matches[3] / 2 - [ZT]::GetSystemMetrics(0) / 2) -le 2
+    $logoShown = $first -match 'logo=1'
     [ZT]::Press(0x1B)
     Start-Sleep -Seconds 2
     Set-Content $startFile ''
     [ZT]::Down(0x5B); Start-Sleep -Milliseconds 150; [ZT]::Up(0x5B)
     Start-Sleep -Seconds 5
     $byKey = [bool](Select-String -Path $startFile -Pattern '^apps=' -Quiet -ErrorAction SilentlyContinue)
+    $fgPid = [ZT]::ForegroundPid()
     Save-Screen 'startkey'
+    # Typed without clicking into the menu first: the search box must take
+    # the keys straight after the Windows key opens it, not only after the
+    # menu itself has been clicked.
     $before = @(Get-Process notepad -ErrorAction SilentlyContinue).Count
     [Windows.Forms.SendKeys]::SendWait('notepad')
     Start-Sleep -Seconds 2
@@ -348,8 +379,8 @@ try {
     Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
     [ZT]::Press(0x1B)
     Start-Sleep -Seconds 2
-    $ownStart = $centred -and $byKey -and $launched
-    Record 'startMenuSameOnBoth' $ownStart "build=$build centred=$centred winKeyOurs=$byKey searchLaunch=$launched $first"
+    $ownStart = $centred -and $byKey -and $launched -and $logoShown
+    Record 'startMenuSameOnBoth' $ownStart "build=$build centred=$centred winKeyOurs=$byKey searchLaunch=$launched logo=$logoShown fgPid=$fgPid dockPid=$(if ($dockProcess) { $dockProcess.Id }) $first"
 } catch {
     Record 'startMenuSameOnBoth' $false "ERROR: $_"
 }
@@ -431,6 +462,22 @@ try {
     Record 'winNIsDockPanel' $false "ERROR: $_"
 }
 
+# ---- clicking the dock network/volume/battery icons opens our panel ----------
+try {
+    [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+    $beforePanel = Panel-Count
+    $spot = Get-Spot 'status'
+    if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
+    $statusOpened = [bool]$spot -and (Panel-Count -ge 1) -and ([ZT]::ForegroundClass() -ne 'Windows.UI.Core.CoreWindow')
+    Save-Screen 'statuspanel'
+    [ZT]::Press(0x1B); Start-Sleep -Seconds 2
+    $statusClosed = (Panel-Count) -eq 0
+    if (-not $statusClosed) { [ZT]::Click(10, 10); Start-Sleep -Seconds 2; $statusClosed = (Panel-Count) -eq 0 }
+    Record 'statusButtonOpensPanel' ($statusOpened -and $statusClosed) "spot=$([bool]$spot) before=$beforePanel opened=$statusOpened closed=$statusClosed foreground=$([ZT]::ForegroundClass())"
+} catch {
+    Record 'statusButtonOpensPanel' $false "ERROR: $_"
+}
+
 # ---- stock shell surfaces never appear: Win+A/S/W/T/B, Win+Tab, Alt+Tab -------
 try {
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
@@ -498,6 +545,9 @@ try {
 
 # ---- notification popups are ours, the Windows banner is off -------------------
 $quietChoice = (Get-ItemProperty 'HKLM:\SOFTWARE\Z-LAG-OS' -ErrorAction SilentlyContinue).DisableNotifications -eq 1
+# A runner whose user had the master switch off before install must stay
+# quiet too (that is the setting being respected, not a missed popup).
+if ($globalOriginal -eq '0') { $quietChoice = $true }
 $bannerKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
 $bannerOff = $true
 if ($quietChoice) {
@@ -518,6 +568,7 @@ if ($quietChoice) {
         Send-Toast 'First message'
         Start-Sleep -Seconds 14
         $bannerOff = (Get-ItemProperty $bannerKey -ErrorAction SilentlyContinue).ShowBanner -eq 0
+        $globalOff = (Get-ItemProperty $pushKey -ErrorAction SilentlyContinue).ToastEnabled -eq 0
         Send-Toast 'Second message'
         Start-Sleep -Seconds 3
         Save-Screen 'popup'
@@ -535,7 +586,7 @@ if ($quietChoice) {
         Show-Dock
         $spot = Get-Spot 'clock'
         if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3; Save-Screen 'history'; [ZT]::Press(0x1B); Start-Sleep -Seconds 1 }
-        Record 'notificationsPopup' ($bannerOff -and $popped) "bannerOff=$bannerOff popup=$popped"
+        Record 'notificationsPopup' ($bannerOff -and $globalOff -and $popped) "bannerOff=$bannerOff globalOff=$globalOff popup=$popped"
     } catch {
         Record 'notificationsPopup' $false "ERROR: $_"
     }
@@ -735,9 +786,13 @@ if ($SkipUninstall) {
     if (-not $quietChoice) {
         $bannerBack = $null -eq (Get-ItemProperty $bannerKey -ErrorAction SilentlyContinue).ShowBanner
     }
+    $globalAfter = (Get-ItemProperty $pushKey -ErrorAction SilentlyContinue).ToastEnabled
+    $globalBack = -not (Test-Path $globalBackupFile)
+    if ($globalOriginal -eq '<missing>') { $globalBack = $globalBack -and ($null -eq $globalAfter) }
+    elseif ($globalOriginal -ne 'skip') { $globalBack = $globalBack -and ([string]$globalAfter -eq $globalOriginal) }
     if ($stoppedServer) { try { Start-Service LanmanServer -ErrorAction SilentlyContinue } catch { } }
-    $ok = $ok -and $procGone -and $taskGone -and $folderGone -and $taskbarBack -and $policiesBack -and $panelGone -and $glassBack -and $bannerBack
-    $detail += "exited=$exited processGone=$procGone taskGone=$taskGone folderGone=$folderGone taskbarBack=$taskbarBack policiesBack=$policiesBack panelGone=$panelGone glassAlpha=$alphaAfter bannerBack=$bannerBack serverStoppedForTest=$stoppedServer"
+    $ok = $ok -and $procGone -and $taskGone -and $folderGone -and $taskbarBack -and $policiesBack -and $panelGone -and $glassBack -and $bannerBack -and $globalBack
+    $detail += "exited=$exited processGone=$procGone taskGone=$taskGone folderGone=$folderGone taskbarBack=$taskbarBack policiesBack=$policiesBack panelGone=$panelGone glassAlpha=$alphaAfter bannerBack=$bannerBack globalBack=$globalBack globalAfter=$globalAfter globalOriginal=$globalOriginal serverStoppedForTest=$stoppedServer"
     Record 'uninstallRestoresStock' $ok $detail
     Save-Screen 'restored'
 }

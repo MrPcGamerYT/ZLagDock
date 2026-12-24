@@ -328,6 +328,9 @@ namespace ZLag
 
         private readonly float scale;
         private readonly TextBox search = new TextBox();
+        private readonly System.Windows.Forms.Timer focusRetry = new System.Windows.Forms.Timer();
+        private int focusTries;
+        private readonly Bitmap logo;   // our custom Z, shown instead of the stock user picture/letter
         private readonly List<Spot> spots = new List<Spot>();
         private readonly List<string> pins = new List<string>();
         private readonly string pinFile = Path.Combine(
@@ -357,6 +360,21 @@ namespace ZLag
             search.TextChanged += delegate { scroll = 0; selected = 0; Invalidate(); };
             search.KeyDown += OnSearchKey;
             Controls.Add(search);
+            focusRetry.Interval = 150;
+            focusRetry.Tick += OnFocusRetryTick;
+            // The same custom logo file the dock's Z button and Settings use,
+            // copied next to the EXE by the installer. Loaded through a
+            // stream copy so the file is not held open.
+            string logoPath = Path.Combine(Application.StartupPath, "zlogo.png");
+            if (File.Exists(logoPath))
+            {
+                try
+                {
+                    using (FileStream stream = File.OpenRead(logoPath))
+                    using (Image loaded = Image.FromStream(stream)) { logo = new Bitmap(loaded); }
+                }
+                catch (Exception) { }
+            }
             if (File.Exists(pinFile)) { pins.AddRange(File.ReadAllLines(pinFile)); }
             IntPtr created = Handle;   // so background loading can report back
             Load_();
@@ -456,10 +474,62 @@ namespace ZLag
             using (GraphicsPath path = Look.Round(new RectangleF(0, 0, Width, Height), 12 * scale)) { Region = new Region(path); }
             search.SetBounds(S(72), S(34), Width - S(112), S(22));
             Show();
-            Native.SetForegroundWindow(Handle);
-            Activate();
-            search.Focus();
+            FocusSearch();
+            // Retry on the next UI turn, then briefly on a timer. The input
+            // that opened us (the Windows key released via the hook thread,
+            // or the Z click) is only fully processed after this returns,
+            // and until then Windows treats the dock as a background
+            // process and refuses the foreground/focus change -- the box
+            // looked ready, but typed keys went to the previous window
+            // until the menu itself was clicked. The Win key was swallowed
+            // by the hook, so no new input reaches that previous window
+            // and its foreground lock lapses within a few hundred
+            // milliseconds; the retries land as soon as it has.
+            BeginInvoke((MethodInvoker)delegate { FocusSearch(); });
+            StartFocusRetries();
             Invalidate();
+        }
+
+        // Bring the menu to the front and put the caret in the search box.
+        // Deliberately no AttachThreadInput: attaching this UI thread to
+        // the foreground thread (the classic foreground-stealing trick) was
+        // tried first, but on Windows 11 detaching left the input state
+        // such that later Activate() calls silently failed -- the Win+N
+        // notification panel showed but never became active, so Esc and
+        // clicking away never closed it (caught by the windows-2025 CI
+        // run; plain calls plus the retries in Toggle/OpenSearch pass
+        // there). The retries are the foreground-lock-safe version of the
+        // same idea: keep asking briefly until the lock lapses, and stop
+        // the moment the box actually has focus.
+        private void FocusSearch()
+        {
+            if (!Visible || !IsHandleCreated) { return; }
+            Native.BringWindowToTop(Handle);
+            Native.SetForegroundWindow(Handle);
+            Native.SetActiveWindow(Handle);
+            search.Focus();
+            if (!search.Focused && search.IsHandleCreated) { Native.SetFocus(search.Handle); }
+        }
+
+        private void StartFocusRetries()
+        {
+            focusTries = 0;
+            focusRetry.Start();
+        }
+
+        private void OnFocusRetryTick(object sender, EventArgs e)
+        {
+            if (!Visible || search.Focused || ++focusTries > 6) { focusRetry.Stop(); return; }
+            FocusSearch();
+        }
+
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+            // Clicking anywhere in the menu (not just in the box) activates
+            // it: hand the caret to the search box at that moment too, so
+            // typing works after any click inside the menu.
+            if (Visible && IsHandleCreated && !search.Focused) { search.Focus(); }
         }
 
         // Win+S / Win+Q: our Start with the search box ready, never the stock
@@ -467,8 +537,19 @@ namespace ZLag
         public void OpenSearch()
         {
             if (!Visible) { Toggle(); return; }
-            search.Focus();
+            FocusSearch();
+            StartFocusRetries();
             search.SelectAll();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                focusRetry.Dispose();
+                if (logo != null) { logo.Dispose(); }
+            }
+            base.Dispose(disposing);
         }
 
         // Alt+F4 only closes the menu.
@@ -694,7 +775,23 @@ namespace ZLag
                 Add("user", user, null, g);
                 Rectangle face = new Rectangle(user.X + S(6), user.Y + S(4), S(32), S(32));
                 using (LinearGradientBrush fill = new LinearGradientBrush(face, Color.FromArgb(0, 150, 255), Color.FromArgb(130, 60, 230), 45f)) { g.FillEllipse(fill, face); }
-                g.DrawString(Environment.UserName.Substring(0, 1).ToUpper(), head, Brushes.White, face, center);
+                if (logo != null)
+                {
+                    // Our custom Z logo in the user face, clipped to the
+                    // circle instead of the stock user picture/letter.
+                    using (GraphicsPath circle = new GraphicsPath())
+                    {
+                        circle.AddEllipse(face);
+                        GraphicsState state = g.Save();
+                        g.SetClip(circle);
+                        g.DrawImage(logo, Rectangle.Inflate(face, S(3), S(3)));
+                        g.Restore(state);
+                    }
+                }
+                else
+                {
+                    g.DrawString(Environment.UserName.Substring(0, 1).ToUpper(), head, Brushes.White, face, center);
+                }
                 g.DrawString(Environment.UserName, text, Brushes.White, new RectangleF(user.X + S(46), user.Y, S(150), S(40)), left);
                 Rectangle power = new Rectangle(Width - S(88), bottom + S(12), S(40), S(40));
                 Add("power", power, null, g);
@@ -714,7 +811,7 @@ namespace ZLag
                 lines.AppendLine(spot.Kind + "|" + (Left + spot.Area.X + spot.Area.Width / 2) + "|" + (Top + spot.Area.Y + spot.Area.Height / 2)
                                  + "|" + (spot.Entry != null ? spot.Entry.Name : ""));
             }
-            try { File.WriteAllText(testFile, "apps=" + apps.Count + " left=" + Left + " width=" + Width + "\r\n" + lines); }
+            try { File.WriteAllText(testFile, "apps=" + apps.Count + " left=" + Left + " width=" + Width + " logo=" + (logo != null ? 1 : 0) + "\r\n" + lines); }
             catch (IOException) { }
         }
 
