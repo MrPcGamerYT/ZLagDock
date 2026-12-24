@@ -386,6 +386,9 @@ namespace ZLag
         private readonly bool alwaysHide = Settings.Get("alwayshide", 0) == 1;
         private readonly bool showTray = Settings.Get("showtray", 1) == 1, showStatus = Settings.Get("showstatus", 1) == 1;
         private readonly System.Windows.Forms.Timer edge = new System.Windows.Forms.Timer();
+        private readonly System.Windows.Forms.Timer zoomTimer = new System.Windows.Forms.Timer();
+        private int zoomSlot = -1;              // slot the zoom animation is sized for
+        private float zoom;                     // 0 = resting size, 1 = fully zoomed
 
         public Dock()
         {
@@ -397,6 +400,8 @@ namespace ZLag
             string logoPath = System.IO.Path.Combine(Application.StartupPath, "zlogo.png");
             if (File.Exists(logoPath)) { logo = new Bitmap(logoPath); }
             LoadPins();
+            zoomTimer.Interval = 16;
+            zoomTimer.Tick += ZoomTick;
         }
 
         protected override CreateParams CreateParams
@@ -585,7 +590,13 @@ namespace ZLag
                         Rectangle draw = item.Area;
                         // Hover zooms the icon around its own centre; it does
                         // not lift (the hit area above stays the un-zoomed slot).
-                        if (i == hover) { draw = Rectangle.Inflate(item.Area, S(6), S(6)); }
+                        // The zoom is animated (see ZoomTick): `zoom` goes
+                        // 0 -> 1 over a few frames instead of jumping.
+                        if (i == zoomSlot && zoom > 0f)
+                        {
+                            int grow = (int)Math.Round(S(6) * zoom);
+                            draw = Rectangle.Inflate(item.Area, grow, grow);
+                        }
                         if (i == 0)
                         {
                             if (logo != null) { g.DrawImage(logo, Rectangle.Inflate(draw, S(4), S(4))); }
@@ -617,7 +628,12 @@ namespace ZLag
                     {
                         Item item = AddSlot("tray", new Rectangle(x, top + (icon - small) / 2, small, small));
                         item.Icon = trayIcon;
-                        Rectangle draw = hover == slots.Count - 1 ? Rectangle.Inflate(item.Area, S(4), S(4)) : item.Area;
+                        Rectangle draw = item.Area;
+                        if (slots.Count - 1 == zoomSlot && zoom > 0f)
+                        {
+                            int grow = (int)Math.Round(S(4) * zoom);
+                            draw = Rectangle.Inflate(item.Area, grow, grow);
+                        }
                         g.DrawImage(trayIcon.Image, draw);
                         x += small + smallGap;
                     }
@@ -627,13 +643,13 @@ namespace ZLag
                     if (showStatus)
                     {
                         Item status = AddSlot("status", new Rectangle(x, top, statusWidth, icon));
-                        bool statusHover = hover == slots.Count - 1;
-                        using (Font glyphs = new Font("Segoe MDL2 Assets", (statusHover ? 13f : 10.5f) * scale))
+                        float statusZoom = slots.Count - 1 == zoomSlot ? zoom : 0f;
+                        using (Font glyphs = new Font("Segoe MDL2 Assets", (10.5f + 2.5f * statusZoom) * scale))
                         using (StringFormat middle = new StringFormat())
                         {
                             middle.Alignment = StringAlignment.Center;
                             middle.LineAlignment = StringAlignment.Center;
-                            g.DrawString(StatusGlyphs(), glyphs, statusHover ? Brushes.White : Brushes.Gainsboro, status.Area, middle);
+                            g.DrawString(StatusGlyphs(), glyphs, statusZoom > 0f ? Brushes.White : Brushes.Gainsboro, status.Area, middle);
                         }
                         x += statusWidth + smallGap;
                     }
@@ -719,6 +735,7 @@ namespace ZLag
         // Only uninstall (--stop) brings the Windows taskbar back.
         public void Release(bool uninstalling)
         {
+            zoomTimer.Stop();
             if (uninstalling) { Taskbar.Show(); }
             if (host != null) { host.Dispose(); host = null; }
             if (notifications != null) { notifications.Dispose(); notifications = null; }
@@ -936,12 +953,31 @@ namespace ZLag
             return -1;
         }
 
+        // Smooth hover zoom: grow the hovered icon (or shrink it back when
+        // the pointer leaves) over a few 16 ms frames instead of jumping
+        // between two sizes. Only the drawn size animates -- slot hit areas
+        // never change, so clicks always land where the layout file says.
+        private void ZoomTick(object sender, EventArgs e)
+        {
+            float target = hover >= 0 ? 1f : 0f;
+            if (hover >= 0 && zoomSlot != hover) { zoomSlot = hover; zoom = 0f; }
+            if (zoom < target) { zoom = Math.Min(1f, zoom + 0.22f); }
+            else if (zoom > target) { zoom = Math.Max(0f, zoom - 0.22f); }
+            Draw();
+            if (zoom == target)
+            {
+                zoomTimer.Stop();
+                if (target == 0f) { zoomSlot = -1; }
+            }
+        }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             int slot = SlotAt(e.Location);
             if (slot != hover)
             {
                 hover = slot;
+                if (slot >= 0) { zoomSlot = slot; zoom = 0f; zoomTimer.Start(); }
                 string text = slot < 0 ? "" : (slots[slot].Icon != null ? slots[slot].Icon.Tip
                               : (slots[slot].App != null ? slots[slot].App.Title
                               : (slots[slot].Kind == "status" ? "Network, volume and battery \u00B7 click for notifications \u00B7 scroll here for volume"
@@ -953,7 +989,8 @@ namespace ZLag
 
         protected override void OnMouseLeave(EventArgs e)
         {
-            if (hover != -1) { hover = -1; Draw(); }
+            // Shrink back smoothly (ZoomTick drives it to 0 and stops).
+            if (hover != -1) { hover = -1; zoomTimer.Start(); }
         }
 
         // The same Z start menu on Windows 10 and Windows 11: the Z button and
@@ -1157,10 +1194,24 @@ namespace ZLag
                     });
                 }
             }
+            else if (item.Kind == "status")
+            {
+                // The stock network/volume/power tray icons are hidden (the
+                // dock's glyphs replace them), so their own right-click
+                // menus can no longer come from Explorer. Offer the same
+                // places those menus lead to, from the status button.
+                menu.Items.Add("Notifications", null, delegate { if (notifications != null) { notifications.ShowPanel(); } });
+                menu.Items.Add("Network settings", null, delegate { Start("ms-settings:network-status"); });
+                menu.Items.Add("Sound settings", null, delegate { Start("ms-settings:sound"); });
+                menu.Items.Add("Battery settings", null, delegate { Start("ms-settings:batterysaver"); });
+            }
             if (menu.Items.Count == 0) { return; }
             Native.SetForegroundWindow(Handle);
             menuOpen = true;
             menu.Closed += delegate { menuOpen = false; };
+            // Shown like a Windows menu: WinForms menus follow the OS menu
+            // animation setting themselves (animated where it is on, instant
+            // where it is off) -- either way the menu works the same.
             menu.Show(Cursor.Position, ToolStripDropDownDirection.AboveRight);
         }
 

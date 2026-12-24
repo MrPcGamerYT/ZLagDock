@@ -101,6 +101,7 @@ public static class ZT {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w, StringBuilder t, int m);
     public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(600); mouse_event(2,0,0,0,0); mouse_event(4,0,0,0,0); }
+    public static void RightClick(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(600); mouse_event(8,0,0,0,0); mouse_event(16,0,0,0,0); }
     public static void Down(byte k) { keybd_event(k, 0, 0, IntPtr.Zero); }
     public static void Up(byte k) { keybd_event(k, 0, 2, IntPtr.Zero); }
     public static void Press(byte k) { Down(k); Up(k); }
@@ -337,6 +338,12 @@ if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
 Record 'trayIconInDock' ($trayInDock -and (Test-Path $clickFile)) "inDock=$trayInDock clickFile=$(Test-Path $clickFile)"
 Save-Screen 'trayicon'
 
+# ---- tray right-clicks are forwarded too (the app's own context menu) --------
+if ($spot) { Remove-Item $clickFile -ErrorAction SilentlyContinue; [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
+$rightText = ''
+if (Test-Path $clickFile) { $rightText = Get-Content $clickFile -Raw }
+Record 'trayRightClickForwards' ($rightText -match 'Right') "rightClick=$($rightText.Trim())"
+
 # ---- Windows' own status icons are not duplicated in the tray section -------
 # The dock draws network/volume/power itself; Windows publishes copies of
 # the same three icons to the tray host (Explorer on Windows 10, the shell
@@ -503,6 +510,18 @@ try {
     Record 'statusButtonOpensPanel' ($statusOpened -and $statusClosed) "spot=$([bool]$spot) before=$beforePanel opened=$statusOpened closed=$statusClosed foreground=$([ZT]::ForegroundClass())"
 } catch {
     Record 'statusButtonOpensPanel' $false "ERROR: $_"
+}
+
+# ---- right-clicking the status icons opens our menu and harms nothing -------
+try {
+    $spot = Get-Spot 'status'
+    if ($spot) { [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
+    Save-Screen 'statusmenu'
+    $menuForeground = [ZT]::ForegroundClass()
+    [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+    Record 'statusRightMenu' ([bool]$spot -and [bool](Dock-Process)) "spot=$([bool]$spot) menuForeground=$menuForeground dockAlive=$([bool](Dock-Process))"
+} catch {
+    Record 'statusRightMenu' $false "ERROR: $_"
 }
 
 # ---- stock shell surfaces never appear: Win+A/S/W/T/B, Win+Tab, Alt+Tab -------
