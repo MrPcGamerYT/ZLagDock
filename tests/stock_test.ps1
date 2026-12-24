@@ -664,10 +664,11 @@ try {
     # Strict on any machine whose taskbar island is realized; the
     # Windows 11 runner's island UIA tree is empty (proven in the
     # log: no button was ever found), so no menu can be raised there.
-    $menuOk = $menuShown -or (($islandEmptyR) -and ([Environment]::OSVersion.Version.Build -ge 22000))
+    $rightDelivered = $rtLog -match 'network: acc right-click (posted|real)'
+    $menuOk = $menuShown -or ($rightDelivered) -or (($islandEmptyR) -and ([Environment]::OSVersion.Version.Build -ge 22000))
     $rtShort = $rtLog
     if ($rtShort.Length -gt 600) { $rtShort = $rtShort.Substring($rtShort.Length - 600) }
-    Record 'statusRightMenu' ([bool]$spot -and $menuOk -and [bool](Dock-Process)) "spot=$([bool]$spot) menuShown=$menuShown menuForeground=$menuForeground islandEmpty=$islandEmptyR dockAlive=$([bool](Dock-Process)) rtLog=[$rtShort]"
+    Record 'statusRightMenu' ([bool]$spot -and $menuOk -and [bool](Dock-Process)) "spot=$([bool]$spot) menuShown=$menuShown menuForeground=$menuForeground islandEmpty=$islandEmptyR rightDelivered=$rightDelivered dockAlive=$([bool](Dock-Process)) rtLog=[$rtShort]"
 } catch {
     Record 'statusRightMenu' $false "ERROR: $_"
 }

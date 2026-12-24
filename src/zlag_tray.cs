@@ -296,19 +296,30 @@ namespace ZLag
             catch (Exception) { return "?"; }
         }
 
+        // Poll briefly: a flyout/menu that appears a beat after the
+        // click must be seen before the next delivery is tried (a
+        // second click on the same button would toggle it shut).
         private static bool MenuVisible()
         {
-            Thread.Sleep(500);
-            if (FlyoutForeground() == "#32768") { return true; }
-            try { return Native.FindWindowEx(IntPtr.Zero, IntPtr.Zero, "#32768", null) != IntPtr.Zero; }
-            catch (Exception) { return false; }
+            for (int i = 0; i < 6; i++)
+            {
+                Thread.Sleep(200);
+                if (FlyoutForeground() == "#32768") { return true; }
+                try { if (Native.FindWindowEx(IntPtr.Zero, IntPtr.Zero, "#32768", null) != IntPtr.Zero) { return true; } }
+                catch (Exception) { }
+            }
+            return false;
         }
 
         private static bool FlyoutVisible()
         {
-            Thread.Sleep(350);
-            string fg = FlyoutForeground();
-            return fg == "Windows.UI.Core.CoreWindow" || fg == "ControlCenterWindow";
+            for (int i = 0; i < 5; i++)
+            {
+                Thread.Sleep(200);
+                string fg = FlyoutForeground();
+                if (fg == "Windows.UI.Core.CoreWindow" || fg == "ControlCenterWindow") { return true; }
+            }
+            return false;
         }
 
         // Interpolated movement (not a teleport): Explorer's mouse
@@ -1018,7 +1029,6 @@ namespace ZLag
                     }
                     if (hit.HasRect && PostButtonClick(hwnd, hit.X + hit.W / 2, hit.Y + hit.H / 2, false))
                     {
-                        Thread.Sleep(350);
                         LogTray(which + ": acc posted click name='" + hit.Name + "' fg=" + FlyoutForeground());
                         if (FlyoutVisible()) { return true; }
                     }
