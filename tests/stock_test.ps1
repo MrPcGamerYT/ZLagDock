@@ -188,7 +188,7 @@ public static class ZT {
             return true; }, IntPtr.Zero);
         if (best == IntPtr.Zero) return "";
         R q; if (!GetWindowRect(best, out q)) return "";
-        return q.L + "," + q.T + "," + (q.R - q.L) + "," + (q.B - q.T);
+        return q.L + "," + q.T + "," + (q.Ri - q.L) + "," + (q.B - q.T);
     }
     public static int CabinetAlpha() {
         int result = -1; bool found = false;
