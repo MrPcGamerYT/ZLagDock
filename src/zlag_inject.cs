@@ -232,7 +232,15 @@ internal static class Injector
             IntPtr localCreate = GetProcAddress(localMscoree, "CLRCreateInstance");
             if (localCreate == IntPtr.Zero) { Log("CLRCreateInstance export missing"); return 3; }
             IntPtr localExec = GetProcAddress(localMscoree, "ExecuteInDefaultAppDomain");
-            Log("ExecuteInDefaultAppDomain export " + (localExec != IntPtr.Zero ? "present" : "missing") +
+            // clr.dll itself may export ExecuteInDefaultAppDomain (the
+            // shim forwards to it); probe there too -- that path needs
+            // no interface GUIDs and no runtime-host Start.
+            string clrPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                "Microsoft.NET\\Framework64\\v4.0.30319\\clr.dll");
+            IntPtr localClr = GetModuleHandle("clr.dll");
+            if (localClr == IntPtr.Zero) { localClr = LoadLibrary(clrPath); }
+            IntPtr localExecClr = localClr != IntPtr.Zero ? GetProcAddress(localClr, "ExecuteInDefaultAppDomain") : IntPtr.Zero;
+            Log("mscoreeExec=" + (localExec != IntPtr.Zero) + " clrExec=" + (localExecClr != IntPtr.Zero) +
                 " clrAlreadyLoaded=" + (RemoteModuleBase(explorer, "clr.dll") != IntPtr.Zero));
 
             IntPtr proc = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_QUERY_INFORMATION, false, explorer.Id);
@@ -252,6 +260,21 @@ internal static class Injector
                     : 0;
                 bool simple = remoteExec != 0;
                 Log("stub path " + (simple ? "ExecuteInDefaultAppDomain" : "CLRCreateInstance"));
+                if (localExecClr != IntPtr.Zero)
+                {
+                    if (RemoteLoadLibrary(proc, clrPath, remoteKernel32))
+                    {
+                        explorer.Refresh();
+                        IntPtr remoteClr = RemoteModuleBase(explorer, "clr.dll");
+                        if (remoteClr != IntPtr.Zero)
+                        {
+                            remoteExec = remoteClr.ToInt64() + (localExecClr.ToInt64() - localClr.ToInt64());
+                            simple = true;
+                            Log("stub path clrExecuteInDefaultAppDomain");
+                        }
+                        else { Log("remote clr.dll base not found after load"); }
+                    }
+                }
 
                 long retAddr;
                 // Provisional base 0 to size the image, then rebuild with the real base.
