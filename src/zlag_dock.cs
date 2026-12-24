@@ -1170,6 +1170,13 @@ namespace ZLag
 
         public void Open()
         {
+            // First, before anything slow below (the tray announcement can
+            // make Explorer recreate its taskbar, the Windows-key hook
+            // waits for its thread): the stock taskbar must not be visible
+            // at any point once our process is running. The supervisor has
+            // already been hiding it since it started; this covers a child
+            // started directly.
+            Taskbar.Hide();
             Show();
             host = new TrayHost();
             // Our own status glyphs already show network/volume/power, so
@@ -1177,7 +1184,6 @@ namespace ZLag
             host.HideSystemStatus = showStatus;
             notifications = new Notifications(scale);
             UseOwnStart(true);
-            Taskbar.Hide();
             // Explorer shows its auto-hide taskbar the moment the pointer
             // reaches the bottom edge, which is also where the dock waits.
             // Checking every 25 ms (25x faster than the 500 ms main tick,
@@ -1222,6 +1228,36 @@ namespace ZLag
             {
                 if (!first) { return; }
                 stop.Reset();
+                // Total replacement starts here, not when the dock window
+                // is drawn: hide the Windows taskbar and switch its
+                // banners off right now, and keep hiding the taskbar on a
+                // watcher thread for our whole lifetime. The watcher
+                // covers the gaps a window cannot: while the child is
+                // still starting (two process launches after logon) and
+                // while it restarts after a crash. Without it the stock
+                // taskbar flashes for about a second at every sign-in --
+                // Explorer shows it as the shell starts, before the
+                // scheduled task has launched the dock and the dock's own
+                // edge timer has begun. (That launch latency itself cannot
+                // be beaten without replacing the Explorer shell, which
+                // would break the desktop and File Explorer; from the
+                // first moment this process runs, the taskbar is gone and
+                // stays gone.) A glass-only run (--glass without --dock)
+                // keeps the Windows taskbar on purpose, so none of this
+                // applies there.
+                if (Array.IndexOf(args, "--dock") >= 0)
+                {
+                    Taskbar.Hide();
+                    Banners.SuppressGlobal();
+                    Thread watcher = new Thread(delegate
+                    {
+                        try { while (!stop.WaitOne(25)) { Taskbar.Hide(); } }
+                        catch (ObjectDisposedException) { }   // stop handle disposed as we exit
+                    });
+                    watcher.IsBackground = true;
+                    watcher.Name = "ZLagDockTaskbarWatch";
+                    watcher.Start();
+                }
                 List<DateTime> failures = new List<DateTime>();
                 while (!stop.WaitOne(0))
                 {
@@ -1262,6 +1298,10 @@ namespace ZLag
                 using (new Mutex(true, "Local\\ZLagDock", out first))
                 {
                     if (!first) { return; }
+                    // Hide the stock taskbar and its banners before any
+                    // window or timer work (the supervisor watcher normally
+                    // beats us to it; this covers a directly started child).
+                    if (options.Contains("--dock")) { Taskbar.Hide(); Banners.SuppressGlobal(); }
                     Native.SetProcessDPIAware();
                     Application.EnableVisualStyles();
                     // Must be set before the first window exists.
