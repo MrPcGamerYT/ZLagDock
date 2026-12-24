@@ -349,6 +349,27 @@ namespace ZLag
             return islands;
         }
 
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc proc, IntPtr lParam);
+
+        // The island HOST window may be top-level rather than a
+        // Shell_TrayWnd descendant on some builds; its element is the
+        // one carrying the taskbar XAML tree.
+        private static List<IntPtr> TopLevelIslandWindows()
+        {
+            List<IntPtr> hosts = new List<IntPtr>();
+            EnumWindows(delegate(IntPtr h, IntPtr l)
+            {
+                string cls = AccWindowClass(h);
+                if (cls.IndexOf("Xaml", StringComparison.OrdinalIgnoreCase) >= 0
+                    || cls == "Windows.UI.Core.CoreWindow")
+                {
+                    hosts.Add(h);
+                }
+                return true;
+            }, IntPtr.Zero);
+            return hosts;
+        }
+
         public bool ClickSystemButton(Guid guid, bool right)
         {
             bool network = guid == NetworkGuid;
@@ -416,18 +437,36 @@ namespace ZLag
                     if (chosen == null)
                     {
                         List<IntPtr> islands = IslandWindows(tray);
+                        islands.AddRange(TopLevelIslandWindows());
                         string islandDiag = "islands=" + islands.Count;
                         foreach (IntPtr island in islands)
                         {
                             try
                             {
                                 AutomationElement islandElement = AutomationElement.FromHandle(island);
+                                string elInfo = "";
+                                if (tries == 1)
+                                {
+                                    try { elInfo = " <" + islandElement.Current.ClassName + "/" + islandElement.Current.ControlType.ProgrammaticName + " '" + (islandElement.Current.Name ?? "") + "'>"; }
+                                    catch (Exception) { }
+                                }
                                 AutomationElementCollection islandMatches = islandElement.FindAll(
-                                    TreeScope.Descendants, Condition.TrueCondition);
-                                islandDiag += " [" + AccWindowClass(island) + ": " + islandMatches.Count + "]";
+                                    TreeScope.Descendants,
+                                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+                                islandDiag += " [" + AccWindowClass(island) + elInfo + ": btn=" + islandMatches.Count + "]";
                                 foreach (AutomationElement button in islandMatches)
                                 {
                                     if (!AlreadyHave(buttons, button)) { buttons.Add(button); }
+                                }
+                                if (islandMatches.Count == 0)
+                                {
+                                    AutomationElementCollection islandAll = islandElement.FindAll(
+                                        TreeScope.Descendants, Condition.TrueCondition);
+                                    islandDiag += " all=" + islandAll.Count;
+                                    foreach (AutomationElement button in islandAll)
+                                    {
+                                        if (!AlreadyHave(buttons, button)) { buttons.Add(button); }
+                                    }
                                 }
                             }
                             catch (Exception e) { islandDiag += " err:" + e.Message; }
@@ -446,7 +485,9 @@ namespace ZLag
                         try
                         {
                             AutomationElementCollection all = AutomationElement.RootElement.FindAll(
-                                TreeScope.Descendants, Condition.TrueCondition);
+                                TreeScope.Descendants,
+                                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+                            if (tries == 1) { LogTray(which + ": uia host buttons=" + all.Count); }
                             foreach (AutomationElement el in all)
                             {
                                 try
@@ -462,7 +503,7 @@ namespace ZLag
                             }
                             chosen = PickSystemButton(buttons, network);
                         }
-                        catch (Exception) { }
+                        catch (Exception e) { if (tries == 1) { LogTray(which + ": uia host err " + e.Message); } }
                     }
                     if (chosen == null) { Thread.Sleep(160); }
                 }
@@ -840,13 +881,6 @@ namespace ZLag
                         hitInfo += " atPoint=" + (atPoint == IntPtr.Zero ? "-" : AccWindowClass(atPoint));
                     }
                     LogTray(hitInfo);
-                    if (hit.Var is int && hit.HasRect && PostButtonClick(hwnd, hit.X + hit.W / 2, hit.Y + hit.H / 2, false))
-                    {
-                        // Classic toolbar buttons (Windows 10 SysPager)
-                        // respond to a genuine mouse click at their rect.
-                        LogTray(which + ": acc posted click name='" + hit.Name + "'");
-                        return true;
-                    }
                     try
                     {
                         hit.Acc.accDoDefaultAction(hit.Var);
