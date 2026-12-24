@@ -173,7 +173,7 @@ namespace ZLag
 
             // Four equally spaced buttons along the bottom. (They used to
             // be squeezed together with OK overlapping Uninstall.)
-            int buttonsY = ClientSize.Height - 48;
+            int buttonsY = row + 8;
             Button reset = Push("Reset Start pins", 20, buttonsY);
             reset.Click += delegate
             {
@@ -191,13 +191,33 @@ namespace ZLag
                 try { Process.Start(Path.Combine(Application.StartupPath, "Remove Z LAG Dock.cmd")); Close(); }
                 catch (System.ComponentModel.Win32Exception) { }
             };
-            Button ok = Push("OK", 240, 536), cancel = Push("Cancel", 344, 536);
+            Button ok = Push("OK", 236, buttonsY), cancel = Push("Cancel", 344, buttonsY);
             ok.Width = 96;
+            ok.BackColor = Color.FromArgb(0, 150, 215);
             cancel.Width = 96;
             ok.Click += delegate { Save(); Close(); };
             cancel.Click += delegate { Close(); };
             AcceptButton = ok;
             CancelButton = cancel;
+
+            // Fit the window to the content (buttons right under the last
+            // row, never at a stale fixed Y), and never taller than the
+            // screen: on small displays at high DPI a fixed-height page
+            // runs off the bottom and hides OK/Cancel below the edge.
+            // If it still cannot fit, the page scrolls instead of clipping.
+            int neededHeight = buttonsY + 44;
+            float dpi;
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) { dpi = g.DpiX; }
+            int screenHeight = (int)(Screen.PrimaryScreen.WorkingArea.Height * 96f / dpi);
+            if (neededHeight > screenHeight - 8)
+            {
+                AutoScrollMinSize = new Size(0, neededHeight);
+                ClientSize = new Size(460, Math.Max(240, screenHeight - 8));
+            }
+            else
+            {
+                ClientSize = new Size(460, neededHeight);
+            }
         }
 
         private void Heading(string text)
