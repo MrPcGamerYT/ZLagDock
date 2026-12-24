@@ -260,29 +260,55 @@ namespace ZLag
                 // all), so show it first; the dock holds it up until
                 // the flyout/menu it opens has been dismissed.
                 Taskbar.Show();
-                AutomationElement taskbar = AutomationElement.FromHandle(tray);
-                // Shown a moment ago, the taskbar's element tree may not
-                // be built yet (CI saw 0-3 buttons on the first query,
-                // the tray buttons only later): poll briefly until the
-                // network/volume button shows up.
+                // Find the button from the desktop root: starting at
+                // the taskbar HWND alone misses the tray buttons (the
+                // tree does not cross into the taskbar's child fragments
+                // from there -- CI saw only Start/Search/Task View, or
+                // nothing at all). The root child with our HWND is the
+                // full taskbar subtree, XAML island included; the
+                // HWND-element search is kept as a second source. Shown
+                // a moment ago the tree may still be building, so poll
+                // briefly (bounded, so the fallbacks stay timely).
                 List<AutomationElement> buttons = new List<AutomationElement>();
                 AutomationElement chosen = null;
                 int tries = 0;
                 DateTime searchStart = DateTime.Now;
-                while (chosen == null && tries < 12 && DateTime.Now - searchStart < TimeSpan.FromSeconds(3))
+                while (chosen == null && tries < 4 && DateTime.Now - searchStart < TimeSpan.FromMilliseconds(1500))
                 {
                     tries++;
+                    buttons.Clear();
                     try
                     {
-                        AutomationElementCollection matches = taskbar.FindAll(
-                            TreeScope.Descendants,
-                            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
-                        buttons.Clear();
-                        foreach (AutomationElement button in matches) { buttons.Add(button); }
+                        AutomationElement trayElement = AutomationElement.RootElement.FindFirst(
+                            TreeScope.Children,
+                            new PropertyCondition(AutomationElement.NativeWindowHandleProperty, (int)tray));
+                        if (trayElement != null)
+                        {
+                            AutomationElementCollection matches = trayElement.FindAll(
+                                TreeScope.Descendants,
+                                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+                            foreach (AutomationElement button in matches) { buttons.Add(button); }
+                        }
                     }
                     catch (Exception) { }
                     chosen = PickSystemButton(buttons, network);
-                    if (chosen == null) { Thread.Sleep(200); }
+                    if (chosen == null)
+                    {
+                        try
+                        {
+                            AutomationElement viaHandle = AutomationElement.FromHandle(tray);
+                            AutomationElementCollection matches = viaHandle.FindAll(
+                                TreeScope.Descendants,
+                                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+                            foreach (AutomationElement button in matches)
+                            {
+                                if (!AlreadyHave(buttons, button)) { buttons.Add(button); }
+                            }
+                        }
+                        catch (Exception) { }
+                        chosen = PickSystemButton(buttons, network);
+                    }
+                    if (chosen == null) { Thread.Sleep(150); }
                 }
                 if (chosen == null)
                 {
@@ -399,6 +425,26 @@ namespace ZLag
             }
             catch (Exception) { }
             return false;
+        }
+
+        private static bool AlreadyHave(List<AutomationElement> buttons, AutomationElement candidate)
+        {
+            string key = ButtonKey(candidate);
+            foreach (AutomationElement button in buttons)
+            {
+                if (ButtonKey(button) == key) { return true; }
+            }
+            return false;
+        }
+
+        private static string ButtonKey(AutomationElement element)
+        {
+            try
+            {
+                var r = element.Current.BoundingRectangle;
+                return (element.Current.Name ?? "") + "@" + (int)r.Left + "," + (int)r.Top;
+            }
+            catch (Exception) { return element.GetHashCode().ToString(); }
         }
 
         private static void LogTray(string text)
