@@ -1233,8 +1233,22 @@ namespace ZLag
             menu.Closed += delegate { menuOpen = false; };
             // Shown like a Windows menu: WinForms menus follow the OS menu
             // animation setting themselves (animated where it is on, instant
-            // where it is off) -- either way the menu works the same.
-            menu.Show(Cursor.Position, ToolStripDropDownDirection.AboveRight);
+            // where it is off) -- either way the menu works the same. The
+            // menu opens centred above the icon it belongs to (its bottom
+            // edge just over the icon's top edge), clamped to the screen,
+            // instead of anchored at the exact click point.
+            Point top = PointToScreen(new Point(item.Area.X + item.Area.Width / 2, item.Area.Y));
+            Size pref = menu.GetPreferredSize(new Size(Width, Height));
+            if (pref.Width > 0)
+            {
+                Rectangle area = Screen.PrimaryScreen.WorkingArea;
+                int x = Math.Max(area.Left, Math.Min(top.X - pref.Width / 2, area.Right - pref.Width));
+                menu.Show(new Point(x, top.Y - S(2)), ToolStripDropDownDirection.AboveRight);
+            }
+            else
+            {
+                menu.Show(Cursor.Position, ToolStripDropDownDirection.AboveRight);
+            }
         }
 
         protected override void WndProc(ref Message m)
