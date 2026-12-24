@@ -619,10 +619,13 @@ try {
     [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Down(0x53); [ZT]::Up(0x53); [ZT]::Up(0x5B)
     $fgS = [ZT]::ForegroundClass()
     $winS = $false
+    $traceS = "pre:vis=$visBefore,pan=$(Panel-Count),fg=$fgS "
     foreach ($tryShow in 1..6) {
         Start-Sleep -Seconds 1
         $fgS = [ZT]::ForegroundClass()
-        if (((Visible-Count) -gt $visBefore) -and ($fgS -ne 'Windows.UI.Core.CoreWindow')) { $winS = $true; break }
+        $cS = Visible-Count
+        $traceS += "p$tryShow:c=$cS,fg=$fgS,pan=$(Panel-Count) "
+        if (($cS -gt $visBefore) -and ($fgS -ne 'Windows.UI.Core.CoreWindow')) { $winS = $true; break }
     }
     $dumpWinS = Dock-Windows
     [ZT]::Press(0x1B); Start-Sleep -Seconds 2
@@ -646,9 +649,13 @@ try {
     $visBefore = Visible-Count
     [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Down(0x09)
     $tabShown = $false
+    $traceT = "pre:vis=$visBefore,pan=$(Panel-Count),fg=$([ZT]::ForegroundClass()) "
     foreach ($tryShow in 1..5) {
         Start-Sleep -Seconds 1
-        if (((Visible-Count) -gt $visBefore) -and ([ZT]::ForegroundClass() -ne 'Windows.UI.Core.CoreWindow')) { $tabShown = $true; break }
+        $fgT = [ZT]::ForegroundClass()
+        $cT = Visible-Count
+        $traceT += "p$tryShow:c=$cT,fg=$fgT,pan=$(Panel-Count) "
+        if (($cT -gt $visBefore) -and ($fgT -ne 'Windows.UI.Core.CoreWindow')) { $tabShown = $true; break }
     }
     $dumpWinTab = Dock-Windows
     [ZT]::Down(0x09); Start-Sleep -Milliseconds 400; [ZT]::Up(0x09); [ZT]::Up(0x5B)
@@ -669,10 +676,10 @@ try {
     $altClosed = (Visible-Count) -le $visBefore
 
     Record 'winAIsDockPanel' $winA "panelAndForegroundOurs=$winA entry=[$dumpEntry]"
-    Record 'winSIsOurStart' $winS "startShown=$winS foreground=$fgS entry=[$dumpEntry] afterS=[$dumpWinS]"
+    Record 'winSIsOurStart' $winS "startShown=$winS foreground=$fgS entry=[$dumpEntry] afterS=[$dumpWinS] traceS=[$traceS]"
     Record 'winWIsDockPanel' $winW "panelAndForegroundOurs=$winW"
     Record 'winTBNoStockFlash' $winTB "taskbarStillHidden=$winTB"
-    Record 'winTabOurSwitcher' ($tabShown -and $tabClosed) "shown=$tabShown closedAfterWinUp=$tabClosed duringTab=[$dumpWinTab]"
+    Record 'winTabOurSwitcher' ($tabShown -and $tabClosed) "shown=$tabShown closedAfterWinUp=$tabClosed duringTab=[$dumpWinTab] traceT=[$traceT]"
     Record 'altTabOurSwitcher' ($altShown -and $altClosed) "shown=$altShown closedAfterAltUp=$altClosed"
 } catch {
     Record 'winAIsDockPanel' $false "ERROR: $_"
