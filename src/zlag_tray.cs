@@ -296,6 +296,14 @@ namespace ZLag
             catch (Exception) { return "?"; }
         }
 
+        private static bool MenuVisible()
+        {
+            Thread.Sleep(300);
+            if (FlyoutForeground() == "#32768") { return true; }
+            try { return Native.FindWindowEx(IntPtr.Zero, IntPtr.Zero, "#32768", null) != IntPtr.Zero; }
+            catch (Exception) { return false; }
+        }
+
         private static bool FlyoutVisible()
         {
             Thread.Sleep(350);
@@ -962,15 +970,18 @@ namespace ZLag
                     if (hit == null) { continue; }
                     if (right)
                     {
+                        // As with left clicks: verify the menu actually
+                        // appeared before claiming success, else try
+                        // the next delivery instead of stopping here.
                         if (hit.HasRect && RealClick(hit.X + hit.W / 2, hit.Y + hit.H / 2, true))
                         {
-                            LogTray(which + ": acc right-click real name='" + hit.Name + "'");
-                            return true;
+                            LogTray(which + ": acc right-click real name='" + hit.Name + "' fg=" + FlyoutForeground());
+                            if (MenuVisible()) { return true; }
                         }
                         if (hit.HasRect && PostButtonClick(hwnd, hit.X + hit.W / 2, hit.Y + hit.H / 2, true))
                         {
-                            LogTray(which + ": acc right-click posted name='" + hit.Name + "'");
-                            return true;
+                            LogTray(which + ": acc right-click posted name='" + hit.Name + "' fg=" + FlyoutForeground());
+                            if (MenuVisible()) { return true; }
                         }
                         continue;
                     }
