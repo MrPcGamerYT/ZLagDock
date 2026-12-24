@@ -1263,10 +1263,11 @@ namespace ZLag
                 // Win+A opens natively. Synthesize it marked as ours so
                 // our own Win+A interception (dock panel) leaves it
                 // alone -- the hook ignores marked events.
-                Native.keybd_event(0x5B, 0, 0, WinKeyHook.Ours);
+                IntPtr ours = WinKeyHook.Ours;
+                Native.keybd_event(0x5B, 0, 1, ours);
                 Native.keybd_event(0x41, 0, 0, IntPtr.Zero);
                 Native.keybd_event(0x41, 0, 2, IntPtr.Zero);
-                Native.keybd_event(0x5B, 0, 2, WinKeyHook.Ours);
+                Native.keybd_event(0x5B, 0, 2 | 1, ours);
                 return;
             }
             if (host != null && host.ClickToolbarButton(guid, right)) { return; }

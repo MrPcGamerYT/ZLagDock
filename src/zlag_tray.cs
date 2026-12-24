@@ -309,6 +309,35 @@ namespace ZLag
                         catch (Exception) { }
                         chosen = PickSystemButton(buttons, network);
                     }
+                    if (chosen == null)
+                    {
+                        // UI Automation for the XAML island may hang off
+                        // the host element instead of the taskbar: search
+                        // the whole desktop, keeping only small elements
+                        // on the right side of the screen above the
+                        // bottom edge (the system tray cluster lives
+                        // there).
+                        try
+                        {
+                            AutomationElementCollection all = AutomationElement.RootElement.FindAll(
+                                TreeScope.Descendants, Condition.TrueCondition);
+                            foreach (AutomationElement el in all)
+                            {
+                                try
+                                {
+                                    var r = el.Current.BoundingRectangle;
+                                    if (r.Width > 200 || r.Height > 120 || r.Right < 200) { continue; }
+                                    if (r.Top < System.Windows.Forms.Screen.PrimaryScreen.Bounds.Height - 120) { continue; }
+                                    string nm = el.Current.Name ?? "";
+                                    if (nm.Length == 0 && el.Current.ControlType != ControlType.Button) { continue; }
+                                    if (!AlreadyHave(buttons, el)) { buttons.Add(el); }
+                                }
+                                catch (Exception) { }
+                            }
+                            chosen = PickSystemButton(buttons, network);
+                        }
+                        catch (Exception) { }
+                    }
                     if (chosen == null) { Thread.Sleep(150); }
                 }
                 if (chosen == null)
@@ -478,7 +507,7 @@ namespace ZLag
                         Marshal.FreeHGlobal(textMem);
                     }
                 }
-                LogTray(which + ": toolbar has " + count + " items, none matched");
+                LogTray(which + ": toolbar has " + count + " items, none matched" + ItemTexts(toolbar, count));
                 return false;
             }
             catch (Exception e)
@@ -486,6 +515,29 @@ namespace ZLag
                 LogTray(which + ": toolbar error " + e.Message);
                 return false;
             }
+        }
+
+        private static string ItemTexts(IntPtr toolbar, int count)
+        {
+            string seen = " [";
+            try
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    IntPtr textMem = Marshal.AllocHGlobal(1024);
+                    try
+                    {
+                        for (int b = 0; b < 256; b++) { Marshal.WriteByte(textMem, b, 0); }
+                        IntPtr result;
+                        Native.SendMessageTimeout(toolbar, 0x474, new IntPtr(i), textMem, 2, 3000, out result);
+                        seen += "'" + (Marshal.PtrToStringUni(textMem) ?? "") + "' ";
+                        if (seen.Length > 300) { break; }
+                    }
+                    finally { Marshal.FreeHGlobal(textMem); }
+                }
+            }
+            catch (Exception) { }
+            return seen + "]";
         }
 
         private static bool AlreadyHave(List<AutomationElement> buttons, AutomationElement candidate)
