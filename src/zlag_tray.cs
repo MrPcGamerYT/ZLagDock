@@ -331,20 +331,24 @@ namespace ZLag
                     }
                     if (chosen == null)
                     {
-                        foreach (IntPtr island in IslandWindows(tray))
+                        List<IntPtr> islands = IslandWindows(tray);
+                        string islandDiag = "islands=" + islands.Count;
+                        foreach (IntPtr island in islands)
                         {
                             try
                             {
                                 AutomationElement islandElement = AutomationElement.FromHandle(island);
                                 AutomationElementCollection islandMatches = islandElement.FindAll(
                                     TreeScope.Descendants, Condition.TrueCondition);
+                                islandDiag += " [" + AccWindowClass(island) + ": " + islandMatches.Count + "]";
                                 foreach (AutomationElement button in islandMatches)
                                 {
                                     if (!AlreadyHave(buttons, button)) { buttons.Add(button); }
                                 }
                             }
-                            catch (Exception) { }
+                            catch (Exception e) { islandDiag += " err:" + e.Message; }
                         }
+                        LogTray(which + ": uia " + islandDiag + " total=" + buttons.Count);
                         chosen = PickSystemButton(buttons, network);
                     }
                     if (chosen == null)
@@ -704,6 +708,26 @@ namespace ZLag
                         }
                         catch (Exception e) { navInfo = " nav1err=" + e.Message; }
                     }
+                    if (AccWindowClass(hwnd) == "Shell_TrayWnd" && childCount > 0)
+                    {
+                        string segDiag = which + ": traysegs";
+                        for (int i = 1; i <= childCount && i <= 10; i++)
+                        {
+                            string typeName = "?";
+                            try { object ch = acc.get_accChild(i); typeName = ch == null ? "null" : ch.GetType().Name; } catch (Exception) { }
+                            string rectText = "";
+                            try
+                            {
+                                int rx, ry, rw, rh;
+                                acc.accLocation(out rx, out ry, out rw, out rh, i);
+                                rectText = rw + "x" + rh + "@" + rx + "," + ry;
+                            }
+                            catch (Exception) { }
+                            segDiag += " [" + i + ":" + typeName + " " + rectText + " '" + SafeAccName(acc, i) + "']";
+                            if (segDiag.Length > 340) { break; }
+                        }
+                        LogTray(segDiag);
+                    }
                     List<string> names = new List<string>();
                     AccHit hit = null;
                     int visited = 0;
@@ -723,14 +747,14 @@ namespace ZLag
                         }
                         continue;
                     }
-                    LogTray(which + ": acc hit rect=" + (hit.HasRect ? (hit.W + "x" + hit.H + "@" + hit.X + "," + hit.Y) : "none") + " simple=" + (hit.Var is int));
-                    if (hit.Var is int && hit.HasRect && PostButtonClick(hwnd, hit.X + hit.W / 2, hit.Y + hit.H / 2, false))
+                    string hitInfo = which + ": acc hit rect=" + (hit.HasRect ? (hit.W + "x" + hit.H + "@" + hit.X + "," + hit.Y) : "none")
+                        + " simple=" + (hit.Var is int) + " screen=" + System.Windows.Forms.Screen.PrimaryScreen.Bounds.Width + "x" + System.Windows.Forms.Screen.PrimaryScreen.Bounds.Height;
+                    if (hit.HasRect)
                     {
-                        // Classic toolbar buttons (Windows 10 SysPager)
-                        // respond to a genuine mouse click at their rect.
-                        LogTray(which + ": acc posted click name='" + hit.Name + "'");
-                        return true;
+                        IntPtr atPoint = WindowFromPoint(new Point(hit.X + hit.W / 2, hit.Y + hit.H / 2));
+                        hitInfo += " atPoint=" + (atPoint == IntPtr.Zero ? "-" : AccWindowClass(atPoint));
                     }
+                    LogTray(hitInfo);
                     try
                     {
                         hit.Acc.accDoDefaultAction(hit.Var);
