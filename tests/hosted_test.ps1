@@ -201,13 +201,25 @@ public static class ZT {
 '@
 
 $layout = Join-Path $env:TEMP 'zlagdock-layout.txt'
+$layoutCandidates = @(
+    $layout,
+    (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp\zlagdock-layout.txt'),
+    (Join-Path $env:USERPROFILE 'AppData\Local\Temp\zlagdock-layout.txt'),
+    (Join-Path $env:SystemRoot 'Temp\zlagdock-layout.txt'),
+    (Join-Path $env:SystemRoot 'zlagdock-layout.txt')
+)
 function Get-Spot {
     param([string]$Kind, [string]$Name)
-    if (-not (Test-Path $layout)) { return }
-    foreach ($line in Get-Content $layout) {
-        $part = $line.Split('|')
-        if ($part.Count -ge 4 -and $part[0] -eq $Kind -and (-not $Name -or $part[3] -eq $Name)) {
-            return @([int]$part[1], [int]$part[2])
+    # Explorer resolves %TEMP% its own way in hosted mode; the dock
+    # writes exactly one of these paths, so search them all and take
+    # the first file that actually contains the requested spot.
+    foreach ($candidate in $layoutCandidates) {
+        if (-not (Test-Path $candidate)) { continue }
+        foreach ($line in Get-Content $candidate) {
+            $part = $line.Split('|')
+            if ($part.Count -ge 4 -and $part[0] -eq $Kind -and (-not $Name -or $part[3] -eq $Name)) {
+                return @([int]$part[1], [int]$part[2])
+            }
         }
     }
 }

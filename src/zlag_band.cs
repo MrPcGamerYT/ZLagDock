@@ -123,6 +123,19 @@ namespace ZLag
 
         private static void Log(Exception e) { Log("ERR " + e); }
 
+        private static void LogTrayState(string when)
+        {
+            try
+            {
+                IntPtr w = Taskbar.Window;
+                Native.Rect r;
+                string rect = Native.GetWindowRect(w, out r) ? (r.Left + "," + r.Top + "-" + r.Right + "," + r.Bottom) : "?";
+                Log("tray " + when + " hwnd=0x" + w.ToInt64().ToString("X") +
+                    " visible=" + (w != IntPtr.Zero && Native.IsWindowVisible(w)) + " rect=" + rect);
+            }
+            catch (Exception e) { Log("tray state err " + e.Message); }
+        }
+
         // Runs once, on Explorer's main thread (the band is created
         // there): hide the stock taskbar, keep it hidden from a
         // watcher thread, and open the dock exactly as the .exe
@@ -138,9 +151,27 @@ namespace ZLag
             try
             {
                 Log("hosted start (pid " + System.Diagnostics.Process.GetCurrentProcess().Id + ")");
+                // The dock only writes its layout file if it already
+                // exists (the exe-mode test pre-creates it). In hosted
+                // mode nobody does, and Explorer's %TEMP% resolution may
+                // differ from any reader's, so create it everywhere.
+                foreach (string dir in new string[]
+                {
+                    Path.GetTempPath(),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "Local", "Temp"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp"),
+                    Environment.GetFolderPath(Environment.SpecialFolder.Windows)
+                })
+                {
+                    try { File.WriteAllText(Path.Combine(dir, "zlagdock-layout.txt"), ""); } catch (Exception) { }
+                }
                 Taskbar.Hide();
+                LogTrayState("after first hide");
                 Banners.SuppressGlobal();
                 ManualResetEvent stop = new ManualResetEvent(false);
+                bool watchErrLogged = false;
+                int watchIterations = 0;
                 Thread watcher = new Thread(delegate()
                 {
                     while (true)
@@ -149,8 +180,13 @@ namespace ZLag
                         try { stopped = stop.WaitOne(25); }
                         catch (ObjectDisposedException) { return; }
                         if (stopped) { return; }
+                        watchIterations++;
                         try { if (Taskbar.HeldActive) { Taskbar.ShowLight(); } else { Taskbar.Hide(); } }
-                        catch (Exception) { }
+                        catch (Exception e)
+                        {
+                            if (!watchErrLogged) { watchErrLogged = true; Log("watcher err " + e); }
+                        }
+                        if (watchIterations == 80) { LogTrayState("watcher ~2s"); }
                     }
                 });
                 watcher.IsBackground = true;
