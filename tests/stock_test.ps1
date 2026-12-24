@@ -666,7 +666,7 @@ try {
     # log: no button was ever found), so no menu can be raised there.
     $menuOk = $menuShown -or (($islandEmptyR) -and ([Environment]::OSVersion.Version.Build -ge 22000))
     $rtShort = $rtLog
-    if ($rtShort.Length -gt 280) { $rtShort = $rtShort.Substring($rtShort.Length - 280) }
+    if ($rtShort.Length -gt 600) { $rtShort = $rtShort.Substring($rtShort.Length - 600) }
     Record 'statusRightMenu' ([bool]$spot -and $menuOk -and [bool](Dock-Process)) "spot=$([bool]$spot) menuShown=$menuShown menuForeground=$menuForeground islandEmpty=$islandEmptyR dockAlive=$([bool](Dock-Process)) rtLog=[$rtShort]"
 } catch {
     Record 'statusRightMenu' $false "ERROR: $_"

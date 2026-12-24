@@ -179,11 +179,29 @@ namespace ZLag
         public static void ShowLight()
         {
             IntPtr w = Window;
-            if (w != IntPtr.Zero)
+            if (w == IntPtr.Zero) { return; }
+            try
             {
-                Native.ShowWindow(w, 5);   // SW_SHOW
-                Native.SetWindowPos(w, new IntPtr(-1), 0, 0, 0, 0, 0x13);   // TOPMOST, NOMOVE|NOSIZE|SHOWWINDOW
+                Native.Rect r;
+                var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                if (Native.GetWindowRect(w, out r) && r.Bottom > r.Top)
+                {
+                    // Explorer slides the bar down to a 2px sliver when
+                    // its auto-hide timer fires; NOMOVE would leave it
+                    // there. Put it back on-screen explicitly (unless
+                    // it is a top-edge bar already fully shown).
+                    bool fullyShown = r.Top >= bounds.Top && r.Bottom <= bounds.Bottom && bounds.Bottom - r.Top > 20;
+                    if (!fullyShown)
+                    {
+                        int top = bounds.Bottom - (r.Bottom - r.Top);
+                        Native.SetWindowPos(w, new IntPtr(-1), r.Left, top, 0, 0, 0x51);   // TOPMOST, NOSIZE|NOACTIVATE|SHOWWINDOW
+                        return;
+                    }
+                }
             }
+            catch (Exception) { }
+            Native.ShowWindow(w, 5);   // SW_SHOW
+            Native.SetWindowPos(w, new IntPtr(-1), 0, 0, 0, 0, 0x13);   // TOPMOST, NOMOVE|NOSIZE|NOACTIVATE
         }
 
         public static void Hide()
