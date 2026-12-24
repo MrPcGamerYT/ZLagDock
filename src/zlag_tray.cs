@@ -258,7 +258,12 @@ namespace ZLag
         {
             try
             {
-                if (Native.IsWindowVisible(tray)) { return; }
+                if (Native.IsWindowVisible(tray))
+                {
+                    Native.Rect current;
+                    var boundsNow = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                    if (Native.GetWindowRect(tray, out current) && boundsNow.Height - current.Top > 20) { return; }
+                }
                 Native.AppBarData data = new Native.AppBarData();
                 data.Size = Marshal.SizeOf(typeof(Native.AppBarData));
                 data.Window = tray;

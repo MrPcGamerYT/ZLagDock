@@ -143,8 +143,31 @@ namespace ZLag
             }
         }
 
+        // A hold keeps every Hide() caller (the 25 ms watcher thread,
+        // the edge tick, the main tick) from putting the bar away
+        // while a stock flyout/menu attempt is in flight -- the
+        // watcher thread otherwise re-hides it within a frame of any
+        // Show(), emptying the taskbar's UIA/MSAA trees. The deadline
+        // guarantees the bar goes away again even if a release is
+        // missed.
+        private static volatile bool held;
+        private static DateTime heldUntil;
+
+        public static void HoldFor(TimeSpan span)
+        {
+            heldUntil = DateTime.Now + span;
+            held = true;
+        }
+
+        public static void ReleaseHold()
+        {
+            held = false;
+            heldUntil = DateTime.MinValue;
+        }
+
         public static void Hide()
         {
+            if (held && DateTime.Now < heldUntil) { return; }
             Others(false);
             IntPtr w = Window;
             if (w != IntPtr.Zero && Native.IsWindowVisible(w)) { SetAutoHide(true); Native.ShowWindow(w, 0); }
@@ -1257,6 +1280,7 @@ namespace ZLag
             holdTaskbarUntil = DateTime.Now.AddSeconds(8);
             holdTaskbarSince = DateTime.Now;
             holdSawFlyout = false;
+            Taskbar.HoldFor(TimeSpan.FromSeconds(8));
             if (!right && item.Kind == "net")
             {
                 // Proven on Windows 10 and 11 alike: the shell protocol
@@ -1392,6 +1416,7 @@ namespace ZLag
                         holdTaskbarUntil = DateTime.MinValue;
                         holdTaskbarSince = DateTime.MinValue;
                         holdSawFlyout = false;
+                        Taskbar.ReleaseHold();
                         Taskbar.Hide();
                     }
                 }
