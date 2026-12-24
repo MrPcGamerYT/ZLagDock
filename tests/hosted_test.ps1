@@ -306,8 +306,14 @@ try {
     $fgVol = [ZT]::ForegroundClass()
     $shxVol = Shx-Windows
     $trayLog = ''
-    $logFile = Join-Path $env:TEMP 'zlagdock-tray.log'
-    if (Test-Path -LiteralPath $logFile) { $trayLog = (Get-Content -LiteralPath $logFile -Tail 60) -join ' / ' }
+    foreach ($candidate in @(
+        (Join-Path $env:TEMP 'zlagdock-tray.log'),
+        (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp\zlagdock-tray.log'),
+        (Join-Path $env:USERPROFILE 'AppData\Local\Temp\zlagdock-tray.log'),
+        (Join-Path $env:SystemRoot 'Temp\zlagdock-tray.log')
+    )) {
+        if (Test-Path -LiteralPath $candidate) { $trayLog = (Get-Content -LiteralPath $candidate -Tail 60) -join ' / '; break }
+    }
     $hasEndpoint = [bool](Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue)
     $volDelivered = $trayLog -match 'volume: acc (real click|posted click)' -or $trayLog -match 'volume: accDoDefault ok' -or $trayLog -match 'volume: uia.*invoke=True'
     $volStock = [bool]$spotV -and ($fgVol -match 'CoreWindow|ControlCenterWindow' -or $shxVol -match 'CoreWindow|ControlCenterWindow' -or (-not $hasEndpoint -and $volDelivered))

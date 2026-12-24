@@ -1098,8 +1098,22 @@ namespace ZLag
 
         private static void LogTray(string text)
         {
-            try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "zlagdock-tray.log"), DateTime.Now.ToString("HH:mm:ss") + " " + text + "\r\n"); }
-            catch (Exception) { }
+            // Every plausible temp directory: in hosted mode this runs
+            // inside Explorer, whose %TEMP% may be a per-session subdir
+            // no reader (the test) knows about -- the same divergence
+            // the hosted/layout logs already handle by writing widely.
+            string line = DateTime.Now.ToString("HH:mm:ss") + " " + text + "\r\n";
+            List<string> dirs = new List<string>();
+            try { dirs.Add(Path.GetTempPath()); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp")); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "Local", "Temp")); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp")); } catch (Exception) { }
+            try { dirs.Add(Environment.GetFolderPath(Environment.SpecialFolder.Windows)); } catch (Exception) { }
+            foreach (string dir in dirs)
+            {
+                if (string.IsNullOrEmpty(dir)) { continue; }
+                try { File.AppendAllText(Path.Combine(dir, "zlagdock-tray.log"), line); } catch (Exception) { }
+            }
         }
 
         [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
