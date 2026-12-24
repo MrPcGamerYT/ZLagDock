@@ -61,6 +61,8 @@ namespace ZLag
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out Rect r);
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
+        [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+        [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
         [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, int message, IntPtr wp, IntPtr lp);
         [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr w, int message, IntPtr wp, IntPtr lp, int flags, int timeout, out IntPtr result);
         [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")] public static extern IntPtr GetClassLongPtr(IntPtr w, int index);
@@ -463,6 +465,7 @@ namespace ZLag
         private List<SwitchItem> switchItems;
         private int switcherStart = -1;
         private readonly string layoutFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zlagdock-layout.txt");
+        private string lastLayoutText = "";
         private readonly string pinFile = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Z-LAG\\dock-pins.txt");
         private readonly int taskbarCreated = Native.RegisterWindowMessage("TaskbarCreated");
@@ -817,6 +820,24 @@ namespace ZLag
                                  + (top + item.Area.Y + item.Area.Height / 2) + "|" + name);
             }
             string text = lines.ToString();
+            if (text == lastLayoutText)
+            {
+                // Unchanged since the last paint: skip six file writes.
+                // (The intact check keeps the test contract: if the
+                // file was truncated/deleted between polls, rewrite.)
+                bool intact = true;
+                try
+                {
+                    foreach (string dir in LayoutTempDirs())
+                    {
+                        FileInfo fi = new FileInfo(Path.Combine(dir, "zlagdock-layout.txt"));
+                        if (!fi.Exists || fi.Length == 0) { intact = false; break; }
+                    }
+                }
+                catch (Exception) { intact = false; }
+                if (intact) { return; }
+            }
+            lastLayoutText = text;
             try { File.WriteAllText(layoutFile, text); }
             catch (IOException) { }
             foreach (string dir in LayoutTempDirs())

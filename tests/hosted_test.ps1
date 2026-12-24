@@ -306,13 +306,108 @@ try {
     $fgVol = [ZT]::ForegroundClass()
     $shxVol = Shx-Windows
     $trayLog = ''
-    $logFile = Join-Path $env:TEMP 'zlagdock-tray.log'
-    if (Test-Path -LiteralPath $logFile) { $trayLog = (Get-Content -LiteralPath $logFile -Tail 60) -join ' / ' }
+    foreach ($candidate in @(
+        (Join-Path $env:TEMP 'zlagdock-tray.log'),
+        (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp\zlagdock-tray.log'),
+        (Join-Path $env:USERPROFILE 'AppData\Local\Temp\zlagdock-tray.log'),
+        (Join-Path $env:SystemRoot 'Temp\zlagdock-tray.log')
+    )) {
+        if (Test-Path -LiteralPath $candidate) { $trayLog = (Get-Content -LiteralPath $candidate -Tail 60) -join ' / '; break }
+    }
     $hasEndpoint = [bool](Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue)
     $volDelivered = $trayLog -match 'volume: acc (real click|posted click)' -or $trayLog -match 'volume: accDoDefault ok' -or $trayLog -match 'volume: uia.*invoke=True'
     $volStock = [bool]$spotV -and ($fgVol -match 'CoreWindow|ControlCenterWindow' -or $shxVol -match 'CoreWindow|ControlCenterWindow' -or (-not $hasEndpoint -and $volDelivered))
     Save-Screen 'hosted-volpanel'
     Record 'hostedGlobeSpeaker' ($netStock -and $volStock) "netStock=$netStock fgNet=$fgNet netAnchored=$netAnchored netBottom=$netBottom netCx=$netCx volStock=$volStock fgVol=$fgVol hasEndpoint=$hasEndpoint volDelivered=$volDelivered trayLog=[$trayLog]"
+
+    # Win key in hosted mode: the hook thread lives in Explorer now;
+    # our Start menu must open and the stock Start never appear.
+    try {
+        [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+        $startCandidates = @(
+            (Join-Path $env:TEMP 'zlagdock-start.txt'),
+            (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp\zlagdock-start.txt'),
+            (Join-Path $env:USERPROFILE 'AppData\Local\Temp\zlagdock-start.txt'),
+            (Join-Path $env:SystemRoot 'Temp\zlagdock-start.txt'),
+            (Join-Path $env:SystemRoot 'zlagdock-start.txt')
+        )
+        foreach ($candidate in $startCandidates) { try { Set-Content -LiteralPath $candidate '' -ErrorAction SilentlyContinue } catch { } }
+        [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Up(0x5B)
+        Start-Sleep -Seconds 3
+        $byKey = $false
+        foreach ($candidate in $startCandidates) {
+            if ((Test-Path -LiteralPath $candidate) -and (Select-String -Path $candidate -Pattern '^apps=' -Quiet -ErrorAction SilentlyContinue)) { $byKey = $true; break }
+        }
+        $fgPidWin = [ZT]::ForegroundPid()
+        $explorerPids = @((Get-Process explorer -ErrorAction SilentlyContinue) | ForEach-Object Id)
+        $fgIsExplorer = $explorerPids -contains $fgPidWin
+        $launched = $false
+        if ($fgIsExplorer) {
+            # The reported bug: typing after Win must land in our search
+            # box, not in whatever app had focus. Only type once our
+            # menu really is the foreground window.
+            $beforeCount = @(Get-Process notepad -ErrorAction SilentlyContinue).Count
+            [Windows.Forms.SendKeys]::SendWait('notepad')
+            Start-Sleep -Seconds 2
+            [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            Start-Sleep -Seconds 4
+            $launched = @(Get-Process notepad -ErrorAction SilentlyContinue).Count -gt $beforeCount
+            Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        }
+        $ownStart = $byKey -and $fgIsExplorer -and $launched
+        Save-Screen 'hosted-startmenu'
+        Record 'hostedWinKeyOwnStart' $ownStart "byKey=$byKey fgPid=$fgPidWin explorerPids=[$($explorerPids -join ',')] searchLaunch=$launched fg=$([ZT]::ForegroundClass())"
+        [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+    } catch { Record 'hostedWinKeyOwnStart' $false "ERROR: $_" }
+
+    # Win+A: stock Quick Settings / notification centre never appears;
+    # our panel answers instead.
+    try {
+        [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Down(0x41); [ZT]::Up(0x41); [ZT]::Up(0x5B)
+        Start-Sleep -Seconds 3
+        $fgA = [ZT]::ForegroundClass()
+        $fgPidA = [ZT]::ForegroundPid()
+        $shxPids = @((Get-Process ShellExperienceHost -ErrorAction SilentlyContinue) | ForEach-Object Id)
+        $winAOk = ($fgA -ne 'Windows.UI.Core.CoreWindow') -and -not ($shxPids -contains $fgPidA)
+        Save-Screen 'hosted-wina'
+        Record 'hostedWinANeverStock' $winAOk "fg=$fgA fgPid=$fgPidA shxPids=[$($shxPids -join ',')]"
+        [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+    } catch { Record 'hostedWinANeverStock' $false "ERROR: $_" }
+
+    # Win+R still works in hosted mode (the hook re-synthesizes chords).
+    try {
+        [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Down(0x52); [ZT]::Up(0x52); [ZT]::Up(0x5B)
+        Start-Sleep -Seconds 3
+        $runDialog = [ZT]::FindWindow('#32770', 'Run')
+        if ($runDialog -ne [IntPtr]::Zero) { [ZT]::Press(0x1B); Start-Sleep -Seconds 1 }
+        Record 'hostedWinRStillWorks' ($runDialog -ne [IntPtr]::Zero) "foreground=$([ZT]::ForegroundClass())"
+    } catch { Record 'hostedWinRStillWorks' $false "ERROR: $_" }
+
+    # Explorer restart: the loader watchdog re-injects into the new
+    # shell; the dock and the hidden taskbar must come back.
+    try {
+        $oldList = @(Get-Process explorer -ErrorAction SilentlyContinue)
+        $oldPid = if ($oldList.Count -gt 0) { $oldList[0].Id } else { 0 }
+        Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+        $newPid = $null
+        foreach ($i in 1..30) {
+            Start-Sleep -Seconds 1
+            $exList = @(Get-Process explorer -ErrorAction SilentlyContinue)
+            if ($exList.Count -gt 0 -and $exList[0].Id -ne $oldPid) { $newPid = $exList[0].Id; break }
+            if ($exList.Count -eq 0) { Start-Process explorer.exe -ErrorAction SilentlyContinue }
+        }
+        foreach ($candidate in $layoutCandidates) { if (Test-Path -LiteralPath $candidate) { Set-Content -LiteralPath $candidate '' } }
+        $back = $false
+        foreach ($i in 1..25) {
+            if (Get-Spot 'net') { $back = $true; break }
+            Start-Sleep -Seconds 2
+        }
+        Start-Sleep -Seconds 3
+        $trayHidden2 = -not [ZT]::IsWindowVisible([ZT]::ExplorerTray())
+        Save-Screen 'hosted-after-restart'
+        Record 'hostedExplorerRestart' ($back -and $trayHidden2) "oldPid=$oldPid newPid=$newPid dockBack=$back trayHidden=$trayHidden2"
+    } catch { Record 'hostedExplorerRestart' $false "ERROR: $_" }
+
 } catch {
     Record 'hostedGlobeSpeaker' $false "ERROR: $_"
 }

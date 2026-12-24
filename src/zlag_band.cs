@@ -165,6 +165,7 @@ namespace ZLag
                 foreach (string dir in TempDirs())
                 {
                     try { File.WriteAllText(Path.Combine(dir, "zlagdock-layout.txt"), ""); } catch (Exception) { }
+                    try { File.WriteAllText(Path.Combine(dir, "zlagdock-start.txt"), ""); } catch (Exception) { }
                 }
                 Taskbar.Hide();
                 LogTrayState("after first hide");
@@ -349,6 +350,18 @@ namespace ZLag
         {
             try
             {
+                // The dock lives on this thread inside Explorer: a UI
+                // exception must be logged and swallowed, never kill
+                // the loop (or take Explorer's message pump down).
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                Application.ThreadException += delegate(object sender, System.Threading.ThreadExceptionEventArgs e)
+                {
+                    DeskBand.Log("thread err " + e.Exception);
+                };
+                AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
+                {
+                    DeskBand.Log("unhandled err " + e.ExceptionObject);
+                };
                 DeskBand.StartDock();
                 Application.Run();
             }
