@@ -376,12 +376,6 @@ namespace ZLag
                 if (element.TryGetCurrentPattern(TogglePattern.Pattern, out pattern)) { ((TogglePattern)pattern).Toggle(); return true; }
             }
             catch (Exception) { }
-            try
-            {
-                object pattern;
-                if (element.TryGetCurrentPattern(LegacyIAccessiblePattern.Pattern, out pattern)) { ((LegacyIAccessiblePattern)pattern).DoDefaultAction(); return true; }
-            }
-            catch (Exception) { }
             return false;
         }
 
