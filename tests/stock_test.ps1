@@ -768,7 +768,10 @@ try {
     # OK must save every setting (including the newer keys) and close.
     $okClicked = $false
     if ($settingsOpen) {
-        $settingsWindow = [ZT]::FindWindow($null, 'Z LAG Dock')
+        # The settings process's own main window (a title search can find
+        # a same-titled dock window in the dock process instead).
+        $page.Refresh()
+        $settingsWindow = $page.MainWindowHandle
         if ($settingsWindow -ne [IntPtr]::Zero) { $okClicked = [ZT]::ClickButtonText($settingsWindow, 'OK') }
         Start-Sleep -Seconds 2
     }
