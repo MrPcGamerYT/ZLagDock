@@ -369,8 +369,10 @@ if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
 Record 'trayIconInDock' ($chevronSeen -and $trayInDock -and (Test-Path $clickFile)) "chevron=$chevronSeen inDock=$trayInDock clickFile=$(Test-Path $clickFile)"
 
 # ---- tray right-clicks are forwarded too (the app's own context menu) --------
+# The left click above hid the panel, and its test file still holds the old
+# spots -- reopen it via ^ first, then read the fresh spots.
+if ($chevron) { [ZT]::Click($chevron[0], $chevron[1]); Start-Sleep -Seconds 2 }
 $spot = Find-OverflowSpot
-if (-not $spot -and $chevron) { [ZT]::Click($chevron[0], $chevron[1]); Start-Sleep -Seconds 2; $spot = Find-OverflowSpot }
 if ($spot) { Remove-Item $clickFile -ErrorAction SilentlyContinue; [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
 $rightText = ''
 if (Test-Path $clickFile) { $rightText = Get-Content $clickFile -Raw }
