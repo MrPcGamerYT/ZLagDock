@@ -260,12 +260,19 @@ try {
         (Join-Path $env:SystemRoot 'Temp\zlagdock-hosted.log')
     )
     foreach ($candidate in $logCandidates) {
-        if (Test-Path -LiteralPath $candidate) { $hostLog = (Get-Content -LiteralPath $candidate -Tail 6) -join ' / '; break }
+        if (Test-Path -LiteralPath $candidate) { $hostLog = (Get-Content -LiteralPath $candidate -Tail 14) -join ' / '; break }
+    }
+    $layoutDump = ''
+    foreach ($candidate in $layoutCandidates) {
+        if (Test-Path -LiteralPath $candidate) {
+            $first = (Get-Content -LiteralPath $candidate -TotalCount 1) -join ''
+            $layoutDump += ('{0} len={1} [{2}] ' -f $candidate, (Get-Item -LiteralPath $candidate).Length, $first)
+        }
     }
     $loaderLog = ''
     $loaderLogFile = Join-Path $env:TEMP 'zlagdock-loader.log'
     if (Test-Path -LiteralPath $loaderLogFile) { $loaderLog = (Get-Content -LiteralPath $loaderLogFile -Tail 6) -join ' / ' }
-    Record 'hostedDockInExplorer' ([bool]$spotNet -and $noExe) "spotNet=[$($spotNet -join ',')] noDockExe=$noExe hostedLog=[$hostLog] loaderLog=[$loaderLog]"
+    Record 'hostedDockInExplorer' ([bool]$spotNet -and $noExe) "spotNet=[$($spotNet -join ',')] noDockExe=$noExe hostedLog=[$hostLog] loaderLog=[$loaderLog] layout=[$layoutDump]"
     Save-Screen 'hosted-desktop'
 
     Start-Sleep -Seconds 3

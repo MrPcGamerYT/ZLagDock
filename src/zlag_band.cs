@@ -109,11 +109,7 @@ namespace ZLag
             // reader does not look, so write to every plausible temp
             // directory that accepts the append.
             string line = DateTime.Now.ToString("HH:mm:ss") + " " + text + "\r\n";
-            List<string> dirs = new List<string>();
-            try { dirs.Add(Path.GetTempPath()); } catch (Exception) { }
-            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp")); } catch (Exception) { }
-            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "Local", "Temp")); } catch (Exception) { }
-            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp")); } catch (Exception) { }
+            List<string> dirs = new List<string>(TempDirs());
             foreach (string dir in dirs)
             {
                 if (string.IsNullOrEmpty(dir)) { continue; }
@@ -122,6 +118,17 @@ namespace ZLag
         }
 
         private static void Log(Exception e) { Log("ERR " + e); }
+
+        internal static string[] TempDirs()
+        {
+            List<string> dirs = new List<string>();
+            try { dirs.Add(Path.GetTempPath()); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp")); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "Local", "Temp")); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp")); } catch (Exception) { }
+            try { dirs.Add(Environment.GetFolderPath(Environment.SpecialFolder.Windows)); } catch (Exception) { }
+            return dirs.ToArray();
+        }
 
         private static void LogTrayState(string when)
         {
@@ -155,14 +162,7 @@ namespace ZLag
                 // exists (the exe-mode test pre-creates it). In hosted
                 // mode nobody does, and Explorer's %TEMP% resolution may
                 // differ from any reader's, so create it everywhere.
-                foreach (string dir in new string[]
-                {
-                    Path.GetTempPath(),
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp"),
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "Local", "Temp"),
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp"),
-                    Environment.GetFolderPath(Environment.SpecialFolder.Windows)
-                })
+                foreach (string dir in TempDirs())
                 {
                     try { File.WriteAllText(Path.Combine(dir, "zlagdock-layout.txt"), ""); } catch (Exception) { }
                 }
@@ -172,6 +172,7 @@ namespace ZLag
                 ManualResetEvent stop = new ManualResetEvent(false);
                 bool watchErrLogged = false;
                 int watchIterations = 0;
+                bool? lastTrayVisible = null;
                 Thread watcher = new Thread(delegate()
                 {
                     while (true)
@@ -186,7 +187,36 @@ namespace ZLag
                         {
                             if (!watchErrLogged) { watchErrLogged = true; Log("watcher err " + e); }
                         }
+                        try
+                        {
+                            IntPtr tw = Taskbar.Window;
+                            bool vis = tw != IntPtr.Zero && Native.IsWindowVisible(tw);
+                            if (lastTrayVisible != null && vis != lastTrayVisible.Value)
+                            {
+                                Log("tray transition visible=" + vis + " held=" + Taskbar.HeldActive +
+                                    " cursor=" + System.Windows.Forms.Cursor.Position.X + "," + System.Windows.Forms.Cursor.Position.Y);
+                            }
+                            lastTrayVisible = vis;
+                        }
+                        catch (Exception) { }
                         if (watchIterations == 80) { LogTrayState("watcher ~2s"); }
+                        if (watchIterations == 200)
+                        {
+                            foreach (string dir in TempDirs())
+                            {
+                                try
+                                {
+                                    FileInfo fi = new FileInfo(Path.Combine(dir, "zlagdock-layout.txt"));
+                                    string first = "";
+                                    if (fi.Exists && fi.Length > 0)
+                                    {
+                                        using (StreamReader reader = fi.OpenText()) { first = reader.ReadLine() ?? ""; }
+                                    }
+                                    Log("layout cand " + dir + " exists=" + fi.Exists + " len=" + (fi.Exists ? fi.Length : -1) + " first=[" + first + "]");
+                                }
+                                catch (Exception) { }
+                            }
+                        }
                     }
                 });
                 watcher.IsBackground = true;
