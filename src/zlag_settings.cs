@@ -32,12 +32,13 @@ namespace ZLag
 
     internal sealed class SettingsForm : Form
     {
-        private readonly ComboBox size, glass, popup;
-        private readonly CheckBox alwaysHide, tray, status, recent, autoUpdate;
+        private readonly ComboBox size, glass, popup, bg;
+        private readonly CheckBox alwaysHide, tray, status, clock, hoverZoom, recent, autoUpdate;
         private static readonly int[] Sizes = { 85, 100, 120 };
         private static readonly int[] Alphas = { 255, 240, 226, 205 };
         private static readonly int[] Seconds = { 5, 7, 10, 20 };
-        private int row = 84;
+        private static readonly int[] Bgs = { 120, 165, 205 };
+        private int row = 110;
 
         public SettingsForm()
         {
@@ -46,16 +47,18 @@ namespace ZLag
             Font = new Font("Segoe UI", 9f);
             AutoScaleDimensions = new SizeF(96f, 96f);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(460, 580);
+            ClientSize = new Size(460, 692);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Color.White;
+            // The dock's own navy, so the page belongs to the same product
+            // instead of looking like a leftover stock Control Panel page.
+            BackColor = Color.FromArgb(24, 12, 64);
 
             // Header like a stock Control Panel page: the applet icon beside
             // the title (the logo install.ps1 copies next to the EXE).
             PictureBox icon = new PictureBox();
-            icon.SetBounds(20, 14, 40, 40);
+            icon.SetBounds(20, 16, 44, 44);
             icon.SizeMode = PictureBoxSizeMode.Zoom;
             icon.BackColor = BackColor;
             string logoPath = Path.Combine(Application.StartupPath, "zlogo.png");
@@ -72,24 +75,29 @@ namespace ZLag
 
             Label title = new Label();
             title.Text = "Customise the taskbar, Start menu, notifications and File Explorer";
-            title.ForeColor = Color.FromArgb(0, 51, 153);
-            title.Font = new Font("Segoe UI", 11f);
-            title.SetBounds(68, 14, 372, 44);
+            title.ForeColor = Color.White;
+            title.Font = new Font("Segoe UI Semibold", 11.5f);
+            title.SetBounds(76, 14, 364, 48);
             Controls.Add(title);
 
             // The real software version, stamped into the executable at build
             // time from the same version the release was made with.
             Label version = new Label();
-            version.Text = "Version " + AppVersion.Display + "   \u00B7   Windows 10 and Windows 11   \u00B7   the same Start menu on both";
-            version.ForeColor = Color.DimGray;
-            version.SetBounds(68, 58, 372, 20);
+            // Two short lines: the old single line was wider than the label
+            // and got clipped at the right edge.
+            version.Text = "Version " + AppVersion.Display + "   \u00B7   Windows 10 and 11\nthe same Start menu on both";
+            version.ForeColor = Color.FromArgb(195, 195, 220);
+            version.SetBounds(76, 64, 364, 40);
             Controls.Add(version);
 
             Heading("Taskbar");
             size = Choice("Size", new string[] { "Small", "Medium", "Large" }, Sizes, Settings.Get("size", 100));
+            bg = Choice("Dock background", new string[] { "Soft", "Normal", "Dark" }, Bgs, Settings.Get("bgalpha", 165));
             alwaysHide = Tick("Always hide (show at the bottom edge of the screen)", Settings.Get("alwayshide", 0) == 1);
             tray = Tick("Show app icons (tray)", Settings.Get("showtray", 1) == 1);
             status = Tick("Show network, volume and battery", Settings.Get("showstatus", 1) == 1);
+            clock = Tick("Show clock and date", Settings.Get("showclock", 1) == 1);
+            hoverZoom = Tick("Animate icon zoom on hover", Settings.Get("hoverzoom", 1) == 1);
             row += 8;
             Heading("Start menu");
             recent = Tick("Show recently opened files", Settings.Get("showrecent", 1) == 1);
@@ -104,6 +112,7 @@ namespace ZLag
             Button check = Push("Check now", 36, row);
             check.Width = 140;
             Label updateStatus = new Label();
+            updateStatus.ForeColor = Color.FromArgb(195, 195, 220);
             updateStatus.SetBounds(188, row + 4, 252, 22);
             Controls.Add(updateStatus);
             row += 36;
@@ -162,13 +171,19 @@ namespace ZLag
                 thread.Start();
             };
 
-            Button reset = Push("Reset Start pins", 20, 536);
+            // Four equally spaced buttons along the bottom. (They used to
+            // be squeezed together with OK overlapping Uninstall.)
+            int buttonsY = ClientSize.Height - 48;
+            Button reset = Push("Reset Start pins", 20, buttonsY);
             reset.Click += delegate
             {
-                File.Delete(Path.Combine(Settings.Folder, "start-pins.txt"));
-                Save();
+                // Only the pins: resetting must not silently save whatever
+                // else happens to be changed on the page.
+                if (MessageBox.Show(this, "Remove every pinned app from the dock?\nRunning apps stay where they are.",
+                                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) { return; }
+                try { File.Delete(Path.Combine(Settings.Folder, "start-pins.txt")); } catch (IOException) { }
             };
-            Button remove = Push("Uninstall...", 140, 536);
+            Button remove = Push("Uninstall...", 128, buttonsY);
             remove.Click += delegate
             {
                 if (MessageBox.Show(this, "Remove Z LAG Dock and go back to the Windows taskbar, popups and File Explorer look?",
@@ -189,9 +204,14 @@ namespace ZLag
         {
             Label label = new Label();
             label.Text = text;
+            label.ForeColor = Color.FromArgb(110, 215, 255);
             label.Font = new Font("Segoe UI Semibold", 9.5f);
             label.SetBounds(20, row, 400, 22);
             Controls.Add(label);
+            Panel line = new Panel();
+            line.BackColor = Color.FromArgb(70, 50, 140);
+            line.SetBounds(20, row + 22, 420, 1);
+            Controls.Add(line);
             row += 26;
         }
 
@@ -199,6 +219,7 @@ namespace ZLag
         {
             CheckBox box = new CheckBox();
             box.Text = text;
+            box.ForeColor = Color.FromArgb(235, 235, 245);
             box.Checked = on;
             box.SetBounds(36, row, 400, 24);
             Controls.Add(box);
@@ -210,12 +231,15 @@ namespace ZLag
         {
             Label label = new Label();
             label.Text = text;
-            label.SetBounds(36, row + 3, 160, 22);
+            label.ForeColor = Color.FromArgb(220, 220, 235);
+            label.SetBounds(36, row + 3, 170, 22);
             ComboBox box = new ComboBox();
             box.DropDownStyle = ComboBoxStyle.DropDownList;
+            box.BackColor = Color.FromArgb(52, 40, 110);
+            box.ForeColor = Color.White;
             box.Items.AddRange(names);
             box.SelectedIndex = Math.Max(0, Array.IndexOf(values, current));
-            box.SetBounds(210, row, 180, 24);
+            box.SetBounds(214, row, 206, 24);
             Controls.Add(label);
             Controls.Add(box);
             row += 36;
@@ -226,7 +250,13 @@ namespace ZLag
         {
             Button button = new Button();
             button.Text = text;
-            button.FlatStyle = FlatStyle.System;
+            button.FlatStyle = FlatStyle.Flat;
+            button.BackColor = Color.FromArgb(66, 44, 150);
+            button.ForeColor = Color.White;
+            button.FlatAppearance.BorderColor = Color.FromArgb(0, 183, 255);
+            button.FlatAppearance.BorderSize = 1;
+            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(92, 64, 190);
+            button.FlatAppearance.MouseDownBackColor = Color.FromArgb(48, 32, 120);
             button.SetBounds(x, y, 112, 28);
             Controls.Add(button);
             return button;
@@ -237,8 +267,11 @@ namespace ZLag
             Directory.CreateDirectory(Settings.Folder);
             File.WriteAllLines(Settings.File_, new string[]
             {
-                "size=" + Sizes[size.SelectedIndex], "alwayshide=" + (alwaysHide.Checked ? 1 : 0),
-                "showtray=" + (tray.Checked ? 1 : 0), "showstatus=" + (status.Checked ? 1 : 0), "showrecent=" + (recent.Checked ? 1 : 0),
+                "size=" + Sizes[size.SelectedIndex], "bgalpha=" + Bgs[bg.SelectedIndex],
+                "alwayshide=" + (alwaysHide.Checked ? 1 : 0),
+                "showtray=" + (tray.Checked ? 1 : 0), "showstatus=" + (status.Checked ? 1 : 0),
+                "showclock=" + (clock.Checked ? 1 : 0), "hoverzoom=" + (hoverZoom.Checked ? 1 : 0),
+                "showrecent=" + (recent.Checked ? 1 : 0),
                 "glass=" + Alphas[glass.SelectedIndex], "popup=" + Seconds[popup.SelectedIndex],
                 "autoupdate=" + (autoUpdate.Checked ? 1 : 0)
             });
