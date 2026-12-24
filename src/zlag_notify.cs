@@ -176,7 +176,9 @@ namespace ZLag
         // first (a missing value means Windows' default: on). The backup
         // file is also what makes a crash safe: the next run sees it and
         // does not overwrite the remembered original with our own 0.
-        private static void SuppressGlobal()
+        // Internal so Program can switch Windows banners off from the
+        // supervisor's first moment, before the dock window even exists.
+        internal static void SuppressGlobal()
         {
             try
             {

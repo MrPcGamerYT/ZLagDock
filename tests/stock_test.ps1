@@ -301,6 +301,30 @@ $dockProcess = Dock-Process
 $dock = if ($dockProcess) { [ZT]::Dock($dockProcess.Id) } else { [IntPtr]::Zero }
 Record 'dockStartsByItself' ([bool]$task -and [bool]$dockProcess) "task=$([bool]$task) autoStarted=$autoStarted pid=$(if ($dockProcess) { $dockProcess.Id })"
 
+# ---- taskbar stays hidden while the dock child restarts -----------------------
+# The supervisor process hides the stock taskbar from the moment it starts
+# and keeps watching while it restarts a crashed child, so there is no gap
+# (and no taskbar flash at sign-in or after a crash) between the old dock
+# dying and the new one drawing. Kill only the child and watch: the tray
+# must never become visible again, and a new dock must come back.
+try {
+    $supervisors = @(Get-Process ZLagDock -ErrorAction SilentlyContinue).Count
+    $child = Dock-Process
+    if ($child) { Stop-Process -Id $child.Id -Force }
+    $neverBack = $true
+    $revivedAt = $null
+    $started = Get-Date
+    foreach ($i in 1..100) {
+        Start-Sleep -Milliseconds 100
+        if ([ZT]::IsWindowVisible([ZT]::ExplorerTray())) { $neverBack = $false }
+        if (-not $revivedAt -and (Dock-Process)) { $revivedAt = [Math]::Round(((Get-Date) - $started).TotalSeconds, 1) }
+        if ($revivedAt -and $i -gt 25) { break }
+    }
+    Record 'taskbarHiddenDuringRestart' ($neverBack -and [bool]$revivedAt -and $supervisors -ge 2) "supervisors=$supervisors revivedAt=$revivedAt neverBack=$neverBack"
+} catch {
+    Record 'taskbarHiddenDuringRestart' $false "ERROR: $_"
+}
+
 for ($i = 0; $i -lt 30 -and -not (Get-Spot 'tray' 'ZLagTestApp'); $i++) { Start-Sleep -Seconds 1 }
 (New-Object -ComObject Shell.Application).MinimizeAll()
 Start-Sleep -Seconds 3

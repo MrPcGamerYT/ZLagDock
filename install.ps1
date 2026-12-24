@@ -69,8 +69,12 @@ if ($toolArguments) {
         $action = New-ScheduledTaskAction -Execute $tool -Argument ($toolArguments -join ' ')
         $trigger = New-ScheduledTaskTrigger -AtLogOn
         $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
+        # Highest priority and run-as-soon-as-missed: the dock must start
+        # at sign-in ahead of other logon tasks, so the Windows taskbar
+        # Explorer shows as the shell starts is hidden again within a
+        # frame or two instead of lingering for a second.
         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-            -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 4
+            -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 0 -StartWhenAvailable
         Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal `
             -Settings $settings -Force -ErrorAction Stop | Out-Null
 
