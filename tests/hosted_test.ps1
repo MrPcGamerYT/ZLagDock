@@ -334,9 +334,23 @@ try {
         }
         $fgPidWin = [ZT]::ForegroundPid()
         $explorerPids = @((Get-Process explorer -ErrorAction SilentlyContinue) | ForEach-Object Id)
-        $ownStart = $byKey -and ($explorerPids -contains $fgPidWin)
+        $fgIsExplorer = $explorerPids -contains $fgPidWin
+        $launched = $false
+        if ($fgIsExplorer) {
+            # The reported bug: typing after Win must land in our search
+            # box, not in whatever app had focus. Only type once our
+            # menu really is the foreground window.
+            $beforeCount = @(Get-Process notepad -ErrorAction SilentlyContinue).Count
+            [Windows.Forms.SendKeys]::SendWait('notepad')
+            Start-Sleep -Seconds 2
+            [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            Start-Sleep -Seconds 4
+            $launched = @(Get-Process notepad -ErrorAction SilentlyContinue).Count -gt $beforeCount
+            Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        }
+        $ownStart = $byKey -and $fgIsExplorer -and $launched
         Save-Screen 'hosted-startmenu'
-        Record 'hostedWinKeyOwnStart' $ownStart "byKey=$byKey fgPid=$fgPidWin explorerPids=[$($explorerPids -join ',')] fg=$([ZT]::ForegroundClass())"
+        Record 'hostedWinKeyOwnStart' $ownStart "byKey=$byKey fgPid=$fgPidWin explorerPids=[$($explorerPids -join ',')] searchLaunch=$launched fg=$([ZT]::ForegroundClass())"
         [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     } catch { Record 'hostedWinKeyOwnStart' $false "ERROR: $_" }
 

@@ -379,7 +379,9 @@ namespace ZLag
         private readonly TextBox search = new TextBox();
         private readonly System.Windows.Forms.Timer focusRetry = new System.Windows.Forms.Timer();
         private int focusTries;
-        private readonly Bitmap logo;   // user face: stock account picture, else our custom Z
+        private Bitmap logo;   // user face: stock account picture, else our custom Z
+        private string logoSource;   // file the account picture came from (null = our Z)
+        private DateTime logoStamp;   // that file's write time when loaded
         private readonly List<Spot> spots = new List<Spot>();
         private readonly List<string> pins = new List<string>();
         private readonly string pinFile = Path.Combine(
@@ -420,47 +422,69 @@ namespace ZLag
             // when there is one, otherwise our custom Z logo (the same
             // file the dock's Z button and Settings use). Loaded through a
             // stream copy so the files are not held open.
-            logo = AccountPicture();
-            if (logo == null)
-            {
-                string logoPath = Path.Combine(Application.StartupPath, "zlogo.png");
-                if (File.Exists(logoPath))
-                {
-                    try
-                    {
-                        using (FileStream stream = File.OpenRead(logoPath))
-                        using (Image loaded = Image.FromStream(stream)) { logo = new Bitmap(loaded); }
-                    }
-                    catch (Exception) { }
-                }
-            }
+            logo = LoadLogo(out logoSource, out logoStamp);
             if (File.Exists(pinFile)) { pins.AddRange(File.ReadAllLines(pinFile)); }
             IntPtr created = Handle;   // so background loading can report back
             Load_();
         }
 
-        // The signed-in user's stock account picture -- the same image the
-        // Windows Start menu shows -- largest registered size first, then
-        // the well-known per-user picture file. Null when neither exists.
-        private static Bitmap AccountPicture()
+        // The signed-in user's stock account picture -- the same image
+        // Settings (Accounts > Your info) and the stock Start menu show.
+        // Sources, best first: the AccountPicture registry values for this
+        // SID (the scaled copies Windows itself maintains), the same files
+        // directly under the SID folder, the per-user copies under
+        // %APPDATA%\Microsoft\Windows\AccountPictures (newest first), then
+        // the legacy per-user file. sourcePath/stamp identify the winner
+        // so Toggle can detect a picture changed in Settings while the
+        // dock was running. Null when no picture exists anywhere.
+        private static Bitmap AccountPicture(out string sourcePath, out DateTime stamp)
         {
+            sourcePath = null;
+            stamp = DateTime.MinValue;
+            List<string> candidates = new List<string>();
             try
             {
                 string sid = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
-                using (RegistryKey key = Registry.LocalMachine.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users\\" + sid))
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\" + sid))
                 {
                     if (key != null)
                     {
                         foreach (string valueName in new string[] { "Image1080", "Image448", "Image256", "Image240", "Image192", "Image128", "Image96", "Image64", "Image48", "Image40", "Image32" })
                         {
                             string path = key.GetValue(valueName) as string;
-                            if (path != null && path.Length > 0 && File.Exists(path))
-                            {
-                                using (FileStream stream = File.OpenRead(path))
-                                using (Image loaded = Image.FromStream(stream)) { return new Bitmap(loaded); }
-                            }
+                            if (!string.IsNullOrEmpty(path)) { candidates.Add(Environment.ExpandEnvironmentVariables(path)); }
                         }
                     }
+                }
+                string sidFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                    "Microsoft\\User Account Pictures\\" + sid);
+                if (Directory.Exists(sidFolder))
+                {
+                    foreach (string name in new string[] { "AccountPicture-Image1080", "AccountPicture-Image448", "AccountPicture-Image256", "AccountPicture-Image240", "AccountPicture-Image192", "AccountPicture-Image128", "AccountPicture-Image96", "AccountPicture-Image64", "AccountPicture-Image48", "AccountPicture-Image40", "AccountPicture-Image32" })
+                    {
+                        foreach (string ext in new string[] { ".jpg", ".png", ".bmp" })
+                        {
+                            string path = Path.Combine(sidFolder, name + ext);
+                            if (File.Exists(path)) { candidates.Add(path); }
+                        }
+                    }
+                }
+            }
+            catch (Exception) { }
+            try
+            {
+                string roaming = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "Microsoft\\Windows\\AccountPictures");
+                if (Directory.Exists(roaming))
+                {
+                    List<FileInfo> files = new List<FileInfo>();
+                    foreach (FileInfo fi in new DirectoryInfo(roaming).GetFiles())
+                    {
+                        string ext = fi.Extension.ToLowerInvariant();
+                        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp") { files.Add(fi); }
+                    }
+                    files.Sort(delegate(FileInfo a, FileInfo b) { return b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc); });
+                    foreach (FileInfo fi in files) { candidates.Add(fi.FullName); }
                 }
             }
             catch (Exception) { }
@@ -469,13 +493,41 @@ namespace ZLag
                 string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Microsoft\\User Account Pictures");
                 foreach (string ext in new string[] { ".png", ".bmp", ".jpg" })
                 {
-                    string path = Path.Combine(folder, Environment.UserName + ext);
-                    if (File.Exists(path))
+                    candidates.Add(Path.Combine(folder, Environment.UserName + ext));
+                }
+            }
+            catch (Exception) { }
+            foreach (string path in candidates)
+            {
+                try
+                {
+                    if (!File.Exists(path)) { continue; }
+                    using (FileStream stream = File.OpenRead(path))
+                    using (Image loaded = Image.FromStream(stream))
                     {
-                        using (FileStream stream = File.OpenRead(path))
-                        using (Image loaded = Image.FromStream(stream)) { return new Bitmap(loaded); }
+                        Bitmap bmp = new Bitmap(loaded);
+                        sourcePath = path;
+                        stamp = File.GetLastWriteTimeUtc(path);
+                        return bmp;
                     }
                 }
+                catch (Exception) { }
+            }
+            return null;
+        }
+
+        // Account picture when one exists, else our custom Z logo.
+        private static Bitmap LoadLogo(out string sourcePath, out DateTime stamp)
+        {
+            Bitmap pic = AccountPicture(out sourcePath, out stamp);
+            if (pic != null) { return pic; }
+            sourcePath = null;
+            stamp = DateTime.MinValue;
+            try
+            {
+                string zpath = Path.Combine(Application.StartupPath, "zlogo.png");
+                using (FileStream stream = File.OpenRead(zpath))
+                using (Image loaded = Image.FromStream(stream)) { return new Bitmap(loaded); }
             }
             catch (Exception) { }
             return null;
@@ -569,6 +621,28 @@ namespace ZLag
             // flight): the old one-minute gate meant a just-installed app --
             // e.g. one whose installer only added a shortcut inside a
             // Start-menu folder -- stayed invisible to search for a minute.
+            // The face shows whatever Settings currently shows, even if
+            // the picture changed while the dock was running.
+            try
+            {
+                string freshPath; DateTime freshStamp;
+                Bitmap fresh = AccountPicture(out freshPath, out freshStamp);
+                if (fresh != null)
+                {
+                    if (freshPath != logoSource || freshStamp != logoStamp)
+                    {
+                        if (logo != null) { logo.Dispose(); }
+                        logo = fresh; logoSource = freshPath; logoStamp = freshStamp;
+                    }
+                    else { fresh.Dispose(); }
+                }
+                else if (logoSource != null)
+                {
+                    if (logo != null) { logo.Dispose(); }
+                    logo = LoadLogo(out logoSource, out logoStamp);
+                }
+            }
+            catch (Exception) { }
             Load_();
             ReadRecent();
             all = false; scroll = 0; selected = 0;
@@ -596,21 +670,42 @@ namespace ZLag
         }
 
         // Bring the menu to the front and put the caret in the search box.
-        // Deliberately no AttachThreadInput: attaching this UI thread to
-        // the foreground thread (the classic foreground-stealing trick) was
-        // tried first, but on Windows 11 detaching left the input state
-        // such that later Activate() calls silently failed -- the Win+N
-        // notification panel showed but never became active, so Esc and
-        // clicking away never closed it (caught by the windows-2025 CI
-        // run; plain calls plus the retries in Toggle/OpenSearch pass
-        // there). The retries are the foreground-lock-safe version of the
-        // same idea: keep asking briefly until the lock lapses, and stop
-        // the moment the box actually has focus.
+        // The Win key that opened us was swallowed by the hook thread, so
+        // it granted this process no foreground rights: plain
+        // SetForegroundWindow calls fail from a background process, the
+        // form shows inactive and typed keys land in the previously
+        // focused app. So briefly attach this thread's input queue to
+        // the current foreground thread's, take the foreground while
+        // attached, and detach in the finally the instant it is taken
+        // (an earlier attempt stayed attached across calls, which
+        // corrupted later Activate() behaviour on Windows 11; here the
+        // attach lasts a handful of calls). The retries in Toggle /
+        // OpenSearch remain as a backstop.
         private void FocusSearch()
         {
             if (!Visible || !IsHandleCreated) { return; }
-            Native.BringWindowToTop(Handle);
-            Native.SetForegroundWindow(Handle);
+            IntPtr fg = Native.GetForegroundWindow();
+            uint fgThread = 0;
+            if (fg != IntPtr.Zero)
+            {
+                uint ignoredPid;
+                fgThread = Native.GetWindowThreadProcessId(fg, out ignoredPid);
+            }
+            uint curThread = Native.GetCurrentThreadId();
+            bool attached = false;
+            try
+            {
+                if (fgThread != 0 && fgThread != curThread)
+                {
+                    attached = Native.AttachThreadInput(curThread, fgThread, true);
+                }
+                Native.BringWindowToTop(Handle);
+                Native.SetForegroundWindow(Handle);
+            }
+            finally
+            {
+                if (attached) { Native.AttachThreadInput(curThread, fgThread, false); }
+            }
             Native.SetActiveWindow(Handle);
             search.Focus();
             if (!search.Focused && search.IsHandleCreated) { Native.SetFocus(search.Handle); }
@@ -628,7 +723,7 @@ namespace ZLag
             // can report focused while the form never became foreground
             // (CI caught the menu visible but inactive, foreground stuck
             // on the desktop). Keep retrying until we really are active.
-            if (!Visible || (search.Focused && ActiveForm == this) || ++focusTries > 12) { focusRetry.Stop(); return; }
+            if (!Visible || (search.Focused && ActiveForm == this) || ++focusTries > 24) { focusRetry.Stop(); return; }
             FocusSearch();
         }
 
@@ -886,14 +981,16 @@ namespace ZLag
                 using (LinearGradientBrush fill = new LinearGradientBrush(face, Color.FromArgb(0, 150, 255), Color.FromArgb(130, 60, 230), 45f)) { g.FillEllipse(fill, face); }
                 if (logo != null)
                 {
-                    // Our custom Z logo in the user face, clipped to the
-                    // circle instead of the stock user picture/letter.
+                    // The account picture (or our Z), center-cropped to
+                    // the circle exactly like the stock face.
                     using (GraphicsPath circle = new GraphicsPath())
                     {
                         circle.AddEllipse(face);
                         GraphicsState state = g.Save();
                         g.SetClip(circle);
-                        g.DrawImage(logo, Rectangle.Inflate(face, S(3), S(3)));
+                        int side = Math.Min(logo.Width, logo.Height);
+                        Rectangle srcRect = new Rectangle((logo.Width - side) / 2, (logo.Height - side) / 2, side, side);
+                        g.DrawImage(logo, face, srcRect, GraphicsUnit.Pixel);
                         g.Restore(state);
                     }
                 }
@@ -1005,12 +1102,46 @@ namespace ZLag
             }
             else if (spot.Kind == "power")
             {
-                menu.Items.Add("Sleep", null, delegate { Hide(); Application.SetSuspendState(PowerState.Suspend, false, false); });
-                menu.Items.Add("Shut down", null, delegate { Power("/s /t 0"); });
-                menu.Items.Add("Restart", null, delegate { Power("/r /t 0"); });
+                // Mirror what the stock menu shows on this machine: the
+                // NoClose policy removes every power command, and Sleep
+                // also disappears when a policy or optimizer removed it
+                // (NoSleep), so our menu matches either way.
+                bool noClose = PolicyFlag("NoClose");
+                if (!noClose && !PolicyFlag("NoSleep"))
+                {
+                    menu.Items.Add("Sleep", null, delegate { Hide(); Application.SetSuspendState(PowerState.Suspend, false, false); });
+                }
+                if (!noClose)
+                {
+                    menu.Items.Add("Shut down", null, delegate { Power("/s /t 0"); });
+                    menu.Items.Add("Restart", null, delegate { Power("/r /t 0"); });
+                }
+                if (menu.Items.Count == 0) { menu.Dispose(); return; }
             }
             // The menu belongs to us, so it must not count as leaving the Start menu.
             menu.Show(this, e.Location);
+        }
+
+        // Policies\Explorer DWORDs, user and machine: NoClose removes
+        // Sleep/Shut down/Restart from the stock Start power menu;
+        // NoSleep (set by some debloat tools) removes only Sleep.
+        private static bool PolicyFlag(string name)
+        {
+            foreach (bool machine in new bool[] { false, true })
+            {
+                try
+                {
+                    using (RegistryKey key = (machine ? Registry.LocalMachine : Registry.CurrentUser)
+                        .OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer"))
+                    {
+                        if (key == null) { continue; }
+                        object v = key.GetValue(name);
+                        if (v is int && (int)v == 1) { return true; }
+                    }
+                }
+                catch (Exception) { }
+            }
+            return false;
         }
 
         private void Power(string arguments)
