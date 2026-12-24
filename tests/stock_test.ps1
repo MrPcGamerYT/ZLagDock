@@ -291,6 +291,12 @@ function Close-DockPopups {
     }
 }
 
+function Shx-Windows {
+    $text = ''
+    foreach ($proc in (Get-Process ShellExperienceHost -ErrorAction SilentlyContinue)) { $text += [ZT]::WindowDump($proc.Id) + '|' }
+    $text
+}
+
 function Dock-Windows {
     $text = ''
     foreach ($proc in (Get-Process ZLagDock -ErrorAction SilentlyContinue)) { $text += [ZT]::WindowDump($proc.Id) + '|' }
@@ -571,11 +577,11 @@ try {
 }
 
 # ---- pressing the globe/speaker reaches Windows' own controls --------------
-# Globe and speaker are separate targets now. A press forwards to
-# Explorer's own network/volume tray icon, so the real flyout (available
-# networks / volume controls) appears; on machines without that icon the
-# dock panel opens instead. Either way something real must appear: our
-# panel counts, a new dock window, or the foreground leaving the desktop.
+# Globe and speaker are separate targets now. A press activates
+# Explorer's own taskbar button, so the REAL stock flyout (available
+# networks / volume controls -- a ShellExperienceHost CoreWindow)
+# appears and our panel does NOT. The tray log the dock writes on
+# every attempt is reported with the result.
 try {
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     foreach ($tryClose in 1..3) {
@@ -588,7 +594,9 @@ try {
     $spot = Get-Spot 'net'
     if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
     $fgNet = [ZT]::ForegroundClass()
-    $netOpened = [bool]$spot -and ((Panel-Count) -ge 1 -or (Visible-Count) -gt $visBefore -or ([ZT]::GetForegroundWindow() -ne $fgHBefore))
+    $panNet = Panel-Count
+    $shxNet = Shx-Windows
+    $netStock = [bool]$spot -and ($panNet -eq 0) -and ($fgNet -eq 'Windows.UI.Core.CoreWindow' -or $shxNet -match 'CoreWindow')
     Save-Screen 'netpanel'
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     [ZT]::Click(10, 10); Start-Sleep -Seconds 1
@@ -597,24 +605,31 @@ try {
     $spotV = Get-Spot 'vol'
     if ($spotV) { [ZT]::Click($spotV[0], $spotV[1]); Start-Sleep -Seconds 3 }
     $fgVol = [ZT]::ForegroundClass()
-    $volOpened = [bool]$spotV -and ((Panel-Count) -ge 1 -or (Visible-Count) -gt $visBefore2 -or ([ZT]::GetForegroundWindow() -ne $fgHBefore2))
+    $panVol = Panel-Count
+    $shxVol = Shx-Windows
+    $volStock = [bool]$spotV -and ($panVol -eq 0) -and ($fgVol -eq 'Windows.UI.Core.CoreWindow' -or $shxVol -match 'CoreWindow')
     Save-Screen 'volpanel'
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     [ZT]::Click(10, 10); Start-Sleep -Seconds 1
-    Record 'statusButtonOpensPanel' ($netOpened -and $volOpened) "net=$netOpened fgNet=$fgNet vol=$volOpened fgVol=$fgVol panels=$(Panel-Count)"
+    $trayLog = ''
+    $logFile = Join-Path $env:TEMP 'zlagdock-tray.log'
+    if (Test-Path -LiteralPath $logFile) { $trayLog = (Get-Content -LiteralPath $logFile -Tail 14) -join ' / ' }
+    Record 'globeSpeakerStockFlyouts' ($netStock -and $volStock) "netStock=$netStock fgNet=$fgNet panNet=$panNet volStock=$volStock fgVol=$fgVol panVol=$panVol shxNet=[$shxNet] shxVol=[$shxVol] trayLog=[$trayLog]"
 } catch {
-    Record 'statusButtonOpensPanel' $false "ERROR: $_"
+    Record 'globeSpeakerStockFlyouts' $false "ERROR: $_"
 }
 
 # ---- right-clicking the globe reaches its real menu and harms nothing -------
 try {
     $spot = Get-Spot 'net'
+    $fgBeforeMenu = [ZT]::GetForegroundWindow()
     if ($spot) { [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
     Save-Screen 'statusmenu'
     $menuForeground = [ZT]::ForegroundClass()
+    $menuShown = ([ZT]::FindWindow('#32768', $null) -ne [IntPtr]::Zero) -or ([ZT]::GetForegroundWindow() -ne $fgBeforeMenu)
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     [ZT]::Click(10, 10); Start-Sleep -Seconds 1
-    Record 'statusRightMenu' ([bool]$spot -and [bool](Dock-Process)) "spot=$([bool]$spot) menuForeground=$menuForeground dockAlive=$([bool](Dock-Process))"
+    Record 'statusRightMenu' ([bool]$spot -and $menuShown -and [bool](Dock-Process)) "spot=$([bool]$spot) menuShown=$menuShown menuForeground=$menuForeground dockAlive=$([bool](Dock-Process))"
 } catch {
     Record 'statusRightMenu' $false "ERROR: $_"
 }

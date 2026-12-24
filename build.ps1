@@ -37,7 +37,7 @@ try {
         ('[assembly: AssemblyInformationalVersion("{0}")]' -f $informational)
     )
     $options = New-Object System.CodeDom.Compiler.CompilerParameters
-    foreach ($reference in 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Xml.dll') {
+    foreach ($reference in 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Xml.dll', 'UIAutomationClient.dll', 'UIAutomationTypes.dll') {
         [void]$options.ReferencedAssemblies.Add($reference)
     }
     $options.GenerateExecutable = $true

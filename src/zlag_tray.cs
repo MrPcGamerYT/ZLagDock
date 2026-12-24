@@ -7,7 +7,9 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Windows.Automation;
 
 namespace ZLag
 {
@@ -243,6 +245,154 @@ namespace ZLag
             }
             return false;
         }
+
+        public bool ClickSystemButton(Guid guid, bool right)
+        {
+            bool network = guid == NetworkGuid;
+            string which = network ? "network" : "volume";
+            try
+            {
+                IntPtr tray = Taskbar.Window;
+                if (tray == IntPtr.Zero) { LogTray(which + ": no taskbar window"); return false; }
+                AutomationElement taskbar = AutomationElement.FromHandle(tray);
+                AutomationElementCollection matches = taskbar.FindAll(
+                    TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+                List<AutomationElement> buttons = new List<AutomationElement>();
+                foreach (AutomationElement button in matches) { buttons.Add(button); }
+                AutomationElement chosen = PickSystemButton(buttons, network);
+                if (chosen == null)
+                {
+                    LogTray(which + ": no button among " + buttons.Count + " (" + ButtonNames(buttons) + ")");
+                    return false;
+                }
+                string name = "";
+                System.Drawing.Rectangle rect = new System.Drawing.Rectangle();
+                try { name = chosen.Current.Name ?? ""; } catch (Exception) { }
+                try
+                {
+                    var r = chosen.Current.BoundingRectangle;
+                    rect = new System.Drawing.Rectangle((int)r.X, (int)r.Y, (int)Math.Round(r.Width), (int)Math.Round(r.Height));
+                }
+                catch (Exception) { }
+                if (right)
+                {
+                    // A context menu has no UI Automation invoke: show
+                    // the taskbar and post a real right-click onto the
+                    // button. The dock holds the taskbar up briefly
+                    // (holdTaskbarUntil) so the menu is not dismissed
+                    // by the next watcher tick.
+                    Taskbar.Show();
+                    Point center = new Point(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2);
+                    IntPtr target = WindowFromPoint(center);
+                    if (target == IntPtr.Zero) { target = tray; }
+                    Point local = center;
+                    ScreenToClient(target, ref local);
+                    IntPtr lp = new IntPtr(((local.Y & 0xFFFF) << 16) | (local.X & 0xFFFF));
+                    Native.PostMessage(target, 0x204, IntPtr.Zero, lp);   // WM_RBUTTONDOWN
+                    Native.PostMessage(target, 0x205, IntPtr.Zero, lp);   // WM_RBUTTONUP
+                    LogTray(which + ": right-click posted name='" + name + "' rect=" + rect.Width + "x" + rect.Height + "@" + rect.X + "," + rect.Y);
+                    return true;
+                }
+                bool invoked = InvokeElement(chosen);
+                LogTray(which + ": invoke=" + invoked + " name='" + name + "' rect=" + rect.Width + "x" + rect.Height + "@" + rect.X + "," + rect.Y);
+                return invoked;
+            }
+            catch (Exception e)
+            {
+                LogTray(which + ": error " + e.Message);
+                return false;
+            }
+        }
+
+        private static string ButtonNames(List<AutomationElement> buttons)
+        {
+            string text = "";
+            foreach (AutomationElement button in buttons)
+            {
+                try { text += "'" + (button.Current.Name ?? "") + "' "; } catch (Exception) { }
+                if (text.Length > 220) { break; }
+            }
+            return text;
+        }
+
+        private static bool ContainsAny(string text, string[] words)
+        {
+            foreach (string word in words) { if (text.Contains(word)) { return true; } }
+            return false;
+        }
+
+        // Which taskbar button is the network/volume one. Windows 11
+        // has a single combined Quick Settings button for network +
+        // volume + power (either of our presses opens it, exactly like
+        // clicking either icon there); Windows 10 has separate buttons.
+        // Names first (the English words cover the CI runners and most
+        // installs); then the left-to-right order in the system
+        // cluster, which is network, volume, power on every Windows
+        // (present ones only -- a machine without a battery has two).
+        private static AutomationElement PickSystemButton(List<AutomationElement> buttons, bool network)
+        {
+            string[] networkWords = { "network", "wi-fi", "wifi", "wi fi", "ethernet", "internet" };
+            string[] volumeWords = { "volume", "speaker", "speakers", "sound", "audio" };
+            List<AutomationElement> system = new List<AutomationElement>();
+            string[] names = new string[buttons.Count];
+            for (int i = 0; i < buttons.Count; i++)
+            {
+                string name = "";
+                try { name = (buttons[i].Current.Name ?? "").ToLowerInvariant(); } catch (Exception) { }
+                names[i] = name;
+                if (name.Contains("quick")) { return buttons[i]; }   // combined button (Windows 11)
+                if (ContainsAny(name, networkWords) || ContainsAny(name, volumeWords)
+                    || name.Contains("battery") || name.Contains("power")) { system.Add(buttons[i]); }
+            }
+            for (int i = 0; i < buttons.Count; i++)
+            {
+                if (!system.Contains(buttons[i])) { continue; }
+                if (network && ContainsAny(names[i], networkWords)) { return buttons[i]; }
+                if (!network && ContainsAny(names[i], volumeWords)) { return buttons[i]; }
+            }
+            system.Sort(delegate(AutomationElement a, AutomationElement b)
+            {
+                double x = 0, y = 0;
+                try { x = a.Current.BoundingRectangle.X; } catch (Exception) { }
+                try { y = b.Current.BoundingRectangle.X; } catch (Exception) { }
+                return x.CompareTo(y);
+            });
+            int index = network ? 0 : 1;
+            return system.Count > index ? system[index] : null;
+        }
+
+        private static bool InvokeElement(AutomationElement element)
+        {
+            try
+            {
+                object pattern;
+                if (element.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) { ((InvokePattern)pattern).Invoke(); return true; }
+            }
+            catch (Exception) { }
+            try
+            {
+                object pattern;
+                if (element.TryGetCurrentPattern(TogglePattern.Pattern, out pattern)) { ((TogglePattern)pattern).Toggle(); return true; }
+            }
+            catch (Exception) { }
+            try
+            {
+                object pattern;
+                if (element.TryGetCurrentPattern(LegacyIAccessiblePattern.Pattern, out pattern)) { ((LegacyIAccessiblePattern)pattern).DoDefaultAction(); return true; }
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        private static void LogTray(string text)
+        {
+            try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "zlagdock-tray.log"), DateTime.Now.ToString("HH:mm:ss") + " " + text + "\r\n"); }
+            catch (Exception) { }
+        }
+
+        [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
+        [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr window, ref Point point);
 
         private static void Send(TrayIcon icon, int what, Point cursor)
         {
