@@ -168,6 +168,17 @@ public static class ZT {
             return true; }, IntPtr.Zero);
         return count;
     }
+    public static string WindowDump(int pid) {
+        StringBuilder sb = new StringBuilder();
+        EnumWindows(delegate(IntPtr w, IntPtr l) { int id; GetWindowThreadProcessId(w, out id);
+            if (id == pid && IsWindowVisible(w)) {
+                StringBuilder c = new StringBuilder(256); GetClassName(w, c, c.Capacity);
+                R r; int h = 0; if (GetWindowRect(w, out r)) h = r.B - r.T;
+                sb.Append(c.ToString()).Append(":h=").Append(h).Append(";");
+            }
+            return true; }, IntPtr.Zero);
+        return sb.ToString();
+    }
     public static int CabinetAlpha() {
         int result = -1; bool found = false;
         EnumWindows(delegate(IntPtr w, IntPtr l) {
@@ -248,6 +259,12 @@ function Visible-Count {
     $total = 0
     foreach ($proc in (Get-Process ZLagDock -ErrorAction SilentlyContinue)) { $total += [ZT]::VisibleWindows($proc.Id) }
     $total
+}
+
+function Dock-Windows {
+    $text = ''
+    foreach ($proc in (Get-Process ZLagDock -ErrorAction SilentlyContinue)) { $text += [ZT]::WindowDump($proc.Id) + '|' }
+    $text
 }
 
 # ---- install (CI mode only) ---------------------------------------------------
@@ -575,6 +592,7 @@ try {
 # ---- stock shell surfaces never appear: Win+A/S/W/T/B, Win+Tab, Alt+Tab -------
 try {
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+    $dumpEntry = Dock-Windows
 
     # Win+A: quick settings / action centre is our panel now
     [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Down(0x41); [ZT]::Up(0x41); [ZT]::Up(0x5B)
@@ -592,6 +610,7 @@ try {
         $fgS = [ZT]::ForegroundClass()
         if (((Visible-Count) -gt $visBefore) -and ($fgS -ne 'Windows.UI.Core.CoreWindow')) { $winS = $true; break }
     }
+    $dumpWinS = Dock-Windows
     [ZT]::Press(0x1B); Start-Sleep -Seconds 2
 
     # Win+W: widgets board is our panel
@@ -616,6 +635,7 @@ try {
         Start-Sleep -Seconds 1
         if (((Visible-Count) -gt $visBefore) -and ([ZT]::ForegroundClass() -ne 'Windows.UI.Core.CoreWindow')) { $tabShown = $true; break }
     }
+    $dumpWinTab = Dock-Windows
     [ZT]::Down(0x09); Start-Sleep -Milliseconds 400; [ZT]::Up(0x09); [ZT]::Up(0x5B)
     Start-Sleep -Seconds 2
     $tabClosed = (Visible-Count) -le $visBefore
@@ -632,11 +652,11 @@ try {
     Start-Sleep -Seconds 2
     $altClosed = (Visible-Count) -le $visBefore
 
-    Record 'winAIsDockPanel' $winA "panelAndForegroundOurs=$winA"
-    Record 'winSIsOurStart' $winS "startShown=$winS foreground=$fgS"
+    Record 'winAIsDockPanel' $winA "panelAndForegroundOurs=$winA entry=[$dumpEntry]"
+    Record 'winSIsOurStart' $winS "startShown=$winS foreground=$fgS entry=[$dumpEntry] afterS=[$dumpWinS]"
     Record 'winWIsDockPanel' $winW "panelAndForegroundOurs=$winW"
     Record 'winTBNoStockFlash' $winTB "taskbarStillHidden=$winTB"
-    Record 'winTabOurSwitcher' ($tabShown -and $tabClosed) "shown=$tabShown closedAfterWinUp=$tabClosed"
+    Record 'winTabOurSwitcher' ($tabShown -and $tabClosed) "shown=$tabShown closedAfterWinUp=$tabClosed duringTab=[$dumpWinTab]"
     Record 'altTabOurSwitcher' ($altShown -and $altClosed) "shown=$altShown closedAfterAltUp=$altClosed"
 } catch {
     Record 'winAIsDockPanel' $false "ERROR: $_"
