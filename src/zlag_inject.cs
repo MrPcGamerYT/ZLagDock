@@ -311,6 +311,32 @@ internal static class Injector
             if (localMscoree == IntPtr.Zero) { Log("local mscoree load failed"); return 3; }
             IntPtr localCreate = GetProcAddress(localMscoree, "CLRCreateInstance");
             if (localCreate == IntPtr.Zero) { Log("CLRCreateInstance export missing"); return 3; }
+            // mscoree may FORWARD CLRCreateInstance to clr.dll; then
+            // GetProcAddress returns a clr.dll address and rebasing by
+            // the mscoree offset lands in nowhere-land in Explorer
+            // (which also returns E_NOINTERFACE-looking garbage).
+            // Find the module that actually owns the export here, load
+            // that same file into Explorer, and rebase against it.
+            string ownerName = "mscoree.dll";
+            string ownerPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "mscoree.dll");
+            IntPtr ownerBase = localMscoree;
+            try
+            {
+                foreach (ProcessModule mod in Process.GetCurrentProcess().Modules)
+                {
+                    long lo = mod.BaseAddress.ToInt64();
+                    long hi = lo + mod.ModuleMemorySize;
+                    if (localCreate.ToInt64() >= lo && localCreate.ToInt64() < hi)
+                    {
+                        ownerName = mod.ModuleName;
+                        ownerBase = mod.BaseAddress;
+                        try { ownerPath = mod.FileName; } catch (Exception) { }
+                        break;
+                    }
+                }
+            }
+            catch (Exception e) { Log("owner probe: " + e.Message); }
+            Log("CLRCreateInstance owner=" + ownerName);
             IntPtr localExec = GetProcAddress(localMscoree, "ExecuteInDefaultAppDomain");
             // clr.dll itself may export ExecuteInDefaultAppDomain (the
             // shim forwards to it); probe there too -- that path needs
@@ -330,12 +356,13 @@ internal static class Injector
                 explorer.Refresh();
                 IntPtr remoteKernel32 = RemoteModuleBase(explorer, "kernel32.dll");
                 if (remoteKernel32 == IntPtr.Zero) { Log("remote kernel32 base not found"); return 5; }
-                if (!RemoteLoadLibrary(proc, "mscoree.dll", remoteKernel32)) { return 5; }
+                if (!RemoteLoadLibrary(proc, ownerPath, remoteKernel32)) { return 5; }
                 explorer.Refresh();
-                IntPtr remoteMscoree = RemoteModuleBase(explorer, "mscoree.dll");
-                if (remoteMscoree == IntPtr.Zero) { Log("remote mscoree base not found"); return 5; }
-                long remoteCreate = remoteMscoree.ToInt64() + (localCreate.ToInt64() - localMscoree.ToInt64());
-                long remoteExec = localExec != IntPtr.Zero
+                IntPtr remoteOwner = RemoteModuleBase(explorer, ownerName);
+                if (remoteOwner == IntPtr.Zero) { Log("remote " + ownerName + " base not found"); return 5; }
+                long remoteCreate = remoteOwner.ToInt64() + (localCreate.ToInt64() - ownerBase.ToInt64());
+                IntPtr remoteMscoree = string.Equals(ownerName, "mscoree.dll", StringComparison.OrdinalIgnoreCase) ? remoteOwner : IntPtr.Zero;
+                long remoteExec = (localExec != IntPtr.Zero && remoteMscoree != IntPtr.Zero)
                     ? remoteMscoree.ToInt64() + (localExec.ToInt64() - localMscoree.ToInt64())
                     : 0;
                 bool simple = remoteExec != 0;
