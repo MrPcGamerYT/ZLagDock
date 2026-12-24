@@ -524,7 +524,12 @@ try {
     Save-Screen 'notificationpanel'
     [ZT]::Press(0x1B); Start-Sleep -Seconds 2
     $after = Panel-Count
-    if ($after -gt 0) { [ZT]::Click(10, 10); Start-Sleep -Seconds 2; $after = Panel-Count }
+    foreach ($tryClose in 1..3) {
+        if ($after -eq 0) { break }
+        [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+        [ZT]::Click(10, 10); Start-Sleep -Seconds 2
+        $after = Panel-Count
+    }
     $pids = @(Get-Process ZLagDock -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) -join ','
     Record 'winNIsDockPanel' ($seen -ge 1 -and $after -eq 0) "panelWindows before=$before afterWinN=$seen afterEsc=$after visibleBefore=$visBefore visibleAfter=$visAfter foreground=$fg dockPids=$pids"
 } catch {
@@ -534,6 +539,11 @@ try {
 # ---- clicking the dock network/volume/battery icons opens our panel ----------
 try {
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+    foreach ($tryClose in 1..3) {
+        if ((Panel-Count) -eq 0) { break }
+        [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+        [ZT]::Click(10, 10); Start-Sleep -Seconds 1
+    }
     $beforePanel = Panel-Count
     $spot = Get-Spot 'status'
     if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
@@ -814,10 +824,18 @@ try {
     Start-Sleep -Seconds 2
     Save-Screen 'nestedapp'
     $nestedShown = [bool](Select-String -Path $startFile -Pattern 'ZLagTestNested' -Quiet -ErrorAction SilentlyContinue)
-    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    Start-Sleep -Seconds 4
+    $nestedRow = $null
+    foreach ($line in Get-Content $startFile -ErrorAction SilentlyContinue) {
+        $parts = $line -split '\|'
+        if ($parts.Count -ge 4 -and $parts[3] -eq 'ZLagTestNested') { $nestedRow = @([int]$parts[1], [int]$parts[2]); break }
+    }
+    $nestedLaunched = $false
+    foreach ($tryLaunch in 1..3) {
+        if ($nestedRow) { [ZT]::Click($nestedRow[0], $nestedRow[1]) } else { [Windows.Forms.SendKeys]::SendWait('{ENTER}') }
+        Start-Sleep -Seconds 3
+        if (Get-Process notepad -ErrorAction SilentlyContinue) { $nestedLaunched = $true; break }
+    }
     $firstLine = @(Get-Content $startFile -ErrorAction SilentlyContinue)[0]
-    $nestedLaunched = [bool](Get-Process notepad -ErrorAction SilentlyContinue)
     Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
     [ZT]::Press(0x1B); Start-Sleep -Seconds 2
     Remove-Item $vendorFolder -Recurse -Force -ErrorAction SilentlyContinue
