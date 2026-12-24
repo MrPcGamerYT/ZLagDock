@@ -349,7 +349,7 @@ try {
     if (-not $hasEndpoint) {
         $zip = Join-Path $env:TEMP 'VBCABLE_Driver_Pack.zip'
         $dir = Join-Path $env:TEMP 'VBCABLE'
-        & curl.exe -L --fail --retry 2 -o $zip 'https://vb-audio.com/Cable/VBCABLE_Driver_Pack45.zip'
+        & curl.exe -L --fail --retry 2 -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' -o $zip 'https://vb-audio.com/Cable/VBCABLE_Driver_Pack45.zip'
         Write-Host ("::notice title=virtualAudio::curl exit $LASTEXITCODE size=$((Get-Item $zip -ErrorAction SilentlyContinue).Length)")
         if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
         Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
@@ -363,6 +363,20 @@ try {
         }
     }
 } catch { Write-Host ("::notice title=virtualAudio::ERROR $_") }
+# Inbox virtual audio driver (if the image carries one), as aVideoEndpoint fallback.
+try {
+    $hasEndpoint2 = [bool](Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue)
+    if (-not $hasEndpoint2) {
+        $inf = Get-ChildItem "$env:SystemRoot\System32\DriverStore\FileRepository\virtualaudio_inf*\virtualaudio.inf" -ErrorAction SilentlyContinue | Select-Object -First 1
+        Write-Host ("::notice title=virtualAudio::inboxInf=[$($inf.FullName)]")
+        if ($inf) {
+            & pnputil.exe /add-driver $inf.FullName /install | Out-Null
+            Start-Sleep -Seconds 3
+            $endpoints3 = @(Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FriendlyName)=$($_.Status)" }) -join '; '
+            Write-Host ("::notice title=virtualAudio::afterInbox=[$endpoints3]")
+        }
+    }
+} catch { Write-Host ("::notice title=virtualAudio::inboxERROR $_") }
 
 # Dock layout spots (the dock writes them once the test creates the file).
 $layout = Join-Path $env:TEMP 'zlagdock-layout.txt'

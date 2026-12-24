@@ -303,6 +303,23 @@ namespace ZLag
             return fg == "Windows.UI.Core.CoreWindow" || fg == "ControlCenterWindow";
         }
 
+        // Interpolated movement (not a teleport): Explorer's mouse
+        // hook tracks movement into the bottom edge, and the Windows
+        // 11 island realizes content on genuine hover paths.
+        private static void MoveCursorSmoothly(int targetX, int targetY)
+        {
+            try
+            {
+                System.Drawing.Point start = System.Windows.Forms.Cursor.Position;
+                for (int i = 1; i <= 12; i++)
+                {
+                    SetCursorPos(start.X + (targetX - start.X) * i / 12, start.Y + (targetY - start.Y) * i / 12);
+                    Thread.Sleep(18);
+                }
+            }
+            catch (Exception) { }
+        }
+
         private static void EnsureTaskbarVisible(IntPtr tray, string which)
         {
             try
@@ -317,8 +334,8 @@ namespace ZLag
                         var boundsShown = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
                         System.Drawing.Point cursorShown = System.Windows.Forms.Cursor.Position;
                         savedCursorX = cursorShown.X; savedCursorY = cursorShown.Y; savedCursor = true;
-                        SetCursorPos(boundsShown.Right - 180, boundsShown.Bottom - 24);
-                        Thread.Sleep(150);
+                        MoveCursorSmoothly(boundsShown.Right - 180, boundsShown.Bottom - 24);
+                        Thread.Sleep(200);
                         SetCursorPos(cursorShown.X, cursorShown.Y);
                     }
                     catch (Exception) { }
@@ -333,10 +350,6 @@ namespace ZLag
                 Thread.Sleep(120);
                 Native.ShowWindow(tray, 5);   // SW_SHOW
                 Native.SetWindowPos(tray, new IntPtr(-1), 0, 0, 0, 0, 0x13);   // TOPMOST, NOMOVE|NOSIZE|SHOWWINDOW
-                // Activating the bar also nudges Explorer to realize
-                // the Windows 11 island content (in CI its UIA tree
-                // stays empty while the bar was only force-shown).
-                Native.SetForegroundWindow(tray);
                 Thread.Sleep(120);
                 LogTray(which + ": ensure state=" + before + "->" + AppBarState(tray) + " setRet=" + setRet
                     + " vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
@@ -349,7 +362,7 @@ namespace ZLag
                         savedCursorX = cursor.X; savedCursorY = cursor.Y; savedCursor = true;
                     }
                     catch (Exception) { }
-                    SetCursorPos(bounds.Right - 180, bounds.Bottom - 2);
+                    MoveCursorSmoothly(bounds.Right - 180, bounds.Bottom - 2);
                     Thread.Sleep(250);
                     LogTray(which + ": ensureCursor state=" + AppBarState(tray) + " vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
                 }
