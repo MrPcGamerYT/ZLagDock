@@ -37,7 +37,7 @@ try {
         ('[assembly: AssemblyInformationalVersion("{0}")]' -f $informational)
     )
     $options = New-Object System.CodeDom.Compiler.CompilerParameters
-    foreach ($reference in 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Xml.dll', 'WindowsBase.dll') {
+    foreach ($reference in 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Xml.dll') {
         [void]$options.ReferencedAssemblies.Add($reference)
     }
     # UI Automation lives beside the runtime on most machines, but not
@@ -52,7 +52,7 @@ try {
         (Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8'),
         (Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.7.2')
     )
-    foreach ($reference in 'UIAutomationClient.dll', 'UIAutomationTypes.dll') {
+    foreach ($reference in 'UIAutomationClient.dll', 'UIAutomationTypes.dll', 'WindowsBase.dll') {
         $hit = $null
         foreach ($dir in $searchDirs) {
             $direct = Join-Path $dir $reference
