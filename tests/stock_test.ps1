@@ -337,13 +337,16 @@ if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
 Record 'trayIconInDock' ($trayInDock -and (Test-Path $clickFile)) "inDock=$trayInDock clickFile=$(Test-Path $clickFile)"
 Save-Screen 'trayicon'
 
-# ---- Explorer's own status icons are not duplicated in the tray section -------
-# The dock draws network/volume/power itself; Explorer publishes copies of
-# the same three icons to the tray host, and showing them again duplicated
-# the status icons (clicking a copy opened the stock notification centre).
+# ---- Windows' own status icons are not duplicated in the tray section -------
+# The dock draws network/volume/power itself; Windows publishes copies of
+# the same three icons to the tray host (Explorer on Windows 10, the shell
+# hosts on Windows 11), and showing them again duplicated the status icons
+# (clicking a copy opened the stock notification centre). Their tooltips
+# prove nothing (a Wi-Fi name, a percentage, empty), so the layout also
+# records each icon's GUID and the check matches on GUID as well as words.
 $shellTrayLines = @()
 if (Test-Path $layout) {
-    $shellTrayLines = @((Get-Content $layout) | Where-Object { $_ -like 'tray|*' -and $_ -match '(?i)network|wi-fi|wireless|ethernet|volume|speakers|headphones|battery' })
+    $shellTrayLines = @((Get-Content $layout) | Where-Object { $_ -like 'tray|*' -and $_ -match '(?i)network|wi-fi|wireless|ethernet|volume|speakers|headphones|battery|7820ae73|7820ae74|7820ae75' })
 }
 Record 'trayNoShellDuplicates' ($shellTrayLines.Count -eq 0) "shellTrayLines=$($shellTrayLines.Count) $($shellTrayLines -join '; ')"
 

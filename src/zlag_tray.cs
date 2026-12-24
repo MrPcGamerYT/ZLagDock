@@ -95,23 +95,46 @@ namespace ZLag
             return shown;
         }
 
-        // Explorer's own network/volume/power icons: their owner is
-        // Explorer's tray window (or Explorer itself). A real app's tray
-        // icon is owned by the app's own window and process, so those are
-        // never matched here -- their clicks and right-clicks keep working
+        // Windows' own network/volume/power tray icons, by GUID. The GUID
+        // is the one identifier that survives every difference between
+        // Windows 10 (Explorer owns them) and Windows 11 (the shell hosts
+        // them), every language, and every tooltip (a Wi-Fi name, "50%",
+        // nothing at all) -- which is why other bars filter on these
+        // exact values. Filtering on owner process + tooltip text alone
+        // missed duplicates on Windows 11, where the same icons showed a
+        // second time next to the dock's status glyphs.
+        private static readonly Guid[] SystemStatusGuids =
+        {
+            new Guid("7820ae73-23e3-4229-82c1-e41cb67d5b9c"),   // volume
+            new Guid("7820ae74-23e3-4229-82c1-e41cb67d5b9c"),   // network
+            new Guid("7820ae75-23e3-4229-82c1-e41cb67d5b9c"),   // battery / power
+        };
+
+        // Shell processes whose tray icons are Windows' own status icons
+        // (and close relatives such as the notification-centre icon), all
+        // of which the dock replaces with its own glyphs and panels.
+        private static readonly string[] ShellHostFiles =
+        {
+            "explorer.exe", "shellexperiencehost.exe", "startmenuexperiencehost.exe",
+        };
+
+        // A real app's tray icon is owned by the app's own window and
+        // process and carries its own GUID (or none), so those are never
+        // matched here -- their clicks and right-clicks keep working
         // exactly as before.
         private static bool IsSystemStatus(TrayIcon icon, IntPtr tray)
         {
+            if (Array.Exists(SystemStatusGuids, delegate(Guid g) { return g == icon.Guid; })) { return true; }
             if (tray != IntPtr.Zero && icon.Window == tray) { return true; }
             string cls = Native.ClassOf(icon.Window);
             if (cls == "Shell_TrayWnd" || cls == "TrayNotifyWnd") { return true; }
             string path = Dock.PathOf(icon.Window);
-            if (path.Length == 0 || !path.EndsWith("explorer.exe", StringComparison.OrdinalIgnoreCase)) { return false; }
-            string tip = (icon.Tip ?? "").ToLowerInvariant();
-            return tip.Contains("network") || tip.Contains("wi-fi") || tip.Contains("wifi") || tip.Contains("wireless")
-                || tip.Contains("ethernet") || tip.Contains("internet")
-                || tip.Contains("volume") || tip.Contains("speaker") || tip.Contains("headphone")
-                || tip.Contains("battery") || tip.Contains("%");
+            if (path.Length == 0) { return false; }
+            string file = path.Substring(path.LastIndexOf('\\') + 1);
+            return Array.Exists(ShellHostFiles, delegate(string name)
+            {
+                return string.Equals(name, file, StringComparison.OrdinalIgnoreCase);
+            });
         }
 
         private IntPtr Handle32(IntPtr w, int message, IntPtr wp, IntPtr lp)
@@ -172,6 +195,7 @@ namespace ZLag
             }
             icon.Window = owner;
             icon.Id = id;
+            if (guid != Guid.Empty) { icon.Guid = guid; }   // an icon first seen without one may publish it later
             if ((flags & 1) != 0) { icon.Callback = Marshal.ReadInt32(n, 16); }
             if ((flags & 2) != 0)
             {

@@ -673,7 +673,8 @@ namespace ZLag
             StringBuilder lines = new StringBuilder();
             foreach (Item item in slots)
             {
-                string name = item.Icon != null ? item.Icon.Tip : (item.App != null ? item.App.Title : "");
+                string name = item.Icon != null ? item.Icon.Tip + (item.Icon.Guid != Guid.Empty ? " guid=" + item.Icon.Guid : "")
+                              : (item.App != null ? item.App.Title : "");
                 lines.AppendLine(item.Kind + "|" + (left + item.Area.X + item.Area.Width / 2) + "|"
                                  + (top + item.Area.Y + item.Area.Height / 2) + "|" + name);
             }
