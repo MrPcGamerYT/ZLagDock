@@ -13,6 +13,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace ZLag
 {
@@ -365,7 +366,7 @@ namespace ZLag
         private readonly TextBox search = new TextBox();
         private readonly System.Windows.Forms.Timer focusRetry = new System.Windows.Forms.Timer();
         private int focusTries;
-        private readonly Bitmap logo;   // our custom Z, shown instead of the stock user picture/letter
+        private readonly Bitmap logo;   // user face: stock account picture, else our custom Z
         private readonly List<Spot> spots = new List<Spot>();
         private readonly List<string> pins = new List<string>();
         private readonly string pinFile = Path.Combine(
@@ -401,22 +402,70 @@ namespace ZLag
             Controls.Add(search);
             focusRetry.Interval = 150;
             focusRetry.Tick += OnFocusRetryTick;
-            // The same custom logo file the dock's Z button and Settings use,
-            // copied next to the EXE by the installer. Loaded through a
-            // stream copy so the file is not held open.
-            string logoPath = Path.Combine(Application.StartupPath, "zlogo.png");
-            if (File.Exists(logoPath))
+            // The stock Start menu shows the user's account picture in
+            // this face, so we do the same: the real Windows account image
+            // when there is one, otherwise our custom Z logo (the same
+            // file the dock's Z button and Settings use). Loaded through a
+            // stream copy so the files are not held open.
+            logo = AccountPicture();
+            if (logo == null)
             {
-                try
+                string logoPath = Path.Combine(Application.StartupPath, "zlogo.png");
+                if (File.Exists(logoPath))
                 {
-                    using (FileStream stream = File.OpenRead(logoPath))
-                    using (Image loaded = Image.FromStream(stream)) { logo = new Bitmap(loaded); }
+                    try
+                    {
+                        using (FileStream stream = File.OpenRead(logoPath))
+                        using (Image loaded = Image.FromStream(stream)) { logo = new Bitmap(loaded); }
+                    }
+                    catch (Exception) { }
                 }
-                catch (Exception) { }
             }
             if (File.Exists(pinFile)) { pins.AddRange(File.ReadAllLines(pinFile)); }
             IntPtr created = Handle;   // so background loading can report back
             Load_();
+        }
+
+        // The signed-in user's stock account picture -- the same image the
+        // Windows Start menu shows -- largest registered size first, then
+        // the well-known per-user picture file. Null when neither exists.
+        private static Bitmap AccountPicture()
+        {
+            try
+            {
+                string sid = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users\\" + sid))
+                {
+                    if (key != null)
+                    {
+                        foreach (string valueName in new string[] { "Image1080", "Image448", "Image256", "Image240", "Image192", "Image128", "Image96", "Image64", "Image48", "Image40", "Image32" })
+                        {
+                            string path = key.GetValue(valueName) as string;
+                            if (path != null && path.Length > 0 && File.Exists(path))
+                            {
+                                using (FileStream stream = File.OpenRead(path))
+                                using (Image loaded = Image.FromStream(stream)) { return new Bitmap(loaded); }
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception) { }
+            try
+            {
+                string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Microsoft\\User Account Pictures");
+                foreach (string ext in new string[] { ".png", ".bmp", ".jpg" })
+                {
+                    string path = Path.Combine(folder, Environment.UserName + ext);
+                    if (File.Exists(path))
+                    {
+                        using (FileStream stream = File.OpenRead(path))
+                        using (Image loaded = Image.FromStream(stream)) { return new Bitmap(loaded); }
+                    }
+                }
+            }
+            catch (Exception) { }
+            return null;
         }
 
         private int S(int value) { return (int)Math.Round(value * scale); }

@@ -108,7 +108,7 @@ namespace ZLag
             popup = Choice("Popups stay for", new string[] { "5 seconds", "7 seconds", "10 seconds", "20 seconds" }, Seconds, Settings.Get("popup", 7));
 
             Heading("Updates");
-            autoUpdate = Tick("Automatically check for updates once a day", Settings.Get("autoupdate", 1) == 1);
+            autoUpdate = Tick("Automatically check for updates on startup", Settings.Get("autoupdate", 1) == 1);
             Button check = Push("Check now", 36, row);
             check.Width = 140;
             Label updateStatus = new Label();
