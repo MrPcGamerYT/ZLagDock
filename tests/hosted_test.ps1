@@ -22,6 +22,12 @@ function Record {
     param([string]$Name, [bool]$Pass, [string]$Detail = '')
     $script:results[$Name] = '{0} {1}' -f ($(if ($Pass) { 'PASS' } else { 'FAIL' })), $Detail
     Write-Host ('CHECK {0} = {1} {2}' -f $Name, $Pass, $Detail)
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $level = if ($Pass) { 'notice' } else { 'error' }
+        $flat = ($Detail -replace '\r?\n', '%0A')
+        if ($flat.Length -gt 1500) { $flat = $flat.Substring(0, 1500) }
+        Write-Host ("::{0} title={1}::{2}" -f $level, $Name, $flat)
+    }
 }
 
 function Complete-Test {
@@ -220,7 +226,11 @@ try {
 
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $run = Start-Process $ps -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'install.ps1'), '-Hosted' -Wait -PassThru
-    Record 'hostedInstall' ($run.ExitCode -eq 0) "install.ps1 -Hosted exit $($run.ExitCode)"
+    $bandGuid = '{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}'
+    $dllThere = Test-Path (Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDockHost.dll')
+    $clsidThere = Test-Path "HKLM:\SOFTWARE\Classes\CLSID\$bandGuid"
+    $bandThere = (Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\DeskBands' -Name $bandGuid -ErrorAction SilentlyContinue) -ne $null
+    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $clsidThere -and $bandThere) "exit $($run.ExitCode) dll=$dllThere clsid=$clsidThere bandKey=$bandThere"
     Start-Sleep -Seconds 5
 
     Set-Content $layout ''
@@ -231,7 +241,10 @@ try {
         Start-Sleep -Seconds 2
     }
     $noExe = -not (Get-Process ZLagDock -ErrorAction SilentlyContinue)
-    Record 'hostedDockInExplorer' ([bool]$spotNet -and $noExe) "spotNet=[$($spotNet -join ',')] noDockExe=$noExe"
+    $hostLog = ''
+    $hostLogFile = Join-Path $env:TEMP 'zlagdock-hosted.log'
+    if (Test-Path -LiteralPath $hostLogFile) { $hostLog = (Get-Content -LiteralPath $hostLogFile -Tail 6) -join ' / ' }
+    Record 'hostedDockInExplorer' ([bool]$spotNet -and $noExe) "spotNet=[$($spotNet -join ',')] noDockExe=$noExe hostedLog=[$hostLog]"
     Save-Screen 'hosted-desktop'
 
     Start-Sleep -Seconds 3
