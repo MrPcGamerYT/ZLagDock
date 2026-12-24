@@ -1272,6 +1272,12 @@ namespace ZLag
         // the glyph never does nothing.
         private void SystemTrayClick(Item item, bool right)
         {
+            try { SystemTrayClickInner(item, right); }
+            finally { TrayHost.RestoreCursor(); }
+        }
+
+        private void SystemTrayClickInner(Item item, bool right)
+        {
             Guid guid = item.Kind == "net" ? TrayHost.NetworkGuid : TrayHost.VolumeGuid;
             // Hold the stock taskbar up for the whole attempt: searches
             // and clicks on it need it shown, and its flyout/menu is

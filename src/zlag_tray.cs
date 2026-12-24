@@ -248,43 +248,82 @@ namespace ZLag
             return false;
         }
 
-        // Explorer owns visibility while its taskbar is in auto-hide
-        // state: a bare SW_SHOW is re-hidden by its own timer within a
-        // moment (and the bar sits 2px on-screen), which empties every
-        // UIA/MSAA tree we query. Leave auto-hide first, let Explorer
-        // process the appbar state change, then show and verify; hover
-        // the bottom edge (Explorer's own trigger) as a last resort.
+        // Explorer owns visibility while its taskbar is in auto-hide:
+        // a bare SW_SHOW is re-hidden by its own timer unless the
+        // ABM_SETSTATE to ABS_ALWAYSONTOP actually sticks, and only a
+        // fully on-screen bar has live UIA/MSAA trees. Try the appbar
+        // state first (logging it via ABM_GETSTATE); hover the bottom
+        // edge -- Explorer's own show trigger -- as the reliable
+        // fallback, restoring the cursor after the attempt.
+        private static bool TrayFullyShown(IntPtr tray)
+        {
+            try
+            {
+                if (!Native.IsWindowVisible(tray)) { return false; }
+                Native.Rect r;
+                var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                if (!Native.GetWindowRect(tray, out r)) { return false; }
+                return r.Top >= bounds.Top && bounds.Bottom - r.Top > 20 && r.Bottom <= bounds.Bottom + 2;
+            }
+            catch (Exception) { return false; }
+        }
+
+        private static int AppBarState(IntPtr tray)
+        {
+            try
+            {
+                Native.AppBarData data = new Native.AppBarData();
+                data.Size = Marshal.SizeOf(typeof(Native.AppBarData));
+                data.Window = tray;
+                IntPtr ret = Native.SHAppBarMessage(11, ref data);   // ABM_GETSTATE
+                return ret.ToInt32() & 0xFFFF;
+            }
+            catch (Exception) { return -1; }
+        }
+
+        private static int savedCursorX, savedCursorY;
+        private static bool savedCursor;
+
+        public static void RestoreCursor()
+        {
+            try { if (savedCursor) { SetCursorPos(savedCursorX, savedCursorY); savedCursor = false; } }
+            catch (Exception) { }
+        }
+
         private static void EnsureTaskbarVisible(IntPtr tray, string which)
         {
             try
             {
-                if (Native.IsWindowVisible(tray))
-                {
-                    Native.Rect current;
-                    var boundsNow = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
-                    if (Native.GetWindowRect(tray, out current) && boundsNow.Height - current.Top > 20) { return; }
-                }
+                if (TrayFullyShown(tray)) { return; }
+                int before = AppBarState(tray);
                 Native.AppBarData data = new Native.AppBarData();
                 data.Size = Marshal.SizeOf(typeof(Native.AppBarData));
                 data.Window = tray;
                 data.Param = new IntPtr(2);   // ABS_ALWAYSONTOP
-                Native.SHAppBarMessage(10, ref data);   // ABM_SETSTATE
-                Thread.Sleep(150);
+                IntPtr setRet = Native.SHAppBarMessage(10, ref data);   // ABM_SETSTATE
+                Thread.Sleep(120);
                 Native.ShowWindow(tray, 5);   // SW_SHOW
                 Native.SetWindowPos(tray, new IntPtr(-1), 0, 0, 0, 0, 0x13);   // TOPMOST, NOMOVE|NOSIZE|SHOWWINDOW
-                LogTray(which + ": ensure vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
-                if (!Native.IsWindowVisible(tray))
-                {
-                    Thread.Sleep(150);
-                    Native.ShowWindow(tray, 5);
-                    LogTray(which + ": ensure2 vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
-                }
-                if (!Native.IsWindowVisible(tray))
+                LogTray(which + ": ensure state=" + before + "->" + AppBarState(tray) + " setRet=" + setRet
+                    + " vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
+                if (!TrayFullyShown(tray))
                 {
                     var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
-                    SetCursorPos(bounds.Left + bounds.Width / 2, bounds.Bottom - 1);
+                    try
+                    {
+                        System.Drawing.Point cursor = System.Windows.Forms.Cursor.Position;
+                        savedCursorX = cursor.X; savedCursorY = cursor.Y; savedCursor = true;
+                    }
+                    catch (Exception) { }
+                    SetCursorPos(bounds.Right - 150, bounds.Bottom - 1);
                     Thread.Sleep(250);
-                    LogTray(which + ": ensureCursor vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
+                    LogTray(which + ": ensureCursor state=" + AppBarState(tray) + " vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
+                }
+                if (!TrayFullyShown(tray))
+                {
+                    Native.ShowWindow(tray, 5);
+                    Thread.Sleep(120);
+                    LogTray(which + ": ensure2 vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
                 }
             }
             catch (Exception e) { LogTray(which + ": ensure err " + e.Message); }
@@ -338,7 +377,7 @@ namespace ZLag
                 AutomationElement chosen = null;
                 int tries = 0;
                 DateTime searchStart = DateTime.Now;
-                while (chosen == null && tries < 2 && DateTime.Now - searchStart < TimeSpan.FromMilliseconds(700))
+                while (chosen == null && tries < 10 && DateTime.Now - searchStart < TimeSpan.FromMilliseconds(1600))
                 {
                     tries++;
                     buttons.Clear();
@@ -355,7 +394,8 @@ namespace ZLag
                             foreach (AutomationElement button in matches) { buttons.Add(button); }
                         }
                     }
-                    catch (Exception) { }
+                    catch (Exception e) { if (tries == 1) { LogTray(which + ": uia root err " + e.Message); } }
+                    if (tries == 1) { LogTray(which + ": uia root total=" + buttons.Count + " (" + ButtonNames(buttons) + ")"); }
                     chosen = PickSystemButton(buttons, network);
                     if (chosen == null)
                     {
@@ -424,7 +464,7 @@ namespace ZLag
                         }
                         catch (Exception) { }
                     }
-                    if (chosen == null) { Thread.Sleep(150); }
+                    if (chosen == null) { Thread.Sleep(160); }
                 }
                 if (chosen == null)
                 {
@@ -800,6 +840,13 @@ namespace ZLag
                         hitInfo += " atPoint=" + (atPoint == IntPtr.Zero ? "-" : AccWindowClass(atPoint));
                     }
                     LogTray(hitInfo);
+                    if (hit.Var is int && hit.HasRect && PostButtonClick(hwnd, hit.X + hit.W / 2, hit.Y + hit.H / 2, false))
+                    {
+                        // Classic toolbar buttons (Windows 10 SysPager)
+                        // respond to a genuine mouse click at their rect.
+                        LogTray(which + ": acc posted click name='" + hit.Name + "'");
+                        return true;
+                    }
                     try
                     {
                         hit.Acc.accDoDefaultAction(hit.Var);
