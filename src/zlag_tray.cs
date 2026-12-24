@@ -453,7 +453,7 @@ namespace ZLag
                 AutomationElement chosen = null;
                 int tries = 0;
                 DateTime searchStart = DateTime.Now;
-                while (chosen == null && tries < 10 && DateTime.Now - searchStart < TimeSpan.FromMilliseconds(1600))
+                while (chosen == null && tries < 6 && DateTime.Now - searchStart < TimeSpan.FromMilliseconds(1000))
                 {
                     tries++;
                     buttons.Clear();

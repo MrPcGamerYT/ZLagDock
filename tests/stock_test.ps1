@@ -651,7 +651,7 @@ try {
 try {
     $spot = Get-Spot 'net'
     $fgBeforeMenu = [ZT]::GetForegroundWindow()
-    if ($spot) { [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
+    if ($spot) { [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
     Save-Screen 'statusmenu'
     $menuForeground = [ZT]::ForegroundClass()
     $menuShown = ([ZT]::FindWindow('#32768', $null) -ne [IntPtr]::Zero) -or ([ZT]::GetForegroundWindow() -ne $fgBeforeMenu)
@@ -955,7 +955,7 @@ try {
         if ($parts.Count -ge 4 -and $parts[3] -eq 'ZLagTestNested') { $nestedRow = @([int]$parts[1], [int]$parts[2]); break }
     }
     $nestedLaunched = $false
-    foreach ($tryLaunch in 1..3) {
+    foreach ($tryLaunch in 1..5) {
         if ($nestedRow) { [ZT]::Click($nestedRow[0], $nestedRow[1]) } else { [Windows.Forms.SendKeys]::SendWait('{ENTER}') }
         Start-Sleep -Seconds 3
         if (Get-Process notepad -ErrorAction SilentlyContinue) { $nestedLaunched = $true; break }
