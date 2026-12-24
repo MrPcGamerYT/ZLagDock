@@ -272,7 +272,7 @@ namespace ZLag
                 try
                 {
                     var r = chosen.Current.BoundingRectangle;
-                    rect = new System.Drawing.Rectangle((int)r.X, (int)r.Y, (int)Math.Round(r.Width), (int)Math.Round(r.Height));
+                    rect = new System.Drawing.Rectangle((int)r.Left, (int)r.Top, (int)Math.Round(r.Width), (int)Math.Round(r.Height));
                 }
                 catch (Exception) { }
                 if (right)
@@ -354,8 +354,8 @@ namespace ZLag
             system.Sort(delegate(AutomationElement a, AutomationElement b)
             {
                 double x = 0, y = 0;
-                try { x = a.Current.BoundingRectangle.X; } catch (Exception) { }
-                try { y = b.Current.BoundingRectangle.X; } catch (Exception) { }
+                try { x = a.Current.BoundingRectangle.Left; } catch (Exception) { }
+                try { y = b.Current.BoundingRectangle.Left; } catch (Exception) { }
                 return x.CompareTo(y);
             });
             int index = network ? 0 : 1;
