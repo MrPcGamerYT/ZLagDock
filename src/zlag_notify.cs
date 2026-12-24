@@ -717,6 +717,8 @@ namespace ZLag
         private readonly List<KeyValuePair<Rectangle, Toast>> cards = new List<KeyValuePair<Rectangle, Toast>>();
         private Rectangle clear, previous, next;
         private int scroll, month;
+        private readonly System.Windows.Forms.Timer focusRetry = new System.Windows.Forms.Timer();
+        private int focusTries;
 
         public Panel_(Notifications owner, float scale)
         {
@@ -823,6 +825,36 @@ namespace ZLag
         protected override void OnMouseWheel(MouseEventArgs e) { scroll -= Math.Sign(e.Delta); Invalidate(); }
         protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape) { Close(); } }
         protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); Close(); }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            focusRetry.Interval = 150;
+            focusRetry.Tick += OnFocusRetryTick;
+            focusTries = 0;
+            focusRetry.Start();
+        }
+
+        // Show()+Activate() can be refused while the foreground lock from
+        // the input that opened us is still in force. Until the panel is
+        // really the active form it receives no keys, so Escape cannot
+        // close it and it lingers inactive over the desktop (caught by
+        // CI: it stayed open through the Win+A check and only closed
+        // when Start activated, swapping the dock window count). Keep
+        // asking briefly, the same retries Start's search box gets.
+        private void OnFocusRetryTick(object sender, EventArgs e)
+        {
+            if (!Visible || ActiveForm == this || ++focusTries > 12) { focusRetry.Stop(); return; }
+            Native.SetForegroundWindow(Handle);
+            Activate();
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            focusRetry.Stop();
+            focusRetry.Dispose();
+            base.OnFormClosed(e);
+        }
     }
 
     internal sealed class Notifications : IDisposable
@@ -842,6 +874,7 @@ namespace ZLag
 
         public int Changes;
         public bool PanelOpen { get { return panel != null; } }
+        public void ClosePanel() { if (panel != null) { panel.Close(); } }
         public int Unread { get { return History().FindAll(delegate(Toast t) { return t.Arrived > seen; }).Count; } }
 
         public Notifications(float scale)
