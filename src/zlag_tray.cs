@@ -571,7 +571,7 @@ namespace ZLag
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder text, int count);
         [DllImport("oleacc.dll")] private static extern int AccessibleObjectFromWindow(IntPtr hwnd, int idObject, ref Guid iid, [In, Out, MarshalAs(UnmanagedType.Interface)] ref object ppv);
 
-        private static string WindowClass(IntPtr hwnd)
+        private static string AccWindowClass(IntPtr hwnd)
         {
             try
             {
@@ -671,7 +671,7 @@ namespace ZLag
                 List<IntPtr> candidates = new List<IntPtr>();
                 EnumChildWindows(trayWnd, delegate(IntPtr h, IntPtr l)
                 {
-                    string cls = WindowClass(h);
+                    string cls = AccWindowClass(h);
                     if (cls.IndexOf("Xaml", StringComparison.OrdinalIgnoreCase) >= 0
                         || cls == "Windows.UI.Core.CoreWindow" || cls == "ToolbarWindow32")
                     {
@@ -693,7 +693,7 @@ namespace ZLag
                     SearchAcc(acc, network, 0, names, ref hit, ref visited);
                     string seen = string.Join(" ", names.ToArray());
                     if (seen.Length > 320) { seen = seen.Substring(0, 320); }
-                    LogTray(which + ": acc " + WindowClass(hwnd) + " hr=" + hr + " visited=" + visited
+                    LogTray(which + ": acc " + AccWindowClass(hwnd) + " hr=" + hr + " visited=" + visited
                         + " hit=" + (hit == null ? "-" : "'" + hit.Name + "'") + " names=[" + seen + "]");
                     if (hit == null) { continue; }
                     if (right)
