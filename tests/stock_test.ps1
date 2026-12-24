@@ -179,6 +179,17 @@ public static class ZT {
             return true; }, IntPtr.Zero);
         return sb.ToString();
     }
+    public static string Tallest(int pid) {
+        IntPtr best = IntPtr.Zero; int bestH = 85;
+        EnumWindows(delegate(IntPtr w, IntPtr l) { int id; GetWindowThreadProcessId(w, out id);
+            if (id == pid && IsWindowVisible(w)) {
+                R r; if (GetWindowRect(w, out r) && r.B - r.T > bestH) { bestH = r.B - r.T; best = w; }
+            }
+            return true; }, IntPtr.Zero);
+        if (best == IntPtr.Zero) return "";
+        R q; if (!GetWindowRect(best, out q)) return "";
+        return q.L + "," + q.T + "," + (q.R - q.L) + "," + (q.B - q.T);
+    }
     public static int CabinetAlpha() {
         int result = -1; bool found = false;
         EnumWindows(delegate(IntPtr w, IntPtr l) {
@@ -262,14 +273,21 @@ function Visible-Count {
 }
 
 function Close-DockPopups {
-    # Escape only reaches the panel/Start while it is the active window;
-    # one shown under the foreground lock can linger inactive. Clicking
-    # the desktop activates something else, which closes it on deactivate.
-    for ($i = 0; $i -lt 5 -and ((Panel-Count) -gt 0 -or (Visible-Count) -gt 1); $i++) {
+    # Escape only reaches a popup while it is the active window, and one
+    # shown under the foreground lock can sit open but inactive -- it
+    # then never receives the deactivation that would close it either.
+    # Clicking its top corner (panel header / Start padding: activates
+    # without pressing anything) wakes it, and Escape then closes it.
+    for ($i = 0; $i -lt 4 -and ((Panel-Count) -gt 0 -or (Visible-Count) -gt 1); $i++) {
         [ZT]::Press(0x1B); Start-Sleep -Milliseconds 400
         if ((Panel-Count) -eq 0 -and (Visible-Count) -le 1) { break }
-        [ZT]::Click([int]([ZT]::GetSystemMetrics(0) / 2), [int]([ZT]::GetSystemMetrics(1) / 6))
-        Start-Sleep -Milliseconds 600
+        $rect = ''
+        foreach ($proc in (Get-Process ZLagDock -ErrorAction SilentlyContinue)) { $t = [ZT]::Tallest($proc.Id); if ($t) { $rect = $t; break } }
+        if (-not $rect) { break }
+        $p = $rect -split ','
+        [ZT]::Click([int]$p[0] + 24, [int]$p[1] + 18)
+        Start-Sleep -Milliseconds 500
+        [ZT]::Press(0x1B); Start-Sleep -Milliseconds 400
     }
 }
 
