@@ -226,11 +226,10 @@ try {
 
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $run = Start-Process $ps -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'install.ps1'), '-Hosted' -Wait -PassThru
-    $bandGuid = '{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}'
     $dllThere = Test-Path (Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDockHost.dll')
-    $clsidThere = Test-Path "HKLM:\SOFTWARE\Classes\CLSID\$bandGuid"
-    $bandThere = (Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\DeskBands' -Name $bandGuid -ErrorAction SilentlyContinue) -ne $null
-    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $clsidThere -and $bandThere) "exit $($run.ExitCode) dll=$dllThere clsid=$clsidThere bandKey=$bandThere"
+    $loaderThere = Test-Path (Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDockLoader.exe')
+    $taskThere = [bool](Get-ScheduledTask -TaskName 'Z-LAG Dock' -ErrorAction SilentlyContinue)
+    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $loaderThere -and $taskThere) "exit $($run.ExitCode) dll=$dllThere loader=$loaderThere task=$taskThere"
     Start-Sleep -Seconds 5
 
     Set-Content $layout ''
@@ -244,7 +243,10 @@ try {
     $hostLog = ''
     $hostLogFile = Join-Path $env:TEMP 'zlagdock-hosted.log'
     if (Test-Path -LiteralPath $hostLogFile) { $hostLog = (Get-Content -LiteralPath $hostLogFile -Tail 6) -join ' / ' }
-    Record 'hostedDockInExplorer' ([bool]$spotNet -and $noExe) "spotNet=[$($spotNet -join ',')] noDockExe=$noExe hostedLog=[$hostLog]"
+    $loaderLog = ''
+    $loaderLogFile = Join-Path $env:TEMP 'zlagdock-loader.log'
+    if (Test-Path -LiteralPath $loaderLogFile) { $loaderLog = (Get-Content -LiteralPath $loaderLogFile -Tail 6) -join ' / ' }
+    Record 'hostedDockInExplorer' ([bool]$spotNet -and $noExe) "spotNet=[$($spotNet -join ',')] noDockExe=$noExe hostedLog=[$hostLog] loaderLog=[$loaderLog]"
     Save-Screen 'hosted-desktop'
 
     Start-Sleep -Seconds 3

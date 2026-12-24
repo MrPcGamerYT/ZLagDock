@@ -26,13 +26,15 @@ $startMenu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'
 $toolLink = Join-Path $startMenu 'Z LAG Dock.lnk'
 $undoLink = Join-Path $startMenu 'Remove Z LAG Dock.lnk'
 $taskName = 'Z-LAG Dock'
-# Hosted mode: the dock runs inside explorer.exe as a COM deskband
-# (StartAllBack-style) instead of as a scheduled-task process.
+# Hosted mode: a scheduled-task loader injects the dock into the
+# running explorer.exe (StartAllBack-style), so the dock lives
+# in-process with Explorer rather than as its own process.
 $bandGuid = '{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}'
 $bandKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\DeskBands'
 $ssoKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects'
 $bhoKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Browser Helper Objects'
 $hostDll = Join-Path $toolDir 'ZLagDockHost.dll'
+$loaderExe = Join-Path $toolDir 'ZLagDockLoader.exe'
 $regasm = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\RegAsm.exe'
 $appKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ZLagDock'   # older builds
 # Built into Control Panel, not listed as an app.
@@ -90,8 +92,11 @@ if ($toolArguments) {
 
         # Part of Windows from the user's point of view: it starts at every
         # sign-in for every user, without elevation and with no time limit.
-        if (-not $Hosted) {
-        $action = New-ScheduledTaskAction -Execute $tool -Argument ($toolArguments -join ' ')
+        if ($Hosted) {
+            $action = New-ScheduledTaskAction -Execute $loaderExe -Argument ('"' + $hostDll + '"')
+        } else {
+            $action = New-ScheduledTaskAction -Execute $tool -Argument ($toolArguments -join ' ')
+        }
         $trigger = New-ScheduledTaskTrigger -AtLogOn
         $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
         # Highest priority and run-as-soon-as-missed: the dock must start
@@ -102,17 +107,17 @@ if ($toolArguments) {
             -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 0 -StartWhenAvailable
         Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal `
             -Settings $settings -Force -ErrorAction Stop | Out-Null
-        }
 
         if ($Hosted) {
+            # The loader injects the dock into the running Explorer;
+            # no COM registration (or Explorer restart) is needed.
             $prebuiltDll = Join-Path $PSScriptRoot 'ZLagDockHost.dll'
             if (Test-Path -LiteralPath $prebuiltDll) { Copy-Item -LiteralPath $prebuiltDll -Destination $hostDll -Force }
-            elseif (-not (Test-Path -LiteralPath $hostDll)) { & (Join-Path $PSScriptRoot 'build.ps1') -Output $tool -HostedDll $hostDll }
-            & $regasm /codebase /nologo $hostDll | Out-Null
-            if (-not (Test-Path -LiteralPath $bandKey)) { New-Item -Path $bandKey -Force | Out-Null }
-            New-ItemProperty -LiteralPath $bandKey -Name $bandGuid -Value '' -Force | Out-Null
-            New-Item -Path "$ssoKey\$bandGuid" -Force | Out-Null
-            New-Item -Path "$bhoKey\$bandGuid" -Force | Out-Null
+            $prebuiltLoader = Join-Path $PSScriptRoot 'ZLagDockLoader.exe'
+            if (Test-Path -LiteralPath $prebuiltLoader) { Copy-Item -LiteralPath $prebuiltLoader -Destination $loaderExe -Force }
+            if (-not (Test-Path -LiteralPath $hostDll) -or -not (Test-Path -LiteralPath $loaderExe)) {
+                & (Join-Path $PSScriptRoot 'build.ps1') -Output $tool -HostedDll $hostDll -LoaderExe $loaderExe
+            }
             Set-ThemeValue $ZLagKey 'Hosted' 1
         }
 
@@ -135,10 +140,6 @@ if ($toolArguments) {
             'cd /d "%SystemRoot%"',
             'start "" /min cmd /c "ping -n 3 127.0.0.1 >nul & rd /s /q "%~dp0.""')
         if ($Hosted) {
-            $undoLines += ('"' + $regasm + '" /u /nologo "%~dp0ZLagDockHost.dll" >nul 2>&1')
-            $undoLines += ('reg delete "' + ($bandKey -replace '^HKLM:', 'HKLM') + '" /v ' + $bandGuid + ' /f >nul 2>&1')
-            $undoLines += ('reg delete "' + ($ssoKey -replace '^HKLM:', 'HKLM') + '\' + $bandGuid + '" /f >nul 2>&1')
-            $undoLines += ('reg delete "' + ($bhoKey -replace '^HKLM:', 'HKLM') + '\' + $bandGuid + '" /f >nul 2>&1')
             $undoLines += 'taskkill /f /im explorer.exe >nul 2>&1'
             $undoLines += 'timeout /t 2 /nobreak >nul'
             $undoLines += 'start explorer.exe'
@@ -154,14 +155,7 @@ if ($toolArguments) {
         Set-ThemeValue $ZLagKey 'FxInstalled' 1
         if ($fxTaskbar) { & (Join-Path $PSScriptRoot 'dock_policy.ps1') }
 
-        if ($Hosted) {
-            # Explorer must restart to create the band in-process.
-            Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
-            Start-Sleep -Seconds 3
-            Start-Process explorer.exe
-        } else {
-            Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue   # no sign-out needed
-        }
+        Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue   # no sign-out needed; in hosted mode the loader injects into the running Explorer
     } catch {
         Write-Output ('[Z-LAG] Z LAG Dock was not installed: ' + $_.Exception.Message)
         exit 1

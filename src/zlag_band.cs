@@ -1,9 +1,10 @@
 // Z LAG Dock, hosted inside explorer.exe (StartAllBack-style).
 //
 // Compiled (with the rest of the dock sources) into ZLagDockHost.dll
-// and registered as a COM deskband. Explorer CoCreates the band
-// class on its own main thread while the shell starts; from there
-// the dock runs in-process: the band's window is detached from the
+// and loaded into explorer.exe by the one-shot ZLagDockLoader
+// (src/zlag_inject.cs), which runs HostEntry.RunHost there; the
+// COM deskband registration is kept as an alternative host. The
+// dock then runs in-process: the band's window is detached from the
 // taskbar frame and shown as our own top-level dock, the stock
 // taskbar is hidden, and a watcher thread keeps it hidden -- the
 // same behaviour as the .exe supervisor, minus the separate
@@ -101,7 +102,7 @@ namespace ZLag
             StartDock();
         }
 
-        private static void Log(string text)
+        internal static void Log(string text)
         {
             try
             {
@@ -118,7 +119,7 @@ namespace ZLag
         // watcher thread, and open the dock exactly as the .exe
         // child does. No Application.Run -- Explorer's own message
         // loop pumps our timers and windows.
-        private static void StartDock()
+        internal static void StartDock()
         {
             lock (Gate)
             {
@@ -236,4 +237,38 @@ namespace ZLag
             return E_NOINTERFACE;
         }
     }
+    // Entry point for the injected loader: starts the dock on its
+    // own STA thread inside Explorer (with its own message pump),
+    // sharing DeskBand.StartDock with the COM hosts.
+    public static class HostEntry
+    {
+        public static int RunHost(string argument)
+        {
+            DeskBand.Log("RunHost entered: " + argument);
+            try
+            {
+                Thread thread = new Thread(HostThread);
+                thread.SetApartmentState(ApartmentState.STA);
+                thread.Name = "ZLagDockHost";
+                thread.Start();
+                return 1;
+            }
+            catch (Exception e)
+            {
+                DeskBand.Log("RunHost err " + e);
+                return 0;
+            }
+        }
+
+        private static void HostThread()
+        {
+            try
+            {
+                DeskBand.StartDock();
+                Application.Run();
+            }
+            catch (Exception e) { DeskBand.Log("HostThread err " + e); }
+        }
+    }
+
 }

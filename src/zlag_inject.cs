@@ -1,0 +1,249 @@
+// Z LAG Dock hosted loader: starts the dock inside explorer.exe.
+//
+// One-shot: finds Explorer, loads mscoree there, then runs a small
+// x64 stub in the target that calls CLRCreateInstance(ICLRRuntimeHost),
+// Start(), and ExecuteInDefaultAppDomain(ZLagDockHost.dll,
+// ZLagDock.HostEntry.RunHost). RunHost spins the dock up on its own
+// STA thread inside Explorer; this loader exits immediately after.
+// The scheduled task runs it at every sign-in (Explorer restart
+// therefore needs a sign-out/in, like most shell replacements).
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+internal static class Injector
+{
+    private const uint PROCESS_CREATE_THREAD = 0x0002;
+    private const uint PROCESS_VM_OPERATION = 0x0008;
+    private const uint PROCESS_VM_READ = 0x0010;
+    private const uint PROCESS_VM_WRITE = 0x0020;
+    private const uint PROCESS_QUERY_INFORMATION = 0x0400;
+    private const uint MEM_COMMIT = 0x1000;
+    private const uint MEM_RESERVE = 0x2000;
+    private const uint MEM_RELEASE = 0x8000;
+    private const uint PAGE_EXECUTE_READWRITE = 0x40;
+    private const uint WAIT_OBJECT_0 = 0;
+
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr VirtualAllocEx(IntPtr proc, IntPtr addr, UIntPtr size, uint type, uint protect);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool VirtualFreeEx(IntPtr proc, IntPtr addr, UIntPtr size, uint type);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool WriteProcessMemory(IntPtr proc, IntPtr addr, byte[] data, int size, out IntPtr written);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool ReadProcessMemory(IntPtr proc, IntPtr addr, byte[] data, int size, out IntPtr read);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr CreateRemoteThread(IntPtr proc, IntPtr attr, UIntPtr stackSize, IntPtr start, IntPtr param, uint flags, out uint threadId);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(IntPtr handle, uint millis);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi)] private static extern IntPtr LoadLibrary(string name);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi)] private static extern IntPtr GetProcAddress(IntPtr mod, string name);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi)] private static extern IntPtr GetModuleHandle(string name);
+
+    private static readonly Guid ClsidClrRuntimeHost = new Guid("90F1A06C-7712-476D-A102-3356D0F668F3");
+    private static readonly Guid IidIClrRuntimeHost = new Guid("CB2F6723-AB3A-11D2-9C40-00C04FA30A3E");
+
+    private static void Log(string text)
+    {
+        try
+        {
+            File.AppendAllText(Path.Combine(Path.GetTempPath(), "zlagdock-loader.log"),
+                DateTime.Now.ToString("HH:mm:ss") + " " + text + "\r\n");
+        }
+        catch (Exception) { }
+    }
+
+    private static bool WaitThread(IntPtr thread, int millis)
+    {
+        return WaitForSingleObject(thread, (uint)millis) == WAIT_OBJECT_0;
+    }
+
+    private static bool RemoteLoadLibrary(IntPtr proc, string dll, IntPtr remoteKernel32Base)
+    {
+        IntPtr kernel32 = GetModuleHandle("kernel32.dll");
+        IntPtr localLoadLibrary = GetProcAddress(kernel32, "LoadLibraryA");
+        // Rebase to Explorer's kernel32: system DLL bases are usually
+        // shared across processes, but never assume it.
+        IntPtr loadLibrary = new IntPtr(remoteKernel32Base.ToInt64() + (localLoadLibrary.ToInt64() - kernel32.ToInt64()));
+        byte[] name = System.Text.Encoding.ASCII.GetBytes(dll + "\0");
+        IntPtr remote = VirtualAllocEx(proc, IntPtr.Zero, (UIntPtr)name.Length, MEM_COMMIT | MEM_RESERVE, 0x04);   // PAGE_READWRITE
+        if (remote == IntPtr.Zero) { Log("alloc for " + dll + " failed"); return false; }
+        IntPtr written;
+        WriteProcessMemory(proc, remote, name, name.Length, out written);
+        uint tid;
+        IntPtr thread = CreateRemoteThread(proc, IntPtr.Zero, UIntPtr.Zero, loadLibrary, remote, 0, out tid);
+        bool ok = thread != IntPtr.Zero && WaitThread(thread, 15000);
+        if (thread != IntPtr.Zero) { CloseHandle(thread); }
+        VirtualFreeEx(proc, remote, UIntPtr.Zero, MEM_RELEASE);
+        Log("LoadLibrary " + dll + " -> " + ok);
+        return ok;
+    }
+
+    private static IntPtr RemoteModuleBase(Process target, string moduleName)
+    {
+        try
+        {
+            foreach (ProcessModule mod in target.Modules)
+            {
+                if (string.Equals(mod.ModuleName, moduleName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return mod.BaseAddress;
+                }
+            }
+        }
+        catch (Exception e) { Log("modules enum: " + e.Message); }
+        return IntPtr.Zero;
+    }
+
+    private static void Emit(List<byte> code, params byte[] bytes) { code.AddRange(bytes); }
+    private static void EmitImm64(List<byte> code, byte b0, byte b1, long value)
+    {
+        code.Add(b0); code.Add(b1);
+        code.AddRange(BitConverter.GetBytes(value));
+    }
+
+    // x64 stub: CLRCreateInstance -> Start -> ExecuteInDefaultAppDomain.
+    // Data block layout (offsets from allocation base):
+    //   0x200 CLSID (16), 0x210 IID (16), 0x220 host ptr (8), 0x228 return value (4),
+    //   0x230 assembly path (UTF-16), then type name, method name, argument.
+    private static byte[] BuildStub(long baseAddr, long clrCreateInstance, string assemblyPath, string typeName, string methodName, string argument, out long returnValueAddr)
+    {
+        long clsidAddr = baseAddr + 0x200;
+        long iidAddr = baseAddr + 0x210;
+        long hostPtrAddr = baseAddr + 0x220;
+        returnValueAddr = baseAddr + 0x228;
+        long cursor = baseAddr + 0x230;
+        long asmAddr = cursor; cursor += (assemblyPath.Length + 1) * 2;
+        long typeAddr = cursor; cursor += (typeName.Length + 1) * 2;
+        long methAddr = cursor; cursor += (methodName.Length + 1) * 2;
+        long argAddr = cursor;
+
+        List<byte> code = new List<byte>();
+        Emit(code, 0x48, 0x83, 0xEC, 0x38);                                  // sub rsp,38h
+        EmitImm64(code, 0x48, 0xB9, clsidAddr);                             // mov rcx, CLSID
+        EmitImm64(code, 0x48, 0xBA, iidAddr);                               // mov rdx, IID
+        EmitImm64(code, 0x49, 0xB8, hostPtrAddr);                           // mov r8, &host
+        EmitImm64(code, 0x48, 0xB8, clrCreateInstance);                     // mov rax, CLRCreateInstance
+        Emit(code, 0xFF, 0xD0);                                             // call rax
+        Emit(code, 0x85, 0xC0);                                             // test eax,eax
+        int jsPos = code.Count;
+        Emit(code, 0x78, 0x00);                                             // js done (rel8 patched below)
+        EmitImm64(code, 0x48, 0xB9, hostPtrAddr);                           // mov rcx,&host
+        Emit(code, 0x48, 0x8B, 0x09);                                       // mov rcx,[rcx]
+        Emit(code, 0x48, 0x8B, 0x01);                                       // mov rax,[rcx]
+        Emit(code, 0x48, 0x8B, 0x40, 0x18);                                 // mov rax,[rax+18h] (Start)
+        Emit(code, 0xFF, 0xD0);                                             // call rax
+        EmitImm64(code, 0x48, 0xB9, hostPtrAddr);                           // mov rcx,&host
+        Emit(code, 0x48, 0x8B, 0x09);                                       // mov rcx,[rcx]
+        Emit(code, 0x48, 0x8B, 0x01);                                       // mov rax,[rcx]
+        Emit(code, 0x48, 0x8B, 0x40, 0x38);                                 // mov rax,[rax+38h] (ExecuteInDefaultAppDomain)
+        EmitImm64(code, 0x48, 0xBA, asmAddr);                               // mov rdx, assemblyPath
+        EmitImm64(code, 0x49, 0xB8, typeAddr);                              // mov r8, typeName
+        EmitImm64(code, 0x49, 0xB9, methAddr);                              // mov r9, methodName
+        EmitImm64(code, 0x49, 0xBA, argAddr);                               // mov r10, argument
+        Emit(code, 0x4C, 0x89, 0x54, 0x24, 0x20);                           // mov [rsp+20h],r10
+        EmitImm64(code, 0x49, 0xBA, returnValueAddr);                       // mov r10,&returnValue
+        Emit(code, 0x4C, 0x89, 0x54, 0x24, 0x28);                           // mov [rsp+28h],r10
+        Emit(code, 0xFF, 0xD0);                                             // call rax
+        int donePos = code.Count;
+        code[jsPos + 1] = (byte)(donePos - (jsPos + 2));
+        Emit(code, 0x48, 0x83, 0xC4, 0x38);                                 // add rsp,38h
+        Emit(code, 0xC3);                                                   // ret
+
+        int total = (int)(argAddr - baseAddr) + (argument.Length + 1) * 2 + 16;
+        byte[] image = new byte[total];
+        Array.Copy(code.ToArray(), 0, image, 0, code.Count);
+        Array.Copy(ClsidClrRuntimeHost.ToByteArray(), 0, image, 0x200, 16);
+        Array.Copy(IidIClrRuntimeHost.ToByteArray(), 0, image, 0x210, 16);
+        Array.Copy(System.Text.Encoding.Unicode.GetBytes(assemblyPath + "\0"), 0, image, 0x230, (assemblyPath.Length + 1) * 2);
+        Array.Copy(System.Text.Encoding.Unicode.GetBytes(typeName + "\0"), 0, image, (int)(typeAddr - baseAddr), (typeName.Length + 1) * 2);
+        Array.Copy(System.Text.Encoding.Unicode.GetBytes(methodName + "\0"), 0, image, (int)(methAddr - baseAddr), (methodName.Length + 1) * 2);
+        Array.Copy(System.Text.Encoding.Unicode.GetBytes(argument + "\0"), 0, image, (int)(argAddr - baseAddr), (argument.Length + 1) * 2);
+        return image;
+    }
+
+    private static int Main(string[] args)
+    {
+        try
+        {
+            string dllPath = args.Length > 0 ? args[0] : Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Z LAG\\Dock\\ZLagDockHost.dll");
+            Log("loader start dll=" + dllPath);
+
+            Process explorer = null;
+            for (int i = 0; i < 30 && explorer == null; i++)
+            {
+                Process[] found = Process.GetProcessesByName("explorer");
+                if (found.Length > 0) { explorer = found[0]; }
+                else { Thread.Sleep(1000); }
+            }
+            if (explorer == null) { Log("no explorer process"); return 2; }
+            Log("explorer pid " + explorer.Id);
+
+            IntPtr remoteBase = RemoteModuleBase(explorer, "ZLagDockHost.dll");
+            if (remoteBase != IntPtr.Zero) { Log("host already loaded at " + remoteBase); return 0; }
+
+            IntPtr localMscoree = LoadLibrary("mscoree.dll");
+            if (localMscoree == IntPtr.Zero) { Log("local mscoree load failed"); return 3; }
+            IntPtr localCreate = GetProcAddress(localMscoree, "CLRCreateInstance");
+            if (localCreate == IntPtr.Zero) { Log("CLRCreateInstance export missing"); return 3; }
+
+            IntPtr proc = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_QUERY_INFORMATION, false, explorer.Id);
+            if (proc == IntPtr.Zero) { Log("OpenProcess failed " + Marshal.GetLastWin32Error()); return 4; }
+            try
+            {
+                explorer.Refresh();
+                IntPtr remoteKernel32 = RemoteModuleBase(explorer, "kernel32.dll");
+                if (remoteKernel32 == IntPtr.Zero) { Log("remote kernel32 base not found"); return 5; }
+                if (!RemoteLoadLibrary(proc, "mscoree.dll", remoteKernel32)) { return 5; }
+                explorer.Refresh();
+                IntPtr remoteMscoree = RemoteModuleBase(explorer, "mscoree.dll");
+                if (remoteMscoree == IntPtr.Zero) { Log("remote mscoree base not found"); return 5; }
+                long remoteCreate = remoteMscoree.ToInt64() + (localCreate.ToInt64() - localMscoree.ToInt64());
+
+                long retAddr;
+                // Provisional base 0 to size the image, then rebuild with the real base.
+                byte[] probe = BuildStub(0, remoteCreate, dllPath, "ZLagDock.HostEntry", "RunHost", "", out retAddr);
+                IntPtr alloc = VirtualAllocEx(proc, IntPtr.Zero, (UIntPtr)probe.Length, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+                if (alloc == IntPtr.Zero) { Log("stub alloc failed " + Marshal.GetLastWin32Error()); return 6; }
+                try
+                {
+                    byte[] image = BuildStub(alloc.ToInt64(), remoteCreate, dllPath, "ZLagDock.HostEntry", "RunHost", "", out retAddr);
+                    IntPtr written;
+                    if (!WriteProcessMemory(proc, alloc, image, image.Length, out written) || written.ToInt64() != image.Length)
+                    {
+                        Log("stub write failed " + Marshal.GetLastWin32Error());
+                        return 7;
+                    }
+                    uint tid;
+                    IntPtr thread = CreateRemoteThread(proc, IntPtr.Zero, UIntPtr.Zero, alloc, IntPtr.Zero, 0, out tid);
+                    if (thread == IntPtr.Zero) { Log("remote thread failed " + Marshal.GetLastWin32Error()); return 8; }
+                    bool done = WaitThread(thread, 60000);
+                    CloseHandle(thread);
+                    if (!done) { Log("remote thread timed out"); return 9; }
+                    byte[] retBytes = new byte[4];
+                    IntPtr read;
+                    int runResult = -1;
+                    if (ReadProcessMemory(proc, new IntPtr(retAddr), retBytes, 4, out read) && read.ToInt64() == 4)
+                    {
+                        runResult = BitConverter.ToInt32(retBytes, 0);
+                    }
+                    Log("RunHost returned " + runResult);
+                    return runResult == 1 ? 0 : 10;
+                }
+                finally
+                {
+                    VirtualFreeEx(proc, alloc, UIntPtr.Zero, MEM_RELEASE);
+                }
+            }
+            finally
+            {
+                CloseHandle(proc);
+            }
+        }
+        catch (Exception e)
+        {
+            Log("ERR " + e);
+            return 1;
+        }
+    }
+}
