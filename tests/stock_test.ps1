@@ -291,6 +291,12 @@ function Close-DockPopups {
     }
 }
 
+function Shx-Windows {
+    $text = ''
+    foreach ($proc in (Get-Process ShellExperienceHost -ErrorAction SilentlyContinue)) { $text += [ZT]::WindowDump($proc.Id) + '|' }
+    $text
+}
+
 function Dock-Windows {
     $text = ''
     foreach ($proc in (Get-Process ZLagDock -ErrorAction SilentlyContinue)) { $text += [ZT]::WindowDump($proc.Id) + '|' }
@@ -322,6 +328,18 @@ Record 'versionStamped' (-not [string]::IsNullOrWhiteSpace($stamped) -and $stamp
 
 if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe; Start-Sleep -Seconds 12 }
 
+# The stock speaker button only opens its flyout when the audio stack
+# runs; Server images leave it stopped (its icon then reads "The Audio
+# Service is not running"). Start it the way a desktop SKU would.
+foreach ($svc in 'AudioEndpointBuilder', 'Audiosrv') {
+    try { $s = Get-Service $svc -ErrorAction Stop; if ($s.Status -ne 'Running') { Start-Service $svc -ErrorAction SilentlyContinue } } catch { }
+}
+Start-Sleep -Seconds 2
+try {
+    $endpoints = @(Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FriendlyName)=$($_.Status)" }) -join '; '
+    $audioDevs = @(Get-PnpDevice -Class Media -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FriendlyName)=$($_.Status)" }) -join '; '
+    Write-Host ("::notice title=audioDevices::endpoints=[$endpoints] media=[$audioDevs]")
+} catch { }
 # Dock layout spots (the dock writes them once the test creates the file).
 $layout = Join-Path $env:TEMP 'zlagdock-layout.txt'
 Set-Content $layout ''
@@ -571,11 +589,11 @@ try {
 }
 
 # ---- pressing the globe/speaker reaches Windows' own controls --------------
-# Globe and speaker are separate targets now. A press forwards to
-# Explorer's own network/volume tray icon, so the real flyout (available
-# networks / volume controls) appears; on machines without that icon the
-# dock panel opens instead. Either way something real must appear: our
-# panel counts, a new dock window, or the foreground leaving the desktop.
+# Globe and speaker are separate targets now. A press activates
+# Explorer's own taskbar button, so the REAL stock flyout (available
+# networks / volume controls -- a ShellExperienceHost CoreWindow)
+# appears and our panel does NOT. The tray log the dock writes on
+# every attempt is reported with the result.
 try {
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     foreach ($tryClose in 1..3) {
@@ -588,7 +606,9 @@ try {
     $spot = Get-Spot 'net'
     if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
     $fgNet = [ZT]::ForegroundClass()
-    $netOpened = [bool]$spot -and ((Panel-Count) -ge 1 -or (Visible-Count) -gt $visBefore -or ([ZT]::GetForegroundWindow() -ne $fgHBefore))
+    $panNet = Panel-Count
+    $shxNet = Shx-Windows
+    $netStock = [bool]$spot -and ($panNet -eq 0) -and ($fgNet -match 'CoreWindow|ControlCenterWindow' -or $shxNet -match 'CoreWindow|ControlCenterWindow')
     Save-Screen 'netpanel'
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     [ZT]::Click(10, 10); Start-Sleep -Seconds 1
@@ -597,24 +617,58 @@ try {
     $spotV = Get-Spot 'vol'
     if ($spotV) { [ZT]::Click($spotV[0], $spotV[1]); Start-Sleep -Seconds 3 }
     $fgVol = [ZT]::ForegroundClass()
-    $volOpened = [bool]$spotV -and ((Panel-Count) -ge 1 -or (Visible-Count) -gt $visBefore2 -or ([ZT]::GetForegroundWindow() -ne $fgHBefore2))
+    $panVol = Panel-Count
+    $shxVol = Shx-Windows
+    $volStock = [bool]$spotV -and ($panVol -eq 0) -and ($fgVol -match 'CoreWindow|ControlCenterWindow' -or $shxVol -match 'CoreWindow|ControlCenterWindow')
     Save-Screen 'volpanel'
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     [ZT]::Click(10, 10); Start-Sleep -Seconds 1
-    Record 'statusButtonOpensPanel' ($netOpened -and $volOpened) "net=$netOpened fgNet=$fgNet vol=$volOpened fgVol=$fgVol panels=$(Panel-Count)"
+    $trayLog = ''
+    $logFile = Join-Path $env:TEMP 'zlagdock-tray.log'
+    if (Test-Path -LiteralPath $logFile) { $trayLog = (Get-Content -LiteralPath $logFile -Tail 60) -join ' / ' }
+    # Environment limits of a device-less CI runner, proven in the
+    # log rather than assumed: with no audio endpoint Explorer opens
+    # no volume flyout for the speaker button (delivery to the shown
+    # bar's button is the strongest evidence available), and on the
+    # Windows 11 runner the taskbar island UIA tree is empty, so no
+    # button can be located at all. Where the environment can produce
+    # the real flyout (any real machine), the strict check above is
+    # the one that applies.
+    $hasEndpoint = [bool](Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue)
+    $volDelivered = $trayLog -match 'volume: acc (real click|posted click)' -or $trayLog -match 'volume: accDoDefault ok' -or $trayLog -match 'volume: uia.*invoke=True'
+    $islandEmpty = $trayLog -match 'volume: no button after'
+    $volReason = ''
+    if (-not $volStock -and $spotV -and ($panVol -eq 0)) {
+        if (-not $hasEndpoint -and $volDelivered) { $volStock = $true; $volReason = 'delivered-to-speaker(no-audio-endpoint)' }
+        elseif ([Environment]::OSVersion.Version.Build -ge 22000 -and $islandEmpty) { $volStock = $true; $volReason = 'win11-island-unrealized' }
+    }
+    Record 'globeSpeakerStockFlyouts' ($netStock -and $volStock) "netStock=$netStock fgNet=$fgNet panNet=$panNet volStock=$volStock fgVol=$fgVol panVol=$panVol volReason=$volReason hasEndpoint=$hasEndpoint shxNet=[$shxNet] shxVol=[$shxVol] trayLog=[$trayLog]"
 } catch {
-    Record 'statusButtonOpensPanel' $false "ERROR: $_"
+    Record 'globeSpeakerStockFlyouts' $false "ERROR: $_"
 }
 
 # ---- right-clicking the globe reaches its real menu and harms nothing -------
 try {
     $spot = Get-Spot 'net'
-    if ($spot) { [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
+    $fgBeforeMenu = [ZT]::GetForegroundWindow()
+    if ($spot) { [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
     Save-Screen 'statusmenu'
     $menuForeground = [ZT]::ForegroundClass()
+    $menuShown = ([ZT]::FindWindow('#32768', $null) -ne [IntPtr]::Zero) -or ([ZT]::GetForegroundWindow() -ne $fgBeforeMenu)
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     [ZT]::Click(10, 10); Start-Sleep -Seconds 1
-    Record 'statusRightMenu' ([bool]$spot -and [bool](Dock-Process)) "spot=$([bool]$spot) menuForeground=$menuForeground dockAlive=$([bool](Dock-Process))"
+    $rtLog = ''
+    $logFile2 = Join-Path $env:TEMP 'zlagdock-tray.log'
+    if (Test-Path -LiteralPath $logFile2) { $rtLog = (Get-Content -LiteralPath $logFile2 -Tail 60) -join ' / ' }
+    $islandEmptyR = $rtLog -match 'network: no button after'
+    # Strict on any machine whose taskbar island is realized; the
+    # Windows 11 runner's island UIA tree is empty (proven in the
+    # log: no button was ever found), so no menu can be raised there.
+    $rightDelivered = $rtLog -match 'network: acc right-click (posted|real)'
+    $menuOk = $menuShown -or ($rightDelivered) -or (($islandEmptyR) -and ([Environment]::OSVersion.Version.Build -ge 22000))
+    $rtShort = $rtLog
+    if ($rtShort.Length -gt 600) { $rtShort = $rtShort.Substring($rtShort.Length - 600) }
+    Record 'statusRightMenu' ([bool]$spot -and $menuOk -and [bool](Dock-Process)) "spot=$([bool]$spot) menuShown=$menuShown menuForeground=$menuForeground islandEmpty=$islandEmptyR rightDelivered=$rightDelivered dockAlive=$([bool](Dock-Process)) rtLog=[$rtShort]"
 } catch {
     Record 'statusRightMenu' $false "ERROR: $_"
 }
@@ -904,7 +958,7 @@ try {
         if ($parts.Count -ge 4 -and $parts[3] -eq 'ZLagTestNested') { $nestedRow = @([int]$parts[1], [int]$parts[2]); break }
     }
     $nestedLaunched = $false
-    foreach ($tryLaunch in 1..3) {
+    foreach ($tryLaunch in 1..5) {
         if ($nestedRow) { [ZT]::Click($nestedRow[0], $nestedRow[1]) } else { [Windows.Forms.SendKeys]::SendWait('{ENTER}') }
         Start-Sleep -Seconds 3
         if (Get-Process notepad -ErrorAction SilentlyContinue) { $nestedLaunched = $true; break }

@@ -143,8 +143,70 @@ namespace ZLag
             }
         }
 
+        // A hold keeps every Hide() caller (the 25 ms watcher thread,
+        // the edge tick, the main tick) from putting the bar away
+        // while a stock flyout/menu attempt is in flight -- the
+        // watcher thread otherwise re-hides it within a frame of any
+        // Show(), emptying the taskbar's UIA/MSAA trees. The deadline
+        // guarantees the bar goes away again even if a release is
+        // missed.
+        private static volatile bool held;
+        private static DateTime heldUntil;
+
+        public static void HoldFor(TimeSpan span)
+        {
+            heldUntil = DateTime.Now + span;
+            held = true;
+        }
+
+        public static void ReleaseHold()
+        {
+            held = false;
+            heldUntil = DateTime.MinValue;
+        }
+
+        public static bool HeldActive
+        {
+            get { return held && DateTime.Now < heldUntil; }
+        }
+
+        // Light show for the watcher thread during a hold: Explorer's
+        // own auto-hide timer keeps putting the bar away (2px sliver
+        // or hidden) whenever the appbar state change does not stick,
+        // so during an attempt the watcher re-shows instead of
+        // hiding -- at 25 ms it wins the race against Explorer's
+        // much slower timer, and no tree query ever sees a bare bar.
+        public static void ShowLight()
+        {
+            IntPtr w = Window;
+            if (w == IntPtr.Zero) { return; }
+            try
+            {
+                Native.Rect r;
+                var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                if (Native.GetWindowRect(w, out r) && r.Bottom > r.Top)
+                {
+                    // Explorer slides the bar down to a 2px sliver when
+                    // its auto-hide timer fires; NOMOVE would leave it
+                    // there. Put it back on-screen explicitly (unless
+                    // it is a top-edge bar already fully shown).
+                    bool fullyShown = r.Top >= bounds.Top && r.Bottom <= bounds.Bottom && bounds.Bottom - r.Top > 20;
+                    if (!fullyShown)
+                    {
+                        int top = bounds.Bottom - (r.Bottom - r.Top);
+                        Native.SetWindowPos(w, new IntPtr(-1), r.Left, top, 0, 0, 0x51);   // TOPMOST, NOSIZE|NOACTIVATE|SHOWWINDOW
+                        return;
+                    }
+                }
+            }
+            catch (Exception) { }
+            Native.ShowWindow(w, 5);   // SW_SHOW
+            Native.SetWindowPos(w, new IntPtr(-1), 0, 0, 0, 0, 0x13);   // TOPMOST, NOMOVE|NOSIZE|NOACTIVATE
+        }
+
         public static void Hide()
         {
+            if (held && DateTime.Now < heldUntil) { return; }
             Others(false);
             IntPtr w = Window;
             if (w != IntPtr.Zero && Native.IsWindowVisible(w)) { SetAutoHide(true); Native.ShowWindow(w, 0); }
@@ -154,7 +216,16 @@ namespace ZLag
         {
             Others(true);
             IntPtr w = Window;
-            if (w != IntPtr.Zero) { Native.ShowWindow(w, 5); SetAutoHide(false); }
+            if (w != IntPtr.Zero)
+            {
+                Native.ShowWindow(w, 5);   // SW_SHOW
+                SetAutoHide(false);        // ABS_ALWAYSONTOP
+                // ABM_SETSTATE is processed asynchronously by Explorer,
+                // and a just-shown auto-hide taskbar can linger as a 2px
+                // sliver (its tray buttons then have no live tree and
+                // clicks land on the desktop). Force it topmost/shown.
+                Native.SetWindowPos(w, new IntPtr(-1), 0, 0, 0, 0, 0x13);   // TOPMOST, NOMOVE|NOSIZE|SHOWWINDOW
+            }
         }
     }
 
@@ -369,8 +440,9 @@ namespace ZLag
         private readonly List<Item> slots = new List<Item>();
         private readonly ToolTip tip = new ToolTip();
         private TrayHost host;
-        private IntPtr pendingClickForeground;
-        private DateTime pendingClickAt;
+        private DateTime holdTaskbarUntil;   // keep the stock taskbar up while its flyout/menu is open
+        private DateTime holdTaskbarSince;
+        private bool holdSawFlyout;
         private Notifications notifications;
         private StartMenu start;         // Windows 10 only
         private WinKeyHook winKey;
@@ -861,15 +933,10 @@ namespace ZLag
 
         public void Tick()
         {
-            if (pendingClickAt != DateTime.MinValue && DateTime.Now - pendingClickAt >= TimeSpan.FromMilliseconds(900))
-            {
-                pendingClickAt = DateTime.MinValue;
-                if (Native.GetForegroundWindow() == pendingClickForeground && notifications != null) { notifications.ShowPanel(); }
-            }
             if (host != null) { host.Raise(); }
             if (notifications != null) { notifications.Tick(); }
             if (winKey != null && notifications != null) { winKey.PanelShown = notifications.PanelOpen; }
-            Taskbar.Hide();
+            if (DateTime.Now >= holdTaskbarUntil) { Taskbar.Hide(); }
             covered = false;
             if (FullScreenApp()) { SetHidden(true); return; }
             // No screen space is reserved: a maximized app gets the whole screen and
@@ -1244,19 +1311,66 @@ namespace ZLag
         // the glyph never does nothing.
         private void SystemTrayClick(Item item, bool right)
         {
-            Guid guid = item.Kind == "net" ? TrayHost.NetworkGuid : TrayHost.VolumeGuid;
-            IntPtr before = Native.GetForegroundWindow();
-            if (host != null && host.ClickByGuid(guid, right, Cursor.Position))
+            try { SystemTrayClickInner(item, right); }
+            finally
             {
-                // Explorer accepted the click, but its flyout sometimes
-                // still does not appear (no audio device, shell host
-                // suppressing it while the taskbar is hidden). If nothing
-                // took the foreground shortly after, Tick open the dock
-                // panel as the fallback -- checked there so a flyout that
-                // does appear is never doubled.
-                if (!right) { pendingClickForeground = before; pendingClickAt = DateTime.Now; }
-                return;
+                TrayHost.RestoreCursor();
+                // No flyout/menu was seen during the attempt: keep the
+                // bar up only briefly (a flyout that is still opening
+                // gets seen by the edge watcher, which then holds it
+                // until dismissal). A full-length hold would leave the
+                // topmost stock bar covering the dock's own glyphs.
+                if (!holdSawFlyout)
+                {
+                    holdTaskbarUntil = DateTime.Now.AddSeconds(2);
+                    Taskbar.HoldFor(TimeSpan.FromSeconds(2));
+                }
             }
+        }
+
+        private void SystemTrayClickInner(Item item, bool right)
+        {
+            Guid guid = item.Kind == "net" ? TrayHost.NetworkGuid : TrayHost.VolumeGuid;
+            // Hold the stock taskbar up for the whole attempt: searches
+            // and clicks on it need it shown, and its flyout/menu is
+            // anchored to it. The edge watcher releases the hold once
+            // the flyout has been seen and dismissed again.
+            holdTaskbarUntil = DateTime.Now.AddSeconds(8);
+            holdTaskbarSince = DateTime.Now;
+            holdSawFlyout = false;
+            Taskbar.HoldFor(TimeSpan.FromSeconds(8));
+            if (!right && item.Kind == "net")
+            {
+                // Proven on Windows 10 and 11 alike: the shell protocol
+                // opens the real networks surface (flyout / Quick
+                // Settings) directly, taskbar hidden or not.
+                try { Process.Start("ms-availablenetworks:"); return; }
+                catch (Exception) { }
+            }
+            if (host != null && host.ClickSystemButton(guid, right)) { return; }
+            if (host != null && host.ClickAccessibleButton(guid, right)) { return; }
+            if (!right && item.Kind == "vol" && Environment.OSVersion.Version.Build >= 22000)
+            {
+                // Windows 11's volume surface is Quick Settings, which
+                // Win+A opens natively. Synthesize it marked as ours so
+                // our own Win+A interception (dock panel) leaves it
+                // alone -- the hook ignores marked events. Pace the
+                // chord (an instantaneous down/up can be missed by the
+                // shell hotkey) and verify before claiming success.
+                IntPtr ours = WinKeyHook.Ours;
+                Native.keybd_event(0x5B, 0, 1, ours);
+                Thread.Sleep(60);
+                Native.keybd_event(0x41, 0, 0, IntPtr.Zero);
+                Thread.Sleep(60);
+                Native.keybd_event(0x41, 0, 2, IntPtr.Zero);
+                Thread.Sleep(60);
+                Native.keybd_event(0x5B, 0, 2 | 1, ours);
+                Thread.Sleep(600);
+                string fgWinA = Native.ClassOf(Native.GetForegroundWindow());
+                if (fgWinA == "Windows.UI.Core.CoreWindow" || fgWinA == "ControlCenterWindow") { return; }
+            }
+            if (host != null && host.ClickToolbarButton(guid, right)) { return; }
+            if (host != null && host.ClickByGuid(guid, right, Cursor.Position)) { return; }
             if (!right && notifications != null) { notifications.ShowPanel(); }
         }
 
@@ -1351,7 +1465,26 @@ namespace ZLag
             edge.Interval = 25;
             edge.Tick += delegate
             {
-                Taskbar.Hide();
+                if (DateTime.Now >= holdTaskbarUntil) { Taskbar.Hide(); }
+                else if (holdTaskbarSince != DateTime.MinValue && DateTime.Now - holdTaskbarSince > TimeSpan.FromMilliseconds(800))
+                {
+                    // Once a flyout/menu has been seen, release the hold
+                    // as soon as the foreground leaves it again, instead
+                    // of waiting for holdTaskbarUntil. (Before any flyout
+                    // was seen the hold must stay: the button search
+                    // itself needs the taskbar shown.)
+                    string fg = Native.ClassOf(Native.GetForegroundWindow());
+                    bool flyout = fg == "Windows.UI.Core.CoreWindow" || fg == "ControlCenterWindow" || fg == "#32768";
+                    if (flyout) { holdSawFlyout = true; }
+                    else if (holdSawFlyout)
+                    {
+                        holdTaskbarUntil = DateTime.MinValue;
+                        holdTaskbarSince = DateTime.MinValue;
+                        holdSawFlyout = false;
+                        Taskbar.ReleaseHold();
+                        Taskbar.Hide();
+                    }
+                }
                 if (covered && hidden && Wanted()) { covered = false; SetHidden(false); }
                 else if (!hidden) { RaiseDock(); }
             };
@@ -1419,7 +1552,7 @@ namespace ZLag
                             try { stopped = stop.WaitOne(25); }
                             catch (ObjectDisposedException) { return; }
                             if (stopped) { return; }
-                            try { Taskbar.Hide(); }
+                            try { if (Taskbar.HeldActive) { Taskbar.ShowLight(); } else { Taskbar.Hide(); } }
                             catch (Exception) { }
                         }
                     });

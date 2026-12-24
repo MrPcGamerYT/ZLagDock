@@ -40,13 +40,36 @@ try {
     foreach ($reference in 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Xml.dll') {
         [void]$options.ReferencedAssemblies.Add($reference)
     }
+    # UI Automation lives beside the runtime on most machines, but not
+    # everywhere (some images keep it only in the GAC): search the
+    # runtime directory, both framework folders, the GAC and the
+    # reference assemblies, and fail loudly listing the searched paths.
+    $searchDirs = @(
+        [System.Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory(),
+        (Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319'),
+        (Join-Path $env:SystemRoot 'Microsoft.NET\Framework\v4.0.30319'),
+        (Join-Path $env:SystemRoot 'Microsoft.NET\assembly\GAC_MSIL'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.7.2')
+    )
+    foreach ($reference in 'UIAutomationClient.dll', 'UIAutomationTypes.dll', 'WindowsBase.dll', 'Accessibility.dll') {
+        $hit = $null
+        foreach ($dir in $searchDirs) {
+            $direct = Join-Path $dir $reference
+            if (Test-Path -LiteralPath $direct) { $hit = $direct; break }
+            $nested = Get-ChildItem -LiteralPath $dir -Recurse -Filter $reference -File -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($nested) { $hit = $nested.FullName; break }
+        }
+        if (-not $hit) { throw "$reference not found in any of: $($searchDirs -join '; ')" }
+        [void]$options.ReferencedAssemblies.Add($hit)
+    }
     $options.GenerateExecutable = $true
     $options.OutputAssembly = $Output
     $options.CompilerOptions = '/target:winexe /optimize /win32icon:"' + (Join-Path $PSScriptRoot 'assets\zlogo.ico') + '"'
     $sources = [string[]]@((Join-Path $PSScriptRoot 'src\zlag_dock.cs'), (Join-Path $PSScriptRoot 'src\zlag_tray.cs'), (Join-Path $PSScriptRoot 'src\zlag_notify.cs'), (Join-Path $PSScriptRoot 'src\zlag_start.cs'), (Join-Path $PSScriptRoot 'src\zlag_settings.cs'), (Join-Path $PSScriptRoot 'src\zlag_update.cs'), $versionFile)
     $result = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromFile($options, $sources)
     if ($result.Errors.HasErrors) {
-        throw (($result.Errors | ForEach-Object { '{0}({1}): {2}' -f (Split-Path -Leaf $_.FileName), $_.Line, $_.ErrorText }) -join "`n")
+        throw (($result.Errors | ForEach-Object { '{0}({1}): {2}' -f ($(if ($_.FileName) { Split-Path -Leaf $_.FileName } else { '<assembly>' })), $_.Line, $_.ErrorText }) -join "`n")
     }
 } finally {
     Remove-Item $versionFile -ErrorAction SilentlyContinue
