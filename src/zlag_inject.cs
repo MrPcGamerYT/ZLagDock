@@ -43,6 +43,10 @@ internal static class Injector
 
     private static readonly Guid ClsidClrRuntimeHost = new Guid("90F1A06C-7712-476D-A102-3356D0F668F3");
     private static readonly Guid IidIClrRuntimeHost = new Guid("CB2F6723-AB3A-11D2-9C40-00C04FA30A3E");
+    private static readonly Guid ClsidClrMetaHost = new Guid("917790E6-97B8-4D12-87B9-35B09A39A39F");
+    private static readonly Guid IidIClrMetaHost = new Guid("D332DB9E-802A-4C2A-B28C-2AED2B8C6C3B");
+    private static readonly Guid IidClrRuntimeInfo = new Guid("BD39D1D2-BA2F-486A-89B0-77B148837814");
+    private const string RuntimeVersion = "v4.0.30319";
 
     private static void Log(string text)
     {
@@ -140,41 +144,113 @@ internal static class Injector
         return image;
     }
 
-    // x64 stub: CLRCreateInstance -> Start -> ExecuteInDefaultAppDomain.
-    // Data block layout (offsets from allocation base):
-    //   0x200 CLSID (16), 0x210 IID (16), 0x220 host ptr (8), 0x228 return value (4),
-    //   0x230 assembly path (UTF-16), then type name, method name, argument.
+    // x64 stub: CLRCreateInstance(CLSID_CLRRuntimeHost) first; the v4
+    // shim answers E_NOINTERFACE when it wants a version picked via
+    // MetaHost, so fall back to CLRCreateInstance(CLSID_CLRMetaHost)
+    // -> ICLRMetaHost.GetRuntime("v4.0.30319") (vtable +0x28)
+    // -> ICLRRuntimeInfo.GetInterface (vtable +0x60), then the shared
+    // Start (+0x18) / ExecuteInDefaultAppDomain (+0x38) tail.
+    // Result slots from returnValueAddr: +0 return value, +4 execHr,
+    // +8 createHrA, +12 startHr, +16 metaCreateHr, +20 getRuntimeHr,
+    // +24 getInterfaceHr.
+    // Data block: 0x200 CLSID_RH, 0x210 IID_RH, 0x220 host ptr,
+    // 0x228 result slots, 0x250 CLSID_Meta, 0x260 IID_Meta, 0x270 meta ptr,
+    // 0x278 runtimeInfo ptr, 0x280 IID_RuntimeInfo, 0x290 version string,
+    // 0x2C0 assembly path, type name, method name, argument (UTF-16).
+    private static int EmitJcc32(List<byte> code, byte cc)
+    {
+        code.Add(0x0F); code.Add(cc);
+        int pos = code.Count;
+        code.AddRange(new byte[] { 0, 0, 0, 0 });
+        return pos;
+    }
+
+    private static void PatchRel32(List<byte> code, int pos, int targetPos)
+    {
+        byte[] rel = BitConverter.GetBytes(targetPos - (pos + 4));
+        for (int i = 0; i < 4; i++) { code[pos + i] = rel[i]; }
+    }
+
+    private static void EmitStoreHr(List<byte> code, long slotAddr)
+    {
+        EmitImm64(code, 0x49, 0xBA, slotAddr);   // mov r10, &slot
+        Emit(code, 0x41, 0x89, 0x02);            // mov [r10], eax
+    }
+
     private static byte[] BuildStub(long baseAddr, long clrCreateInstance, string assemblyPath, string typeName, string methodName, string argument, out long returnValueAddr)
     {
         long clsidAddr = baseAddr + 0x200;
         long iidAddr = baseAddr + 0x210;
         long hostPtrAddr = baseAddr + 0x220;
         returnValueAddr = baseAddr + 0x228;
-        long cursor = baseAddr + 0x230;
+        long clsidMetaAddr = baseAddr + 0x250;
+        long iidMetaAddr = baseAddr + 0x260;
+        long metaPtrAddr = baseAddr + 0x270;
+        long runtimeInfoPtrAddr = baseAddr + 0x278;
+        long iidRuntimeInfoAddr = baseAddr + 0x280;
+        long versionAddr = baseAddr + 0x290;
+        long cursor = baseAddr + 0x2C0;
         long asmAddr = cursor; cursor += (assemblyPath.Length + 1) * 2;
         long typeAddr = cursor; cursor += (typeName.Length + 1) * 2;
         long methAddr = cursor; cursor += (methodName.Length + 1) * 2;
         long argAddr = cursor;
 
         List<byte> code = new List<byte>();
+        List<int> doneFixups = new List<int>();
+        List<int> startFixups = new List<int>();
+
         Emit(code, 0x48, 0x83, 0xEC, 0x38);                                  // sub rsp,38h
-        EmitImm64(code, 0x48, 0xB9, clsidAddr);                             // mov rcx, CLSID
-        EmitImm64(code, 0x48, 0xBA, iidAddr);                               // mov rdx, IID
+        // Attempt A: CLRCreateInstance(CLSID_RH, IID_RH, &host)
+        EmitImm64(code, 0x48, 0xB9, clsidAddr);                             // mov rcx, CLSID_RH
+        EmitImm64(code, 0x48, 0xBA, iidAddr);                               // mov rdx, IID_RH
         EmitImm64(code, 0x49, 0xB8, hostPtrAddr);                           // mov r8, &host
         EmitImm64(code, 0x48, 0xB8, clrCreateInstance);                     // mov rax, CLRCreateInstance
         Emit(code, 0xFF, 0xD0);                                             // call rax
-        EmitImm64(code, 0x49, 0xBA, returnValueAddr + 8);                   // mov r10,&hrCreate
-        Emit(code, 0x41, 0x89, 0x02);                                       // mov [r10],eax
+        EmitStoreHr(code, returnValueAddr + 8);
         Emit(code, 0x85, 0xC0);                                             // test eax,eax
-        int jsPos = code.Count;
-        Emit(code, 0x78, 0x00);                                             // js done (rel8 patched below)
+        startFixups.Add(EmitJcc32(code, 0x89));                             // jns startBlock
+        // Attempt B: CLRCreateInstance(CLSID_Meta, IID_Meta, &meta)
+        EmitImm64(code, 0x48, 0xB9, clsidMetaAddr);                         // mov rcx, CLSID_Meta
+        EmitImm64(code, 0x48, 0xBA, iidMetaAddr);                           // mov rdx, IID_Meta
+        EmitImm64(code, 0x49, 0xB8, metaPtrAddr);                           // mov r8, &meta
+        EmitImm64(code, 0x48, 0xB8, clrCreateInstance);                     // mov rax, CLRCreateInstance
+        Emit(code, 0xFF, 0xD0);                                             // call rax
+        EmitStoreHr(code, returnValueAddr + 16);
+        Emit(code, 0x85, 0xC0);                                             // test eax,eax
+        doneFixups.Add(EmitJcc32(code, 0x88));                              // js done
+        // ICLRMetaHost.GetRuntime("v4.0.30319", IID_RuntimeInfo, &runtimeInfo)
+        EmitImm64(code, 0x48, 0xB9, metaPtrAddr);                           // mov rcx,&meta
+        Emit(code, 0x48, 0x8B, 0x09);                                       // mov rcx,[rcx]
+        Emit(code, 0x48, 0x8B, 0x01);                                       // mov rax,[rcx]
+        Emit(code, 0x48, 0x8B, 0x40, 0x28);                                 // mov rax,[rax+28h] (GetRuntime)
+        EmitImm64(code, 0x48, 0xBA, versionAddr);                           // mov rdx, version
+        EmitImm64(code, 0x49, 0xB8, iidRuntimeInfoAddr);                    // mov r8, &IID_RuntimeInfo
+        EmitImm64(code, 0x49, 0xB9, runtimeInfoPtrAddr);                    // mov r9, &runtimeInfo
+        Emit(code, 0xFF, 0xD0);                                             // call rax
+        EmitStoreHr(code, returnValueAddr + 20);
+        Emit(code, 0x85, 0xC0);                                             // test eax,eax
+        doneFixups.Add(EmitJcc32(code, 0x88));                              // js done
+        // ICLRRuntimeInfo.GetInterface(CLSID_RH, IID_RH, &host)
+        EmitImm64(code, 0x48, 0xB9, runtimeInfoPtrAddr);                    // mov rcx,&runtimeInfo
+        Emit(code, 0x48, 0x8B, 0x09);                                       // mov rcx,[rcx]
+        Emit(code, 0x48, 0x8B, 0x01);                                       // mov rax,[rcx]
+        Emit(code, 0x48, 0x8B, 0x40, 0x60);                                 // mov rax,[rax+60h] (GetInterface)
+        EmitImm64(code, 0x48, 0xBA, clsidAddr);                             // mov rdx, CLSID_RH
+        EmitImm64(code, 0x49, 0xB8, iidAddr);                               // mov r8, IID_RH
+        EmitImm64(code, 0x49, 0xB9, hostPtrAddr);                           // mov r9, &host
+        Emit(code, 0xFF, 0xD0);                                             // call rax
+        EmitStoreHr(code, returnValueAddr + 24);
+        Emit(code, 0x85, 0xC0);                                             // test eax,eax
+        doneFixups.Add(EmitJcc32(code, 0x88));                              // js done
+        // startBlock: ICLRRuntimeHost.Start()
+        int startPos = code.Count;
         EmitImm64(code, 0x48, 0xB9, hostPtrAddr);                           // mov rcx,&host
         Emit(code, 0x48, 0x8B, 0x09);                                       // mov rcx,[rcx]
         Emit(code, 0x48, 0x8B, 0x01);                                       // mov rax,[rcx]
         Emit(code, 0x48, 0x8B, 0x40, 0x18);                                 // mov rax,[rax+18h] (Start)
         Emit(code, 0xFF, 0xD0);                                             // call rax
-        EmitImm64(code, 0x49, 0xBA, returnValueAddr + 12);                  // mov r10,&hrStart
-        Emit(code, 0x41, 0x89, 0x02);                                       // mov [r10],eax
+        EmitStoreHr(code, returnValueAddr + 12);
+        // ExecuteInDefaultAppDomain(assembly, type, method, argument, &returnValue)
         EmitImm64(code, 0x48, 0xB9, hostPtrAddr);                           // mov rcx,&host
         Emit(code, 0x48, 0x8B, 0x09);                                       // mov rcx,[rcx]
         Emit(code, 0x48, 0x8B, 0x01);                                       // mov rax,[rcx]
@@ -187,10 +263,10 @@ internal static class Injector
         EmitImm64(code, 0x49, 0xBA, returnValueAddr);                       // mov r10,&returnValue
         Emit(code, 0x4C, 0x89, 0x54, 0x24, 0x28);                           // mov [rsp+28h],r10
         Emit(code, 0xFF, 0xD0);                                             // call rax
-        EmitImm64(code, 0x49, 0xBA, returnValueAddr + 4);                   // mov r10,&hresult
-        Emit(code, 0x41, 0x89, 0x02);                                       // mov [r10],eax
+        EmitStoreHr(code, returnValueAddr + 4);
         int donePos = code.Count;
-        code[jsPos + 1] = (byte)(donePos - (jsPos + 2));
+        foreach (int p in doneFixups) { PatchRel32(code, p, donePos); }
+        foreach (int p in startFixups) { PatchRel32(code, p, startPos); }
         Emit(code, 0x48, 0x83, 0xC4, 0x38);                                 // add rsp,38h
         Emit(code, 0xC3);                                                   // ret
 
@@ -199,7 +275,11 @@ internal static class Injector
         Array.Copy(code.ToArray(), 0, image, 0, code.Count);
         Array.Copy(ClsidClrRuntimeHost.ToByteArray(), 0, image, 0x200, 16);
         Array.Copy(IidIClrRuntimeHost.ToByteArray(), 0, image, 0x210, 16);
-        Array.Copy(System.Text.Encoding.Unicode.GetBytes(assemblyPath + "\0"), 0, image, 0x230, (assemblyPath.Length + 1) * 2);
+        Array.Copy(ClsidClrMetaHost.ToByteArray(), 0, image, 0x250, 16);
+        Array.Copy(IidIClrMetaHost.ToByteArray(), 0, image, 0x260, 16);
+        Array.Copy(IidClrRuntimeInfo.ToByteArray(), 0, image, 0x280, 16);
+        Array.Copy(System.Text.Encoding.Unicode.GetBytes(RuntimeVersion + "\0"), 0, image, 0x290, (RuntimeVersion.Length + 1) * 2);
+        Array.Copy(System.Text.Encoding.Unicode.GetBytes(assemblyPath + "\0"), 0, image, 0x2C0, (assemblyPath.Length + 1) * 2);
         Array.Copy(System.Text.Encoding.Unicode.GetBytes(typeName + "\0"), 0, image, (int)(typeAddr - baseAddr), (typeName.Length + 1) * 2);
         Array.Copy(System.Text.Encoding.Unicode.GetBytes(methodName + "\0"), 0, image, (int)(methAddr - baseAddr), (methodName.Length + 1) * 2);
         Array.Copy(System.Text.Encoding.Unicode.GetBytes(argument + "\0"), 0, image, (int)(argAddr - baseAddr), (argument.Length + 1) * 2);
@@ -296,7 +376,7 @@ internal static class Injector
                     }
                     // Sentinel-fill the result slots so "never reached"
                     // is distinguishable from a genuine 0/S_OK.
-                    byte[] sentinel = new byte[16];
+                    byte[] sentinel = new byte[32];
                     for (int i = 0; i < sentinel.Length; i++) { sentinel[i] = 0xFF; }
                     IntPtr sentinelWritten;
                     WriteProcessMemory(proc, new IntPtr(retAddr), sentinel, sentinel.Length, out sentinelWritten);
@@ -306,20 +386,26 @@ internal static class Injector
                     bool done = WaitThread(thread, 60000);
                     CloseHandle(thread);
                     if (!done) { Log("remote thread timed out"); return 9; }
-                    byte[] retBytes = new byte[16];
+                    byte[] retBytes = new byte[32];
                     IntPtr read;
                     int runResult = -1;
                     int executeHr = 0;
                     int createHr = 0;
                     int startHr = 0;
-                    if (ReadProcessMemory(proc, new IntPtr(retAddr), retBytes, 16, out read) && read.ToInt64() == 16)
+                    int metaHr = -1;
+                    int getRuntimeHr = -1;
+                    int getInterfaceHr = -1;
+                    if (ReadProcessMemory(proc, new IntPtr(retAddr), retBytes, 32, out read) && read.ToInt64() == 32)
                     {
                         runResult = BitConverter.ToInt32(retBytes, 0);
                         executeHr = BitConverter.ToInt32(retBytes, 4);
                         createHr = BitConverter.ToInt32(retBytes, 8);
                         startHr = BitConverter.ToInt32(retBytes, 12);
+                        metaHr = BitConverter.ToInt32(retBytes, 16);
+                        getRuntimeHr = BitConverter.ToInt32(retBytes, 20);
+                        getInterfaceHr = BitConverter.ToInt32(retBytes, 24);
                     }
-                    Log("RunHost returned " + runResult + " execHr 0x" + executeHr.ToString("X8") + " createHr 0x" + createHr.ToString("X8") + " startHr 0x" + startHr.ToString("X8"));
+                    Log("RunHost returned " + runResult + " execHr 0x" + executeHr.ToString("X8") + " createHrA 0x" + createHr.ToString("X8") + " startHr 0x" + startHr.ToString("X8") + " metaHr 0x" + metaHr.ToString("X8") + " getRuntimeHr 0x" + getRuntimeHr.ToString("X8") + " getInterfaceHr 0x" + getInterfaceHr.ToString("X8"));
                     return runResult == 1 ? 0 : 10;
                 }
                 finally
