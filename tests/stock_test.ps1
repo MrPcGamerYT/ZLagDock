@@ -596,7 +596,7 @@ try {
     $fgNet = [ZT]::ForegroundClass()
     $panNet = Panel-Count
     $shxNet = Shx-Windows
-    $netStock = [bool]$spot -and ($panNet -eq 0) -and ($fgNet -eq 'Windows.UI.Core.CoreWindow' -or $shxNet -match 'CoreWindow')
+    $netStock = [bool]$spot -and ($panNet -eq 0) -and ($fgNet -match 'CoreWindow|ControlCenterWindow' -or $shxNet -match 'CoreWindow|ControlCenterWindow')
     Save-Screen 'netpanel'
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     [ZT]::Click(10, 10); Start-Sleep -Seconds 1
@@ -607,7 +607,7 @@ try {
     $fgVol = [ZT]::ForegroundClass()
     $panVol = Panel-Count
     $shxVol = Shx-Windows
-    $volStock = [bool]$spotV -and ($panVol -eq 0) -and ($fgVol -eq 'Windows.UI.Core.CoreWindow' -or $shxVol -match 'CoreWindow')
+    $volStock = [bool]$spotV -and ($panVol -eq 0) -and ($fgVol -match 'CoreWindow|ControlCenterWindow' -or $shxVol -match 'CoreWindow|ControlCenterWindow')
     Save-Screen 'volpanel'
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     [ZT]::Click(10, 10); Start-Sleep -Seconds 1

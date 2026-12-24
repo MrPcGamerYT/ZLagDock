@@ -254,6 +254,11 @@ namespace ZLag
             {
                 IntPtr tray = Taskbar.Window;
                 if (tray == IntPtr.Zero) { LogTray(which + ": no taskbar window"); return false; }
+                // The buttons only exist in the tree while the taskbar
+                // is shown (a hidden taskbar exposes no UIA buttons at
+                // all), so show it first; the dock holds it up until
+                // the flyout/menu it opens has been dismissed.
+                Taskbar.Show();
                 AutomationElement taskbar = AutomationElement.FromHandle(tray);
                 AutomationElementCollection matches = taskbar.FindAll(
                     TreeScope.Descendants,
@@ -282,7 +287,6 @@ namespace ZLag
                     // button. The dock holds the taskbar up briefly
                     // (holdTaskbarUntil) so the menu is not dismissed
                     // by the next watcher tick.
-                    Taskbar.Show();
                     Point center = new Point(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2);
                     IntPtr target = WindowFromPoint(center);
                     if (target == IntPtr.Zero) { target = tray; }

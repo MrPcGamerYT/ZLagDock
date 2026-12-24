@@ -369,7 +369,8 @@ namespace ZLag
         private readonly List<Item> slots = new List<Item>();
         private readonly ToolTip tip = new ToolTip();
         private TrayHost host;
-        private DateTime holdTaskbarUntil;   // keep the stock taskbar up (right-click menu moment)
+        private DateTime holdTaskbarUntil;   // keep the stock taskbar up while its flyout/menu is open
+        private DateTime holdTaskbarSince;
         private Notifications notifications;
         private StartMenu start;         // Windows 10 only
         private WinKeyHook winKey;
@@ -1248,15 +1249,16 @@ namespace ZLag
             // dock panel the last resort when nothing could be reached.
             if (host != null && host.ClickSystemButton(guid, right))
             {
-                if (right) { holdTaskbarUntil = DateTime.Now.AddSeconds(6); }
+                holdTaskbarUntil = DateTime.Now.AddSeconds(6);
+                holdTaskbarSince = DateTime.Now;
                 return;
             }
-            if (host != null && host.ClickByGuid(guid, right, Cursor.Position)) { return; }
             if (!right && item.Kind == "net")
             {
                 try { Process.Start("ms-availablenetworks:"); return; }
                 catch (Exception) { }
             }
+            if (host != null && host.ClickByGuid(guid, right, Cursor.Position)) { return; }
             if (!right && notifications != null) { notifications.ShowPanel(); }
         }
 
@@ -1352,6 +1354,19 @@ namespace ZLag
             edge.Tick += delegate
             {
                 if (DateTime.Now >= holdTaskbarUntil) { Taskbar.Hide(); }
+                else if (holdTaskbarSince != DateTime.MinValue && DateTime.Now - holdTaskbarSince > TimeSpan.FromMilliseconds(800))
+                {
+                    // The flyout/menu is gone again (foreground left it):
+                    // let the watcher hide the taskbar right away instead
+                    // of at holdTaskbarUntil.
+                    string fg = Native.ClassOf(Native.GetForegroundWindow());
+                    if (fg != "Windows.UI.Core.CoreWindow" && fg != "ControlCenterWindow" && fg != "#32768")
+                    {
+                        holdTaskbarUntil = DateTime.MinValue;
+                        holdTaskbarSince = DateTime.MinValue;
+                        Taskbar.Hide();
+                    }
+                }
                 if (covered && hidden && Wanted()) { covered = false; SetHidden(false); }
                 else if (!hidden) { RaiseDock(); }
             };
