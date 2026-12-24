@@ -3,7 +3,7 @@
 // One-shot: finds Explorer, loads mscoree there, then runs a small
 // x64 stub in the target that calls CLRCreateInstance(ICLRRuntimeHost),
 // Start(), and ExecuteInDefaultAppDomain(ZLagDockHost.dll,
-// ZLagDock.HostEntry.RunHost). RunHost spins the dock up on its own
+// ZLag.HostEntry.RunHost). RunHost spins the dock up on its own
 // STA thread inside Explorer; this loader exits immediately after.
 // The scheduled task runs it at every sign-in (Explorer restart
 // therefore needs a sign-out/in, like most shell replacements).
@@ -144,6 +144,8 @@ internal static class Injector
         EmitImm64(code, 0x49, 0xBA, returnValueAddr);                       // mov r10,&returnValue
         Emit(code, 0x4C, 0x89, 0x54, 0x24, 0x28);                           // mov [rsp+28h],r10
         Emit(code, 0xFF, 0xD0);                                             // call rax
+        EmitImm64(code, 0x49, 0xBA, returnValueAddr + 4);                   // mov r10,&hresult
+        Emit(code, 0x41, 0x89, 0x02);                                       // mov [r10],eax
         int donePos = code.Count;
         code[jsPos + 1] = (byte)(donePos - (jsPos + 2));
         Emit(code, 0x48, 0x83, 0xC4, 0x38);                                 // add rsp,38h
@@ -202,12 +204,12 @@ internal static class Injector
 
                 long retAddr;
                 // Provisional base 0 to size the image, then rebuild with the real base.
-                byte[] probe = BuildStub(0, remoteCreate, dllPath, "ZLagDock.HostEntry", "RunHost", "", out retAddr);
+                byte[] probe = BuildStub(0, remoteCreate, dllPath, "ZLag.HostEntry", "RunHost", "", out retAddr);
                 IntPtr alloc = VirtualAllocEx(proc, IntPtr.Zero, (UIntPtr)probe.Length, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
                 if (alloc == IntPtr.Zero) { Log("stub alloc failed " + Marshal.GetLastWin32Error()); return 6; }
                 try
                 {
-                    byte[] image = BuildStub(alloc.ToInt64(), remoteCreate, dllPath, "ZLagDock.HostEntry", "RunHost", "", out retAddr);
+                    byte[] image = BuildStub(alloc.ToInt64(), remoteCreate, dllPath, "ZLag.HostEntry", "RunHost", "", out retAddr);
                     IntPtr written;
                     if (!WriteProcessMemory(proc, alloc, image, image.Length, out written) || written.ToInt64() != image.Length)
                     {
@@ -220,14 +222,16 @@ internal static class Injector
                     bool done = WaitThread(thread, 60000);
                     CloseHandle(thread);
                     if (!done) { Log("remote thread timed out"); return 9; }
-                    byte[] retBytes = new byte[4];
+                    byte[] retBytes = new byte[8];
                     IntPtr read;
                     int runResult = -1;
-                    if (ReadProcessMemory(proc, new IntPtr(retAddr), retBytes, 4, out read) && read.ToInt64() == 4)
+                    int executeHr = 0;
+                    if (ReadProcessMemory(proc, new IntPtr(retAddr), retBytes, 8, out read) && read.ToInt64() == 8)
                     {
                         runResult = BitConverter.ToInt32(retBytes, 0);
+                        executeHr = BitConverter.ToInt32(retBytes, 4);
                     }
-                    Log("RunHost returned " + runResult);
+                    Log("RunHost returned " + runResult + " hresult 0x" + executeHr.ToString("X8"));
                     return runResult == 1 ? 0 : 10;
                 }
                 finally
