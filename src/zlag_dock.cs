@@ -1209,9 +1209,9 @@ namespace ZLag
             Native.SetForegroundWindow(Handle);
             menuOpen = true;
             menu.Closed += delegate { menuOpen = false; };
-            // Animate like a Windows menu: the OS animation setting decides
-            // (off = appears at once). Either way the menu works the same.
-            menu.ShowAnimation = ToolStripDropDownAnimation.SystemAnimated;
+            // Shown like a Windows menu: WinForms menus follow the OS menu
+            // animation setting themselves (animated where it is on, instant
+            // where it is off) -- either way the menu works the same.
             menu.Show(Cursor.Position, ToolStripDropDownDirection.AboveRight);
         }
 
