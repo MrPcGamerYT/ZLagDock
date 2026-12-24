@@ -1006,6 +1006,22 @@ namespace ZLag
             if (own && start == null)
             {
                 start = new StartMenu(scale);
+                // Pin/unpin on the dock bar from the Start menu (including
+                // apps whose shortcut sits in a Start-menu folder).
+                start.DockPinState = delegate(string path)
+                {
+                    return pins.Exists(delegate(string pin) { return string.Equals(pin, path, StringComparison.OrdinalIgnoreCase); });
+                };
+                start.DockPinToggle = delegate(string path)
+                {
+                    if (start.DockPinState(path))
+                    {
+                        pins.RemoveAll(delegate(string pin) { return string.Equals(pin, path, StringComparison.OrdinalIgnoreCase); });
+                    }
+                    else { pins.Add(path); }
+                    SavePins();
+                    signature = "";
+                };
                 winKey = new WinKeyHook(
                     delegate { BeginInvoke((MethodInvoker)delegate { if (start != null) { start.Toggle(); } }); },
                     delegate { BeginInvoke((MethodInvoker)delegate { if (notifications != null) { notifications.ShowPanel(); } }); });

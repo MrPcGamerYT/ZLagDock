@@ -74,6 +74,41 @@ namespace ZLag
             return list;
         }
 
+        // The exe a classic app's shortcut points at. Windows 10 installers
+        // usually put the shortcut in a vendor folder under Programs
+        // (Programs\Vendor\App.lnk); AppsFolder flattens that folder
+        // away, which is why such apps show in search and All apps yet the
+        // dock -- which pins by exe path -- cannot pin them from the
+        // folder structure alone. The path is recovered from the shortcut
+        // itself, searched recursively in both Programs folders.
+        public static string TargetOf(string appName)
+        {
+            string[] roots =
+            {
+                Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
+            };
+            foreach (string root in roots)
+            {
+                if (root.Length == 0 || !Directory.Exists(root)) { continue; }
+                string[] links;
+                try { links = Directory.GetFiles(root, appName + ".lnk", SearchOption.AllDirectories); }
+                catch (Exception) { continue; }
+                foreach (string link in links)
+                {
+                    try
+                    {
+                        object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                        object shortcut = Get(shell, "CreateShortcut", BindingFlagsKind.Method, link);
+                        string target = (string)Get(shortcut, "TargetPath", BindingFlagsKind.Property);
+                        if (target.Length > 0 && File.Exists(target)) { return target; }
+                    }
+                    catch (Exception) { }
+                }
+            }
+            return "";
+        }
+
         // The shell's own icon, keeping its transparency.
         public static Bitmap IconOf(string parsingName, int pixels)
         {
@@ -341,6 +376,10 @@ namespace ZLag
         private List<StartEntry> recent = new List<StartEntry>();
         private DateTime loaded = DateTime.MinValue, closed = DateTime.MinValue;
         private bool all, loading;
+        // Set by the dock: (un)pins an exe path on the dock bar from an
+        // app's right-click menu (see AppList.TargetOf for folder apps).
+        public Func<string, bool> DockPinState;
+        public Action<string> DockPinToggle;
         private int scroll, hover = -1, selected;
 
         public StartMenu(float scale)
@@ -846,6 +885,24 @@ namespace ZLag
                     SavePins();
                     Invalidate();
                 });
+                // Pinning to the dock needs an exe path. For apps installed
+                // into a Start-menu folder that path is the shortcut's
+                // target; Store apps have no classic shortcut and simply
+                // do not get this item (they pin to the Start grid above).
+                if (DockPinToggle != null)
+                {
+                    string target = AppList.TargetOf(spot.Entry.Name);
+                    if (target.Length > 0)
+                    {
+                        bool dockPinned = DockPinState != null && DockPinState(target);
+                        string pinTarget = target;
+                        menu.Items.Add(dockPinned ? "Unpin from dock" : "Pin to dock", null, delegate
+                        {
+                            DockPinToggle(pinTarget);
+                            Hide();
+                        });
+                    }
+                }
             }
             else if (spot.Kind == "app" || spot.Kind == "recent") { Run(spot.Entry); return; }
             else if (spot.Kind == "all" || spot.Kind == "back") { all = spot.Kind == "all"; scroll = 0; hover = -1; Invalidate(); return; }

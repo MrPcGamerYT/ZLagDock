@@ -758,6 +758,42 @@ try {
     Record 'crashRevivesTaskbarNeverBack' $false "ERROR: $_"
 }
 
+# ---- apps installed into a Start-menu folder show in Start and launch --------
+# Many Windows 10 installers create Programs\Vendor\App.lnk instead of a
+# top-level shortcut. The Start menu reads shell:AppsFolder, which flattens
+# those folders, so the app must appear in search and launch from it. (This
+# runs late in the suite so the app list's one-minute reload gate has passed
+# and the new shortcut is picked up.)
+try {
+    $vendorFolder = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\ZLagTestVendor'
+    New-Item -ItemType Directory -Path $vendorFolder -Force | Out-Null
+    $shell = New-Object -ComObject WScript.Shell
+    $link = $shell.CreateShortcut((Join-Path $vendorFolder 'ZLagTestNested.lnk'))
+    $link.TargetPath = Join-Path $env:WINDIR 'system32\notepad.exe'
+    $link.Save()
+    [System.Runtime.InteropServices.Marshal]::ReleaseComObject($link) | Out-Null
+    [System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell) | Out-Null
+
+    Show-Dock
+    Set-Content $startFile ''
+    $spot = Get-Spot 'z'
+    if ($spot) { [ZT]::Click($spot[0], $spot[1]) }
+    Start-Sleep -Seconds 6
+    [Windows.Forms.SendKeys]::SendWait('ZLagTestNested')
+    Start-Sleep -Seconds 2
+    Save-Screen 'nestedapp'
+    $nestedShown = [bool](Select-String -Path $startFile -Pattern 'ZLagTestNested' -Quiet -ErrorAction SilentlyContinue)
+    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Start-Sleep -Seconds 4
+    $nestedLaunched = [bool](Get-Process notepad -ErrorAction SilentlyContinue)
+    Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+    [ZT]::Press(0x1B); Start-Sleep -Seconds 2
+    Remove-Item $vendorFolder -Recurse -Force -ErrorAction SilentlyContinue
+    Record 'nestedStartFolderApp' ($nestedShown -and $nestedLaunched) "shown=$nestedShown launched=$nestedLaunched"
+} catch {
+    Record 'nestedStartFolderApp' $false "ERROR: $_"
+}
+
 # ---- the Control Panel page itself ----------------------------------------------
 try {
     $page = Start-Process $toolExe -ArgumentList '--settings' -PassThru
