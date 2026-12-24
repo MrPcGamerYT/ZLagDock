@@ -1257,6 +1257,7 @@ namespace ZLag
                 catch (Exception) { }
             }
             if (host != null && host.ClickSystemButton(guid, right)) { return; }
+            if (host != null && host.ClickAccessibleButton(guid, right)) { return; }
             if (!right && item.Kind == "vol" && Environment.OSVersion.Version.Build >= 22000)
             {
                 // Windows 11's volume surface is Quick Settings, which
