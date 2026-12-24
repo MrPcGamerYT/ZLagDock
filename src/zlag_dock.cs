@@ -548,7 +548,10 @@ namespace ZLag
         private void Draw()
         {
             int icon = S(40), gap = S(12), pad = S(12), height = S(62), lift = S(14), clockWidth = S(78);
-            int small = S(20), smallGap = S(8), statusWidth = showStatus ? S(46) : 0;
+            // Tray icons are 16px by nature, so they are drawn a little
+            // smaller than app icons -- but only a little: at 20 units they
+            // looked lost and uneven next to the 40-unit app icons.
+            int small = S(26), smallGap = S(8), statusWidth = showStatus ? S(46) : 0;
             List<TrayIcon> trayIcons = host != null && showTray ? host.Visible() : new List<TrayIcon>();
             int trayWidth = trayIcons.Count * (small + smallGap);
             dockWidth = pad * 2 + (apps.Count + 1) * (icon + gap) + S(14) + trayWidth + statusWidth + smallGap
