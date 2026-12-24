@@ -339,22 +339,38 @@ try {
     Record 'taskbarHiddenDuringRestart' $false "ERROR: $_"
 }
 
-for ($i = 0; $i -lt 30 -and -not (Get-Spot 'tray' 'ZLagTestApp'); $i++) { Start-Sleep -Seconds 1 }
+for ($i = 0; $i -lt 30 -and -not (Get-Spot 'traybutton'); $i++) { Start-Sleep -Seconds 1 }
 (New-Object -ComObject Shell.Application).MinimizeAll()
 Start-Sleep -Seconds 3
 Save-Screen 'desktop'
 
-# ---- tray icons show in one small row in the dock, clicks work --------------
-# All tray icons are always visible in a single small row (no overflow
-# arrow); their clicks and right-clicks are the apps' own (forwarded to the
-# owning app, never custom dock menus).
-$spot = Get-Spot 'tray' 'ZLagTestApp'
+# ---- tray icons gather behind ^; the overflow panel icons work --------------
+# Windows 11 style: one small ^ button in the dock; clicking it opens the
+# overflow panel above the dock with every tray icon in a big slot. Those
+# icons are the apps' own -- clicks forward to the owning app, and the panel
+# writes its slots to its own test file at screen coordinates.
+$overflowFile = Join-Path $env:TEMP 'zlagdock-tray.txt'
+function Find-OverflowSpot {
+    if (-not (Test-Path $overflowFile)) { return $null }
+    foreach ($line in Get-Content $overflowFile) {
+        $parts = $line -split '\|'
+        if ($parts.Count -ge 4 -and $parts[0] -eq 'tray' -and $parts[3] -eq 'ZLagTestApp') { return @([int]$parts[1], [int]$parts[2]) }
+    }
+    return $null
+}
+Set-Content $overflowFile ''
+$chevron = Get-Spot 'traybutton'
+$chevronSeen = [bool]$chevron
+if ($chevron) { [ZT]::Click($chevron[0], $chevron[1]); Start-Sleep -Seconds 2 }
+$spot = Find-OverflowSpot
 $trayInDock = [bool]$spot
-if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
-Record 'trayIconInDock' ($trayInDock -and (Test-Path $clickFile)) "inDock=$trayInDock clickFile=$(Test-Path $clickFile)"
 Save-Screen 'trayicon'
+if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
+Record 'trayIconInDock' ($chevronSeen -and $trayInDock -and (Test-Path $clickFile)) "chevron=$chevronSeen inDock=$trayInDock clickFile=$(Test-Path $clickFile)"
 
 # ---- tray right-clicks are forwarded too (the app's own context menu) --------
+$spot = Find-OverflowSpot
+if (-not $spot -and $chevron) { [ZT]::Click($chevron[0], $chevron[1]); Start-Sleep -Seconds 2; $spot = Find-OverflowSpot }
 if ($spot) { Remove-Item $clickFile -ErrorAction SilentlyContinue; [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
 $rightText = ''
 if (Test-Path $clickFile) { $rightText = Get-Content $clickFile -Raw }
@@ -368,9 +384,10 @@ Record 'trayRightClickForwards' ($rightText -match 'Right') "rightClick=$($right
 # prove nothing (a Wi-Fi name, a percentage, empty), so the layout also
 # records each icon's GUID and the check matches on GUID as well as words.
 $shellTrayLines = @()
-if (Test-Path $layout) {
-    $shellTrayLines = @((Get-Content $layout) | Where-Object { $_ -like 'tray|*' -and $_ -match '(?i)network|wi-fi|wireless|ethernet|volume|speakers|headphones|battery|7820ae73|7820ae74|7820ae75' })
-}
+$scanLines = @()
+if (Test-Path $layout) { $scanLines += @((Get-Content $layout) | Where-Object { $_ -like 'tray|*' }) }
+if (Test-Path $overflowFile) { $scanLines += @((Get-Content $overflowFile) | Where-Object { $_ -like 'tray|*' }) }
+$shellTrayLines = @($scanLines | Where-Object { $_ -match '(?i)network|wi-fi|wireless|ethernet|volume|speakers|headphones|battery|7820ae73|7820ae74|7820ae75' })
 Record 'trayNoShellDuplicates' ($shellTrayLines.Count -eq 0) "shellTrayLines=$($shellTrayLines.Count) $($shellTrayLines -join '; ')"
 
 # ---- Windows taskbar totally hidden, even at the bottom edge ------------------

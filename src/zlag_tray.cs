@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Windows.Forms;
 
 namespace ZLag
 {
@@ -245,6 +246,233 @@ namespace ZLag
             DestroyWindow(window);
             window = IntPtr.Zero;
             Announce();   // apps go back to Explorer's tray directly
+        }
+    }
+
+    // Windows 11 overflow: every tray icon gathered behind the dock's ^
+    // button. Clicking ^ opens this panel just above the dock, anchored
+    // at the bottom and growing upward, with the icons in big slots --
+    // their clicks and right-clicks are the owning apps' own, forwarded
+    // exactly like the stock tray (Discord's real Exit menu and all),
+    // never custom dock menus. With more than ten icons the panel shows
+    // the first ten plus "..."; hovering "..." shifts it to the start
+    // and shows every icon.
+    internal sealed class TrayOverflow : Form
+    {
+        private sealed class Spot
+        {
+            public Rectangle Area;
+            public bool More;
+            public TrayIcon Icon;
+        }
+
+        private const int MaxShown = 10;
+        private readonly TrayHost host;
+        private readonly float scale;
+        private readonly List<TrayIcon> icons = new List<TrayIcon>();
+        private readonly List<Spot> spots = new List<Spot>();
+        private readonly Timer hideTimer = new Timer();
+        private readonly Timer growTimer = new Timer();
+        private readonly string testFile = Path.Combine(Path.GetTempPath(), "zlagdock-tray.txt");
+        private bool expanded;
+        private int hover = -1;
+        private float grow;
+        private Point anchor;          // screen point the panel's bottom-centre sits at
+        private Size fullSize;
+
+        public TrayOverflow(TrayHost host, float scale)
+        {
+            this.host = host;
+            this.scale = scale;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            DoubleBuffered = true;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Color.FromArgb(20, 12, 50);
+            hideTimer.Interval = 300;
+            hideTimer.Tick += delegate { hideTimer.Stop(); Hide(); };
+            growTimer.Interval = 16;
+            growTimer.Tick += GrowTick;
+        }
+
+        private int S(int value) { return (int)Math.Round(value * scale); }
+
+        protected override CreateParams CreateParams
+        {
+            get { CreateParams p = base.CreateParams; p.ExStyle |= 0x80 | 0x08000000; return p; }
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            if (!Visible) { growTimer.Stop(); hideTimer.Stop(); }
+            base.OnVisibleChanged(e);
+        }
+
+        public void Toggle(Point centre, int dockTop)
+        {
+            if (Visible) { Hide(); return; }
+            anchor = new Point(centre.X, dockTop - S(6));
+            expanded = false;
+            hover = -1;
+            grow = 0f;
+            RefreshIcons();
+            if (icons.Count == 0) { return; }
+            Place();
+            Show();
+            growTimer.Start();
+        }
+
+        public void RefreshIcons()
+        {
+            icons.Clear();
+            icons.AddRange(host.Visible());
+            if (icons.Count == 0) { Hide(); return; }
+            Layout();
+            if (Visible) { Place(); Invalidate(); }
+        }
+
+        private void Layout()
+        {
+            spots.Clear();
+            int slot = S(36), pad = S(10);
+            List<TrayIcon> shown = expanded || icons.Count <= MaxShown ? icons : icons.GetRange(0, MaxShown);
+            bool more = icons.Count > MaxShown;
+            int count = shown.Count + (more ? 1 : 0);
+            int cols = Math.Min(MaxShown + 1, Math.Max(1, count));
+            int rows = Math.Max(1, (count + MaxShown) / (MaxShown + 1));
+            int index = 0;
+            if (expanded && more) { AddSpot(index++, true, null, cols, slot, pad); }
+            foreach (TrayIcon icon in shown) { AddSpot(index++, false, icon, cols, slot, pad); }
+            if (more && !expanded) { AddSpot(index++, true, null, cols, slot, pad); }
+            fullSize = new Size(pad * 2 + cols * slot, pad * 2 + rows * slot);
+        }
+
+        private void AddSpot(int index, bool more, TrayIcon icon, int cols, int slot, int pad)
+        {
+            Spot spot = new Spot();
+            spot.More = more;
+            spot.Icon = icon;
+            spot.Area = new Rectangle(pad + (index % cols) * slot, pad + (index / cols) * slot, slot, slot);
+            spots.Add(spot);
+        }
+
+        private void Place()
+        {
+            Rectangle area = Screen.PrimaryScreen.WorkingArea;
+            int x = anchor.X - fullSize.Width / 2;
+            x = Math.Max(area.Left + S(4), Math.Min(x, Math.Max(area.Left + S(4), area.Right - fullSize.Width - S(4))));
+            int h = Math.Max(1, (int)(fullSize.Height * grow));
+            Size = new Size(fullSize.Width, h);
+            Location = new Point(x, anchor.Y - h);
+            float radius = Math.Min(12 * scale, Height / 2f);
+            using (System.Drawing.Drawing2D.GraphicsPath path = Look.Round(new RectangleF(0, 0, Width, Height), radius)) { Region = new Region(path); }
+        }
+
+        private void GrowTick(object sender, EventArgs e)
+        {
+            if (!Visible) { growTimer.Stop(); return; }
+            grow = Math.Min(1f, grow + 0.25f);
+            Place();
+            Invalidate();
+            if (grow >= 1f) { growTimer.Stop(); }
+        }
+
+        private int SpotAt(Point point)
+        {
+            if (grow < 1f) { return -1; }
+            return spots.FindIndex(delegate(Spot s) { return s.Area.Contains(point); });
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            int at = SpotAt(e.Location);
+            if (at != hover)
+            {
+                hover = at;
+                // Hovering "..." shifts it to the start and shows every
+                // icon; hovering it there gathers them back.
+                if (at >= 0 && spots[at].More) { expanded = !expanded; Layout(); Place(); }
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hideTimer.Stop(); base.OnMouseEnter(e); }
+
+        protected override void OnMouseLeave(EventArgs e) { hideTimer.Start(); base.OnMouseLeave(e); }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            int at = SpotAt(e.Location);
+            if (at < 0) { Hide(); return; }
+            Spot spot = spots[at];
+            if (spot.More)
+            {
+                expanded = !expanded;
+                Layout();
+                Place();
+                Invalidate();
+                return;
+            }
+            TrayIcon icon = spot.Icon;
+            Hide();
+            if (icon != null) { host.Click(icon, e.Button == MouseButtons.Right, Cursor.Position); }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            using (Pen edge = new Pen(Color.FromArgb(0, 183, 255), 1.4f * scale)) { g.DrawRectangle(edge, 1, 1, Width - 3, Height - 3); }
+            // While growing, the panel's bottom part is visible first: the
+            // icons rise from the dock instead of dropping from the top.
+            int offsetY = fullSize.Height - Height;
+            using (StringFormat middle = new StringFormat())
+            {
+                middle.Alignment = StringAlignment.Center;
+                middle.LineAlignment = StringAlignment.Center;
+                for (int i = 0; i < spots.Count; i++)
+                {
+                    Spot spot = spots[i];
+                    Rectangle area = new Rectangle(spot.Area.X, spot.Area.Y - offsetY, spot.Area.Width, spot.Area.Height);
+                    bool hot = i == hover;
+                    if (spot.More)
+                    {
+                        using (Font font = new Font("Segoe UI Semibold", 14f * scale)) { g.DrawString("...", font, hot ? Brushes.White : Brushes.Gainsboro, area, middle); }
+                    }
+                    else if (spot.Icon != null && spot.Icon.Image != null)
+                    {
+                        Rectangle draw = new Rectangle(area.X + (area.Width - S(28)) / 2, area.Y + (area.Height - S(28)) / 2, S(28), S(28));
+                        if (hot) { draw = Rectangle.Inflate(draw, S(3), S(3)); }
+                        g.DrawImage(spot.Icon.Image, draw);
+                    }
+                }
+            }
+            WriteTest();
+        }
+
+        // For the automated test only: written when the test has created the file.
+        private void WriteTest()
+        {
+            if (!File.Exists(testFile)) { return; }
+            StringBuilder lines = new StringBuilder();
+            foreach (Spot spot in spots)
+            {
+                string name = spot.More ? "" : spot.Icon.Tip + (spot.Icon.Guid != Guid.Empty ? " guid=" + spot.Icon.Guid : "");
+                lines.AppendLine((spot.More ? "more" : "tray") + "|" + (Location.X + spot.Area.X + spot.Area.Width / 2) + "|" + (Location.Y + spot.Area.Y + spot.Area.Height / 2) + "|" + name);
+            }
+            try { File.WriteAllText(testFile, lines.ToString()); }
+            catch (IOException) { }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { hideTimer.Dispose(); growTimer.Dispose(); }
+            base.Dispose(disposing);
         }
     }
 }
