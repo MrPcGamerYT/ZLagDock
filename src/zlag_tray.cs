@@ -290,11 +290,40 @@ namespace ZLag
             catch (Exception) { }
         }
 
+        private static string FlyoutForeground()
+        {
+            try { return Native.ClassOf(Native.GetForegroundWindow()); }
+            catch (Exception) { return "?"; }
+        }
+
+        private static bool FlyoutVisible()
+        {
+            Thread.Sleep(350);
+            string fg = FlyoutForeground();
+            return fg == "Windows.UI.Core.CoreWindow" || fg == "ControlCenterWindow";
+        }
+
         private static void EnsureTaskbarVisible(IntPtr tray, string which)
         {
             try
             {
-                if (TrayFullyShown(tray)) { return; }
+                if (TrayFullyShown(tray))
+                {
+                    // Hovering the tray cluster also nudges the
+                    // Windows 11 island to realize its content (its
+                    // UIA tree is empty until then in CI).
+                    try
+                    {
+                        var boundsShown = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                        System.Drawing.Point cursorShown = System.Windows.Forms.Cursor.Position;
+                        savedCursorX = cursorShown.X; savedCursorY = cursorShown.Y; savedCursor = true;
+                        SetCursorPos(boundsShown.Right - 180, boundsShown.Bottom - 24);
+                        Thread.Sleep(150);
+                        SetCursorPos(cursorShown.X, cursorShown.Y);
+                    }
+                    catch (Exception) { }
+                    return;
+                }
                 int before = AppBarState(tray);
                 Native.AppBarData data = new Native.AppBarData();
                 data.Size = Marshal.SizeOf(typeof(Native.AppBarData));
@@ -807,9 +836,13 @@ namespace ZLag
             {
                 System.Drawing.Point cursor = System.Windows.Forms.Cursor.Position;
                 if (!SetCursorPos(x, y)) { return false; }
+                Thread.Sleep(120);
+                SetCursorPos(x + 3, y - 2);
+                Thread.Sleep(60);
+                SetCursorPos(x, y);
                 Thread.Sleep(80);
                 mouse_event(right ? 0x0008u : 0x0002u, 0, 0, 0, IntPtr.Zero);   // LEFTDOWN / RIGHTDOWN
-                Thread.Sleep(60);
+                Thread.Sleep(90);
                 mouse_event(right ? 0x0010u : 0x0004u, 0, 0, 0, IntPtr.Zero);   // LEFTUP / RIGHTUP
                 Thread.Sleep(60);
                 SetCursorPos(cursor.X, cursor.Y);
@@ -932,16 +965,21 @@ namespace ZLag
                     }
                     LogTray(hitInfo);
                     if (!TrayFullyShown(trayWnd)) { EnsureTaskbarVisible(trayWnd, which); }
+                    // Try each delivery and verify by the foreground: a
+                    // delivery that opened nothing must not stop the
+                    // chain (the GUID callback further down still gets
+                    // its chance), and a verified flyout must not be
+                    // toggled shut by a second delivery.
                     if (hit.Var is int && hit.HasRect && RealClick(hit.X + hit.W / 2, hit.Y + hit.H / 2, false))
                     {
-                        LogTray(which + ": acc real click name='" + hit.Name + "'");
-                        return true;
+                        LogTray(which + ": acc real click name='" + hit.Name + "' fg=" + FlyoutForeground());
+                        if (FlyoutVisible()) { return true; }
                     }
                     try
                     {
                         hit.Acc.accDoDefaultAction(hit.Var);
-                        LogTray(which + ": accDoDefault ok name='" + hit.Name + "'");
-                        return true;
+                        LogTray(which + ": accDoDefault ok name='" + hit.Name + "' fg=" + FlyoutForeground());
+                        if (FlyoutVisible()) { return true; }
                     }
                     catch (Exception e)
                     {
@@ -949,8 +987,9 @@ namespace ZLag
                     }
                     if (hit.HasRect && PostButtonClick(hwnd, hit.X + hit.W / 2, hit.Y + hit.H / 2, false))
                     {
-                        LogTray(which + ": acc fallback click posted name='" + hit.Name + "'");
-                        return true;
+                        Thread.Sleep(350);
+                        LogTray(which + ": acc posted click name='" + hit.Name + "' fg=" + FlyoutForeground());
+                        if (FlyoutVisible()) { return true; }
                     }
                 }
                 return false;

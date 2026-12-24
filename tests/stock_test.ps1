@@ -335,6 +335,11 @@ foreach ($svc in 'AudioEndpointBuilder', 'Audiosrv') {
     try { $s = Get-Service $svc -ErrorAction Stop; if ($s.Status -ne 'Running') { Start-Service $svc -ErrorAction SilentlyContinue } } catch { }
 }
 Start-Sleep -Seconds 2
+try {
+    $endpoints = @(Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FriendlyName)=$($_.Status)" }) -join '; '
+    $audioDevs = @(Get-PnpDevice -Class Media -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FriendlyName)=$($_.Status)" }) -join '; '
+    Write-Host ("::notice title=audioDevices::endpoints=[$endpoints] media=[$audioDevs]")
+} catch { }
 
 # Dock layout spots (the dock writes them once the test creates the file).
 $layout = Join-Path $env:TEMP 'zlagdock-layout.txt'
