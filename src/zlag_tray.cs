@@ -268,7 +268,8 @@ namespace ZLag
                 List<AutomationElement> buttons = new List<AutomationElement>();
                 AutomationElement chosen = null;
                 int tries = 0;
-                while (chosen == null && tries < 12)
+                DateTime searchStart = DateTime.Now;
+                while (chosen == null && tries < 12 && DateTime.Now - searchStart < TimeSpan.FromSeconds(3))
                 {
                     tries++;
                     try

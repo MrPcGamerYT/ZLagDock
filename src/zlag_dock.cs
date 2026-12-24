@@ -371,6 +371,7 @@ namespace ZLag
         private TrayHost host;
         private DateTime holdTaskbarUntil;   // keep the stock taskbar up while its flyout/menu is open
         private DateTime holdTaskbarSince;
+        private bool holdSawFlyout;
         private Notifications notifications;
         private StartMenu start;         // Windows 10 only
         private WinKeyHook winKey;
@@ -1247,10 +1248,16 @@ namespace ZLag
             // tray callback (ClickByGuid) is only a fallback for odd
             // shells, the networks URI for a missing button, and the
             // dock panel the last resort when nothing could be reached.
+            // Hold the stock taskbar up for the whole attempt: the
+            // button search needs it shown (a hidden taskbar exposes
+            // no buttons), and its flyout/menu is anchored to it. The
+            // edge watcher releases the hold once the flyout has been
+            // seen and dismissed again.
+            holdTaskbarUntil = DateTime.Now.AddSeconds(8);
+            holdTaskbarSince = DateTime.Now;
+            holdSawFlyout = false;
             if (host != null && host.ClickSystemButton(guid, right))
             {
-                holdTaskbarUntil = DateTime.Now.AddSeconds(6);
-                holdTaskbarSince = DateTime.Now;
                 return;
             }
             if (!right && item.Kind == "net")
@@ -1356,14 +1363,19 @@ namespace ZLag
                 if (DateTime.Now >= holdTaskbarUntil) { Taskbar.Hide(); }
                 else if (holdTaskbarSince != DateTime.MinValue && DateTime.Now - holdTaskbarSince > TimeSpan.FromMilliseconds(800))
                 {
-                    // The flyout/menu is gone again (foreground left it):
-                    // let the watcher hide the taskbar right away instead
-                    // of at holdTaskbarUntil.
+                    // Once a flyout/menu has been seen, release the hold
+                    // as soon as the foreground leaves it again, instead
+                    // of waiting for holdTaskbarUntil. (Before any flyout
+                    // was seen the hold must stay: the button search
+                    // itself needs the taskbar shown.)
                     string fg = Native.ClassOf(Native.GetForegroundWindow());
-                    if (fg != "Windows.UI.Core.CoreWindow" && fg != "ControlCenterWindow" && fg != "#32768")
+                    bool flyout = fg == "Windows.UI.Core.CoreWindow" || fg == "ControlCenterWindow" || fg == "#32768";
+                    if (flyout) { holdSawFlyout = true; }
+                    else if (holdSawFlyout)
                     {
                         holdTaskbarUntil = DateTime.MinValue;
                         holdTaskbarSince = DateTime.MinValue;
+                        holdSawFlyout = false;
                         Taskbar.Hide();
                     }
                 }
