@@ -426,6 +426,12 @@ namespace ZLag
                             AutomationElementCollection matches = viaHandle.FindAll(
                                 TreeScope.Descendants,
                                 Condition.TrueCondition);
+                            if (tries == 1)
+                            {
+                                List<AutomationElement> fhButtons = new List<AutomationElement>();
+                                foreach (AutomationElement fb in matches) { fhButtons.Add(fb); }
+                                LogTray(which + ": uia fh n=" + matches.Count + " (" + ButtonNames(fhButtons) + ")");
+                            }
                             foreach (AutomationElement button in matches)
                             {
                                 if (!AlreadyHave(buttons, button)) { buttons.Add(button); }
@@ -487,7 +493,23 @@ namespace ZLag
                             AutomationElementCollection all = AutomationElement.RootElement.FindAll(
                                 TreeScope.Descendants,
                                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
-                            if (tries == 1) { LogTray(which + ": uia host buttons=" + all.Count); }
+                            if (tries == 1)
+                            {
+                                string hostDiag = which + ": uia host buttons=" + all.Count;
+                                int shownCount = 0;
+                                foreach (AutomationElement el in all)
+                                {
+                                    if (shownCount++ >= 14) { break; }
+                                    try
+                                    {
+                                        var hr2 = el.Current.BoundingRectangle;
+                                        hostDiag += " ['" + (el.Current.Name ?? "") + "' " + (int)hr2.Width + "x" + (int)hr2.Height + "@" + (int)hr2.Left + "," + (int)hr2.Top + "]";
+                                    }
+                                    catch (Exception) { hostDiag += " [err]"; }
+                                    if (hostDiag.Length > 430) { break; }
+                                }
+                                LogTray(hostDiag);
+                            }
                             foreach (AutomationElement el in all)
                             {
                                 try
@@ -773,6 +795,29 @@ namespace ZLag
             }
         }
 
+        [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, IntPtr extraInfo);
+
+        // A genuine input click at a point (cursor saved/restored).
+        // Synthetic posted messages and accDoDefaultAction both fail
+        // to activate Explorer's tray buttons in CI even with the bar
+        // shown and the rect exact, while real cursor input works.
+        private static bool RealClick(int x, int y, bool right)
+        {
+            try
+            {
+                System.Drawing.Point cursor = System.Windows.Forms.Cursor.Position;
+                if (!SetCursorPos(x, y)) { return false; }
+                Thread.Sleep(80);
+                mouse_event(right ? 0x0008u : 0x0002u, 0, 0, 0, IntPtr.Zero);   // LEFTDOWN / RIGHTDOWN
+                Thread.Sleep(60);
+                mouse_event(right ? 0x0010u : 0x0004u, 0, 0, 0, IntPtr.Zero);   // LEFTUP / RIGHTUP
+                Thread.Sleep(60);
+                SetCursorPos(cursor.X, cursor.Y);
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+
         private static bool PostButtonClick(IntPtr fallbackWindow, int cx, int cy, bool right)
         {
             try
@@ -866,6 +911,11 @@ namespace ZLag
                     if (hit == null) { continue; }
                     if (right)
                     {
+                        if (hit.HasRect && RealClick(hit.X + hit.W / 2, hit.Y + hit.H / 2, true))
+                        {
+                            LogTray(which + ": acc right-click real name='" + hit.Name + "'");
+                            return true;
+                        }
                         if (hit.HasRect && PostButtonClick(hwnd, hit.X + hit.W / 2, hit.Y + hit.H / 2, true))
                         {
                             LogTray(which + ": acc right-click posted name='" + hit.Name + "'");
@@ -881,6 +931,11 @@ namespace ZLag
                         hitInfo += " atPoint=" + (atPoint == IntPtr.Zero ? "-" : AccWindowClass(atPoint));
                     }
                     LogTray(hitInfo);
+                    if (hit.Var is int && hit.HasRect && RealClick(hit.X + hit.W / 2, hit.Y + hit.H / 2, false))
+                    {
+                        LogTray(which + ": acc real click name='" + hit.Name + "'");
+                        return true;
+                    }
                     try
                     {
                         hit.Acc.accDoDefaultAction(hit.Var);
