@@ -328,6 +328,14 @@ Record 'versionStamped' (-not [string]::IsNullOrWhiteSpace($stamped) -and $stamp
 
 if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe; Start-Sleep -Seconds 12 }
 
+# The stock speaker button only opens its flyout when the audio stack
+# runs; Server images leave it stopped (its icon then reads "The Audio
+# Service is not running"). Start it the way a desktop SKU would.
+foreach ($svc in 'AudioEndpointBuilder', 'Audiosrv') {
+    try { $s = Get-Service $svc -ErrorAction Stop; if ($s.Status -ne 'Running') { Start-Service $svc -ErrorAction SilentlyContinue } } catch { }
+}
+Start-Sleep -Seconds 2
+
 # Dock layout spots (the dock writes them once the test creates the file).
 $layout = Join-Path $env:TEMP 'zlagdock-layout.txt'
 Set-Content $layout ''

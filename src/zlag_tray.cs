@@ -248,6 +248,26 @@ namespace ZLag
             return false;
         }
 
+        // Windows 11 keeps its taskbar buttons inside a XAML island
+        // (a CoreWindow / XamlExplorerHostIslandWindow descendant of the
+        // taskbar). Their UI Automation tree hangs off that window's
+        // element, not off Shell_TrayWnd's, so collect those handles.
+        private static List<IntPtr> IslandWindows(IntPtr tray)
+        {
+            List<IntPtr> islands = new List<IntPtr>();
+            EnumChildWindows(tray, delegate(IntPtr h, IntPtr l)
+            {
+                string cls = AccWindowClass(h);
+                if (cls.IndexOf("Xaml", StringComparison.OrdinalIgnoreCase) >= 0
+                    || cls == "Windows.UI.Core.CoreWindow")
+                {
+                    islands.Add(h);
+                }
+                return true;
+            }, IntPtr.Zero);
+            return islands;
+        }
+
         public bool ClickSystemButton(Guid guid, bool right)
         {
             bool network = guid == NetworkGuid;
@@ -307,6 +327,24 @@ namespace ZLag
                             }
                         }
                         catch (Exception) { }
+                        chosen = PickSystemButton(buttons, network);
+                    }
+                    if (chosen == null)
+                    {
+                        foreach (IntPtr island in IslandWindows(tray))
+                        {
+                            try
+                            {
+                                AutomationElement islandElement = AutomationElement.FromHandle(island);
+                                AutomationElementCollection islandMatches = islandElement.FindAll(
+                                    TreeScope.Descendants, Condition.TrueCondition);
+                                foreach (AutomationElement button in islandMatches)
+                                {
+                                    if (!AlreadyHave(buttons, button)) { buttons.Add(button); }
+                                }
+                            }
+                            catch (Exception) { }
+                        }
                         chosen = PickSystemButton(buttons, network);
                     }
                     if (chosen == null)
@@ -684,6 +722,14 @@ namespace ZLag
                             return true;
                         }
                         continue;
+                    }
+                    LogTray(which + ": acc hit rect=" + (hit.HasRect ? (hit.W + "x" + hit.H + "@" + hit.X + "," + hit.Y) : "none") + " simple=" + (hit.Var is int));
+                    if (hit.Var is int && hit.HasRect && PostButtonClick(hwnd, hit.X + hit.W / 2, hit.Y + hit.H / 2, false))
+                    {
+                        // Classic toolbar buttons (Windows 10 SysPager)
+                        // respond to a genuine mouse click at their rect.
+                        LogTray(which + ": acc posted click name='" + hit.Name + "'");
+                        return true;
                     }
                     try
                     {
