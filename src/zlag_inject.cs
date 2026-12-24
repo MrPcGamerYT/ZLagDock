@@ -41,11 +41,17 @@ internal static class Injector
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi)] private static extern IntPtr GetProcAddress(IntPtr mod, string name);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi)] private static extern IntPtr GetModuleHandle(string name);
 
-    private static readonly Guid ClsidClrRuntimeHost = new Guid("90F1A06C-7712-476D-A102-3356D0F668F3");
-    private static readonly Guid IidIClrRuntimeHost = new Guid("CB2F6723-AB3A-11D2-9C40-00C04FA30A3E");
-    private static readonly Guid ClsidClrMetaHost = new Guid("917790E6-97B8-4D12-87B9-35B09A39A39F");
-    private static readonly Guid IidIClrMetaHost = new Guid("D332DB9E-802A-4C2A-B28C-2AED2B8C6C3B");
-    private static readonly Guid IidClrRuntimeInfo = new Guid("BD39D1D2-BA2F-486A-89B0-77B148837814");
+    // GUIDs per the CoreCLR IDL headers (dotnet/runtime src/coreclr/inc),
+    // forked from the Framework SDK mscoree.h/metahost.h. The host
+    // CLSID/IID pair and the ExecuteInDefaultAppDomain vtable offset are
+    // set by ProbeHostingGuids() below (two variants circulate in print);
+    // the defaults are the most commonly published combination.
+    private static Guid ClsidClrRuntimeHost = new Guid("90F1A06C-7712-476D-A102-3356D0F668F3");
+    private static Guid IidIClrRuntimeHost = new Guid("CB2F6723-AB3A-11D2-9C40-00C04FA30A3E");
+    private static byte StubExecuteOffset = 0x38;
+    private static readonly Guid ClsidClrMetaHost = new Guid("9280188D-0E8E-4867-B30C-7FA83884E8DE");
+    private static readonly Guid IidIClrMetaHost = new Guid("D332DB9E-B9B3-4125-8207-A14884F53216");
+    private static readonly Guid IidClrRuntimeInfo = new Guid("BD39D1D2-BA2F-486A-89B0-B4B0CB466891");
     private const string RuntimeVersion = "v4.0.30319";
 
     private static void Log(string text)
@@ -222,7 +228,7 @@ internal static class Injector
         EmitImm64(code, 0x48, 0xB9, metaPtrAddr);                           // mov rcx,&meta
         Emit(code, 0x48, 0x8B, 0x09);                                       // mov rcx,[rcx]
         Emit(code, 0x48, 0x8B, 0x01);                                       // mov rax,[rcx]
-        Emit(code, 0x48, 0x8B, 0x40, 0x28);                                 // mov rax,[rax+28h] (GetRuntime)
+        Emit(code, 0x48, 0x8B, 0x40, 0x18);                                 // mov rax,[rax+18h] (GetRuntime)
         EmitImm64(code, 0x48, 0xBA, versionAddr);                           // mov rdx, version
         EmitImm64(code, 0x49, 0xB8, iidRuntimeInfoAddr);                    // mov r8, &IID_RuntimeInfo
         EmitImm64(code, 0x49, 0xB9, runtimeInfoPtrAddr);                    // mov r9, &runtimeInfo
@@ -234,7 +240,7 @@ internal static class Injector
         EmitImm64(code, 0x48, 0xB9, runtimeInfoPtrAddr);                    // mov rcx,&runtimeInfo
         Emit(code, 0x48, 0x8B, 0x09);                                       // mov rcx,[rcx]
         Emit(code, 0x48, 0x8B, 0x01);                                       // mov rax,[rcx]
-        Emit(code, 0x48, 0x8B, 0x40, 0x60);                                 // mov rax,[rax+60h] (GetInterface)
+        Emit(code, 0x48, 0x8B, 0x40, 0x48);                                 // mov rax,[rax+48h] (GetInterface)
         EmitImm64(code, 0x48, 0xBA, clsidAddr);                             // mov rdx, CLSID_RH
         EmitImm64(code, 0x49, 0xB8, iidAddr);                               // mov r8, IID_RH
         EmitImm64(code, 0x49, 0xB9, hostPtrAddr);                           // mov r9, &host
@@ -254,7 +260,7 @@ internal static class Injector
         EmitImm64(code, 0x48, 0xB9, hostPtrAddr);                           // mov rcx,&host
         Emit(code, 0x48, 0x8B, 0x09);                                       // mov rcx,[rcx]
         Emit(code, 0x48, 0x8B, 0x01);                                       // mov rax,[rcx]
-        Emit(code, 0x48, 0x8B, 0x40, 0x38);                                 // mov rax,[rax+38h] (ExecuteInDefaultAppDomain)
+        Emit(code, 0x48, 0x8B, 0x40, StubExecuteOffset);                    // mov rax,[rax+execOffset] (ExecuteInDefaultAppDomain)
         EmitImm64(code, 0x48, 0xBA, asmAddr);                               // mov rdx, assemblyPath
         EmitImm64(code, 0x49, 0xB8, typeAddr);                              // mov r8, typeName
         EmitImm64(code, 0x49, 0xB9, methAddr);                              // mov r9, methodName
@@ -284,6 +290,81 @@ internal static class Injector
         Array.Copy(System.Text.Encoding.Unicode.GetBytes(methodName + "\0"), 0, image, (int)(methAddr - baseAddr), (methodName.Length + 1) * 2);
         Array.Copy(System.Text.Encoding.Unicode.GetBytes(argument + "\0"), 0, image, (int)(argAddr - baseAddr), (argument.Length + 1) * 2);
         return image;
+    }
+
+    [DllImport("mscoree.dll", PreserveSig = true)]
+    private static extern int CLRCreateInstance(ref Guid clsid, ref Guid riid, out IntPtr ppv);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int GetRuntimeDelegate(IntPtr self, [MarshalAs(UnmanagedType.LPWStr)] string version, ref Guid riid, out IntPtr ppv);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int GetInterfaceDelegate(IntPtr self, ref Guid clsid, ref Guid riid, out IntPtr ppv);
+
+    // Ask the real shim (in this process; MetaHost works whether or not
+    // a CLR is already loaded) which host CLSID/IID combination its
+    // GetInterface accepts, and bake the winner into the stub.
+    private static void ProbeHostingGuids()
+    {
+        try
+        {
+            Guid clsidMeta = ClsidClrMetaHost;
+            Guid iidMeta = IidIClrMetaHost;
+            Guid iidInfo = IidClrRuntimeInfo;
+            IntPtr meta;
+            int hr = CLRCreateInstance(ref clsidMeta, ref iidMeta, out meta);
+            Log("probe MetaHost create hr 0x" + hr.ToString("X8"));
+            if (hr < 0 || meta == IntPtr.Zero) { return; }
+            IntPtr info = IntPtr.Zero;
+            try
+            {
+                IntPtr vtbl = Marshal.ReadIntPtr(meta, 0);
+                GetRuntimeDelegate getRuntime = (GetRuntimeDelegate)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(vtbl, 0x18), typeof(GetRuntimeDelegate));
+                hr = getRuntime(meta, RuntimeVersion, ref iidInfo, out info);
+                Log("probe GetRuntime hr 0x" + hr.ToString("X8"));
+                if (hr < 0 || info == IntPtr.Zero) { return; }
+                IntPtr infoVtbl = Marshal.ReadIntPtr(info, 0);
+                GetInterfaceDelegate getInterface = (GetInterfaceDelegate)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(infoVtbl, 0x48), typeof(GetInterfaceDelegate));
+                Guid[] clsids = new Guid[]
+                {
+                    new Guid("90F1A06C-7712-476D-A102-3356D0F668F3"),
+                    new Guid("90F1A06E-7712-4762-86B5-7A5EBA6BDB02")
+                };
+                Guid[] iids = new Guid[]
+                {
+                    new Guid("90F1A06C-7712-4762-86B5-7A5EBA6BDB02"),
+                    new Guid("CB2F6723-AB3A-11D2-9C40-00C04FA30A3E")
+                };
+                byte[] execOffsets = new byte[] { 0x58, 0x38 };
+                for (int c = 0; c < clsids.Length; c++)
+                {
+                    for (int i = 0; i < iids.Length; i++)
+                    {
+                        IntPtr host;
+                        Guid clsidCopy = clsids[c];
+                        Guid iidCopy = iids[i];
+                        int hr2 = getInterface(info, ref clsidCopy, ref iidCopy, out host);
+                        Log("probe GetInterface clsid" + c + " iid" + i + " hr 0x" + hr2.ToString("X8"));
+                        if (hr2 >= 0 && host != IntPtr.Zero)
+                        {
+                            ClsidClrRuntimeHost = clsids[c];
+                            IidIClrRuntimeHost = iids[i];
+                            StubExecuteOffset = execOffsets[i];
+                            Log("probe winner clsid" + c + " iid" + i + " execOffset 0x" + StubExecuteOffset.ToString("X2"));
+                            Marshal.Release(host);
+                            return;
+                        }
+                    }
+                }
+                Log("probe no GetInterface combination accepted");
+            }
+            finally
+            {
+                if (info != IntPtr.Zero) { Marshal.Release(info); }
+                Marshal.Release(meta);
+            }
+        }
+        catch (Exception e) { Log("probe err " + e.Message); }
     }
 
     private static int Main(string[] args)
@@ -348,6 +429,7 @@ internal static class Injector
             IntPtr localExecClr = localClr != IntPtr.Zero ? GetProcAddress(localClr, "ExecuteInDefaultAppDomain") : IntPtr.Zero;
             Log("mscoreeExec=" + (localExec != IntPtr.Zero) + " clrExec=" + (localExecClr != IntPtr.Zero) +
                 " clrAlreadyLoaded=" + (RemoteModuleBase(explorer, "clr.dll") != IntPtr.Zero));
+            ProbeHostingGuids();
 
             IntPtr proc = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_QUERY_INFORMATION, false, explorer.Id);
             if (proc == IntPtr.Zero) { Log("OpenProcess failed " + Marshal.GetLastWin32Error()); return 4; }
