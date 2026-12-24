@@ -761,9 +761,9 @@ try {
 # ---- apps installed into a Start-menu folder show in Start and launch --------
 # Many Windows 10 installers create Programs\Vendor\App.lnk instead of a
 # top-level shortcut. The Start menu reads shell:AppsFolder, which flattens
-# those folders, so the app must appear in search and launch from it. (This
-# runs late in the suite so the app list's one-minute reload gate has passed
-# and the new shortcut is picked up.)
+# those folders, so the app must appear in search and launch from it. The
+# Start menu reloads its app list on every open, so the shortcut created
+# above is picked up immediately.
 try {
     $vendorFolder = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\ZLagTestVendor'
     New-Item -ItemType Directory -Path $vendorFolder -Force | Out-Null

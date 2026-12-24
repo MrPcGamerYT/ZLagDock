@@ -503,7 +503,11 @@ namespace ZLag
             if (Visible) { Hide(); return; }
             // The click that took focus away from the menu must not reopen it.
             if (DateTime.Now < closed.AddMilliseconds(300)) { return; }
-            if (DateTime.Now > loaded.AddMinutes(1)) { Load_(); }
+            // Refresh on every open (Load_ itself ignores a load already in
+            // flight): the old one-minute gate meant a just-installed app --
+            // e.g. one whose installer only added a shortcut inside a
+            // Start-menu folder -- stayed invisible to search for a minute.
+            Load_();
             ReadRecent();
             all = false; scroll = 0; selected = 0;
             search.Text = "";
