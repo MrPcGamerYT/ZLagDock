@@ -625,7 +625,7 @@ try {
     [ZT]::Click(10, 10); Start-Sleep -Seconds 1
     $trayLog = ''
     $logFile = Join-Path $env:TEMP 'zlagdock-tray.log'
-    if (Test-Path -LiteralPath $logFile) { $trayLog = (Get-Content -LiteralPath $logFile -Tail 14) -join ' / ' }
+    if (Test-Path -LiteralPath $logFile) { $trayLog = (Get-Content -LiteralPath $logFile -Tail 60) -join ' / ' }
     # Environment limits of a device-less CI runner, proven in the
     # log rather than assumed: with no audio endpoint Explorer opens
     # no volume flyout for the speaker button (delivery to the shown
@@ -659,7 +659,7 @@ try {
     [ZT]::Click(10, 10); Start-Sleep -Seconds 1
     $rtLog = ''
     $logFile2 = Join-Path $env:TEMP 'zlagdock-tray.log'
-    if (Test-Path -LiteralPath $logFile2) { $rtLog = (Get-Content -LiteralPath $logFile2 -Tail 14) -join ' / ' }
+    if (Test-Path -LiteralPath $logFile2) { $rtLog = (Get-Content -LiteralPath $logFile2 -Tail 60) -join ' / ' }
     $islandEmptyR = $rtLog -match 'network: no button after'
     # Strict on any machine whose taskbar island is realized; the
     # Windows 11 runner's island UIA tree is empty (proven in the

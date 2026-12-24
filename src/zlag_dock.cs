@@ -1294,7 +1294,20 @@ namespace ZLag
         private void SystemTrayClick(Item item, bool right)
         {
             try { SystemTrayClickInner(item, right); }
-            finally { TrayHost.RestoreCursor(); }
+            finally
+            {
+                TrayHost.RestoreCursor();
+                // No flyout/menu was seen during the attempt: keep the
+                // bar up only briefly (a flyout that is still opening
+                // gets seen by the edge watcher, which then holds it
+                // until dismissal). A full-length hold would leave the
+                // topmost stock bar covering the dock's own glyphs.
+                if (!holdSawFlyout)
+                {
+                    holdTaskbarUntil = DateTime.Now.AddSeconds(2);
+                    Taskbar.HoldFor(TimeSpan.FromSeconds(2));
+                }
+            }
         }
 
         private void SystemTrayClickInner(Item item, bool right)
