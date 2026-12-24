@@ -369,6 +369,8 @@ namespace ZLag
         private readonly List<Item> slots = new List<Item>();
         private readonly ToolTip tip = new ToolTip();
         private TrayHost host;
+        private IntPtr pendingClickForeground;
+        private DateTime pendingClickAt;
         private Notifications notifications;
         private StartMenu start;         // Windows 10 only
         private WinKeyHook winKey;
@@ -859,6 +861,11 @@ namespace ZLag
 
         public void Tick()
         {
+            if (pendingClickAt != DateTime.MinValue && DateTime.Now - pendingClickAt >= TimeSpan.FromMilliseconds(900))
+            {
+                pendingClickAt = DateTime.MinValue;
+                if (Native.GetForegroundWindow() == pendingClickForeground && notifications != null) { notifications.ShowPanel(); }
+            }
             if (host != null) { host.Raise(); }
             if (notifications != null) { notifications.Tick(); }
             Taskbar.Hide();
@@ -1236,7 +1243,18 @@ namespace ZLag
         private void SystemTrayClick(Item item, bool right)
         {
             Guid guid = item.Kind == "net" ? TrayHost.NetworkGuid : TrayHost.VolumeGuid;
-            if (host != null && host.ClickByGuid(guid, right, Cursor.Position)) { return; }
+            IntPtr before = Native.GetForegroundWindow();
+            if (host != null && host.ClickByGuid(guid, right, Cursor.Position))
+            {
+                // Explorer accepted the click, but its flyout sometimes
+                // still does not appear (no audio device, shell host
+                // suppressing it while the taskbar is hidden). If nothing
+                // took the foreground shortly after, Tick open the dock
+                // panel as the fallback -- checked there so a flyout that
+                // does appear is never doubled.
+                if (!right) { pendingClickForeground = before; pendingClickAt = DateTime.Now; }
+                return;
+            }
             if (!right && notifications != null) { notifications.ShowPanel(); }
         }
 

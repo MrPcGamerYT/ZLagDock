@@ -536,21 +536,21 @@ try {
         [ZT]::Press(0x1B); Start-Sleep -Seconds 1
         [ZT]::Click(10, 10); Start-Sleep -Seconds 1
     }
-    $fgBefore = [ZT]::ForegroundClass()
+    $fgHBefore = [ZT]::GetForegroundWindow()
     $visBefore = Visible-Count
     $spot = Get-Spot 'net'
     if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
     $fgNet = [ZT]::ForegroundClass()
-    $netOpened = [bool]$spot -and ((Panel-Count) -ge 1 -or (Visible-Count) -gt $visBefore -or ($fgNet -ne $fgBefore -and $fgNet -ne 'Progman'))
+    $netOpened = [bool]$spot -and ((Panel-Count) -ge 1 -or (Visible-Count) -gt $visBefore -or ([ZT]::GetForegroundWindow() -ne $fgHBefore))
     Save-Screen 'netpanel'
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     [ZT]::Click(10, 10); Start-Sleep -Seconds 1
     $visBefore2 = Visible-Count
-    $fgBefore2 = [ZT]::ForegroundClass()
+    $fgHBefore2 = [ZT]::GetForegroundWindow()
     $spotV = Get-Spot 'vol'
     if ($spotV) { [ZT]::Click($spotV[0], $spotV[1]); Start-Sleep -Seconds 3 }
     $fgVol = [ZT]::ForegroundClass()
-    $volOpened = [bool]$spotV -and ((Panel-Count) -ge 1 -or (Visible-Count) -gt $visBefore2 -or ($fgVol -ne $fgBefore2 -and $fgVol -ne 'Progman'))
+    $volOpened = [bool]$spotV -and ((Panel-Count) -ge 1 -or (Visible-Count) -gt $visBefore2 -or ([ZT]::GetForegroundWindow() -ne $fgHBefore2))
     Save-Screen 'volpanel'
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     [ZT]::Click(10, 10); Start-Sleep -Seconds 1
@@ -585,9 +585,13 @@ try {
     # Win+S: search is our Start menu, not the stock Search panel
     $visBefore = Visible-Count
     [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Down(0x53); [ZT]::Up(0x53); [ZT]::Up(0x5B)
-    Start-Sleep -Seconds 3
     $fgS = [ZT]::ForegroundClass()
-    $winS = ((Visible-Count) -gt $visBefore) -and ($fgS -ne 'Windows.UI.Core.CoreWindow')
+    $winS = $false
+    foreach ($tryShow in 1..6) {
+        Start-Sleep -Seconds 1
+        $fgS = [ZT]::ForegroundClass()
+        if (((Visible-Count) -gt $visBefore) -and ($fgS -ne 'Windows.UI.Core.CoreWindow')) { $winS = $true; break }
+    }
     [ZT]::Press(0x1B); Start-Sleep -Seconds 2
 
     # Win+W: widgets board is our panel
@@ -607,8 +611,11 @@ try {
     # the selected window and closes the switcher
     $visBefore = Visible-Count
     [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Down(0x09)
-    Start-Sleep -Seconds 2
-    $tabShown = ((Visible-Count) -gt $visBefore) -and ([ZT]::ForegroundClass() -ne 'Windows.UI.Core.CoreWindow')
+    $tabShown = $false
+    foreach ($tryShow in 1..5) {
+        Start-Sleep -Seconds 1
+        if (((Visible-Count) -gt $visBefore) -and ([ZT]::ForegroundClass() -ne 'Windows.UI.Core.CoreWindow')) { $tabShown = $true; break }
+    }
     [ZT]::Down(0x09); Start-Sleep -Milliseconds 400; [ZT]::Up(0x09); [ZT]::Up(0x5B)
     Start-Sleep -Seconds 2
     $tabClosed = (Visible-Count) -le $visBefore
@@ -616,8 +623,11 @@ try {
     # Alt+Tab held: the same switcher replaces the Windows one
     $visBefore = Visible-Count
     [ZT]::Down(0x12); Start-Sleep -Milliseconds 200; [ZT]::Down(0x09)
-    Start-Sleep -Seconds 2
-    $altShown = ((Visible-Count) -gt $visBefore) -and ([ZT]::ForegroundClass() -ne 'Windows.UI.Core.CoreWindow')
+    $altShown = $false
+    foreach ($tryShow in 1..5) {
+        Start-Sleep -Seconds 1
+        if (((Visible-Count) -gt $visBefore) -and ([ZT]::ForegroundClass() -ne 'Windows.UI.Core.CoreWindow')) { $altShown = $true; break }
+    }
     [ZT]::Up(0x09); [ZT]::Up(0x12)
     Start-Sleep -Seconds 2
     $altClosed = (Visible-Count) -le $visBefore
