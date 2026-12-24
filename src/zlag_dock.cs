@@ -108,6 +108,15 @@ namespace ZLag
 
     internal static class Taskbar
     {
+        // Hosted mode runs inside explorer.exe: SHAppBarMessage is a
+        // SendMessage to Shell_TrayWnd, and same-process that runs
+        // Explorer's wndproc directly on the caller's thread -- our
+        // watcher/tick threads deadlock in it once the enumeration
+        // hold expires. ShowWindow alone hides the bar reliably
+        // in-process, so skip the appbar state change there.
+        private static readonly bool inExplorer =
+            string.Equals(Process.GetCurrentProcess().ProcessName, "explorer", StringComparison.OrdinalIgnoreCase);
+
         // Explorer's taskbar, never a dock's tray window of the same name: only the
         // real one has a notification area inside it. This also holds for a
         // separate --stop or --restore process.
@@ -126,6 +135,7 @@ namespace ZLag
 
         private static void SetAutoHide(bool autoHide)
         {
+            if (inExplorer) { return; }
             Native.AppBarData data = new Native.AppBarData();
             data.Size = Marshal.SizeOf(typeof(Native.AppBarData));
             data.Window = Window;
@@ -806,8 +816,28 @@ namespace ZLag
                 lines.AppendLine(item.Kind + "|" + (left + item.Area.X + item.Area.Width / 2) + "|"
                                  + (top + item.Area.Y + item.Area.Height / 2) + "|" + name);
             }
-            try { File.WriteAllText(layoutFile, lines.ToString()); }
+            string text = lines.ToString();
+            try { File.WriteAllText(layoutFile, text); }
             catch (IOException) { }
+            foreach (string dir in LayoutTempDirs())
+            {
+                try { File.WriteAllText(Path.Combine(dir, "zlagdock-layout.txt"), text); }
+                catch (Exception) { }
+            }
+        }
+
+        // Every directory GetTempPath() could plausibly resolve to a
+        // reader of the layout file (the hosted dock lives in
+        // Explorer, whose environment may differ from any reader's).
+        private static string[] LayoutTempDirs()
+        {
+            List<string> dirs = new List<string>();
+            try { dirs.Add(Path.GetTempPath()); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp")); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "Local", "Temp")); } catch (Exception) { }
+            try { dirs.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp")); } catch (Exception) { }
+            try { dirs.Add(Environment.GetFolderPath(Environment.SpecialFolder.Windows)); } catch (Exception) { }
+            return dirs.ToArray();
         }
 
         private static bool HasBatteryGlyph()

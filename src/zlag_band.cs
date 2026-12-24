@@ -207,12 +207,22 @@ namespace ZLag
                                 try
                                 {
                                     FileInfo fi = new FileInfo(Path.Combine(dir, "zlagdock-layout.txt"));
-                                    string first = "";
+                                    string kinds = "";
                                     if (fi.Exists && fi.Length > 0)
                                     {
-                                        using (StreamReader reader = fi.OpenText()) { first = reader.ReadLine() ?? ""; }
+                                        List<string> found = new List<string>();
+                                        using (StreamReader reader = fi.OpenText())
+                                        {
+                                            string line;
+                                            while ((line = reader.ReadLine()) != null)
+                                            {
+                                                string[] parts = line.Split('|');
+                                                if (parts.Length > 0) { found.Add(parts[0]); }
+                                            }
+                                        }
+                                        kinds = string.Join(",", found.ToArray());
                                     }
-                                    Log("layout cand " + dir + " exists=" + fi.Exists + " len=" + (fi.Exists ? fi.Length : -1) + " first=[" + first + "]");
+                                    Log("layout cand " + dir + " exists=" + fi.Exists + " len=" + (fi.Exists ? fi.Length : -1) + " kinds=[" + kinds + "]");
                                 }
                                 catch (Exception) { }
                             }
