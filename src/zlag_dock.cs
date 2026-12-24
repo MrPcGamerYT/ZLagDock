@@ -369,7 +369,6 @@ namespace ZLag
         private readonly List<Item> slots = new List<Item>();
         private readonly ToolTip tip = new ToolTip();
         private TrayHost host;
-        private TrayOverflow overflow;
         private Notifications notifications;
         private StartMenu start;         // Windows 10 only
         private WinKeyHook winKey;
@@ -559,12 +558,12 @@ namespace ZLag
         private void Draw()
         {
             int icon = S(40), gap = S(12), pad = S(12), height = S(62), lift = S(14), clockWidth = showClock ? S(78) : 0;
-            // Tray icons live behind the ^ overflow button (Windows 11
-            // style); clicking it opens the TrayOverflow panel above the
-            // dock with every icon in a big slot (see zlag_tray.cs).
-            int small = S(26), smallGap = S(8), statusWidth = showStatus ? S(46) : 0;
+            // All tray icons show at once in one small row (no overflow
+            // arrow, no custom menus); network and volume are separate
+            // press targets that reach Windows' own flyouts/menus.
+            int small = S(24), smallGap = S(8), statusWidth = showStatus ? S(48) + (HasBatteryGlyph() ? S(16) : 0) : 0;
             List<TrayIcon> trayIcons = host != null && showTray ? host.Visible() : new List<TrayIcon>();
-            int trayArea = trayIcons.Count > 0 ? small + smallGap : 0;
+            int trayArea = trayIcons.Count * (small + smallGap);
             dockWidth = pad * 2 + (apps.Count + 1) * (icon + gap) + S(14) + trayArea + statusWidth + smallGap
                         + (showClock ? gap + clockWidth : 0);
             int width = dockWidth + S(20), fullHeight = height + lift;
@@ -630,38 +629,52 @@ namespace ZLag
                         }
                     }
 
-                    // The ^ overflow button: all tray icons gather here;
-                    // clicking it opens their panel above the dock, where
-                    // every icon keeps its real click/right-click behaviour
-                    // (forwarded to the owning app, like Discord's Exit).
-                    if (trayIcons.Count > 0)
+                    // Notification-area icons of running apps, all shown
+                    // at once in one small row. Their clicks and
+                    // right-clicks are the apps' own, forwarded exactly
+                    // like the stock tray (see host.Click) -- e.g.
+                    // Discord's real Exit menu.
+                    foreach (TrayIcon trayIcon in trayIcons)
                     {
-                        Item chevron = AddSlot("traybutton", new Rectangle(x, top + (icon - small) / 2, small, small));
-                        float chevronZoom = slots.Count - 1 == zoomSlot ? shownZoom : 0f;
-                        using (Font glyphs = new Font("Segoe MDL2 Assets", (10.5f + 2.5f * chevronZoom) * scale))
-                        using (StringFormat middle = new StringFormat())
+                        Item item = AddSlot("tray", new Rectangle(x, top + (icon - small) / 2, small, small));
+                        item.Icon = trayIcon;
+                        Rectangle draw = item.Area;
+                        if (slots.Count - 1 == zoomSlot && zoom > 0f)
                         {
-                            middle.Alignment = StringAlignment.Center;
-                            middle.LineAlignment = StringAlignment.Center;
-                            g.DrawString("\uE70E", glyphs, chevronZoom > 0f ? Brushes.White : Brushes.Gainsboro, chevron.Area, middle);
+                            int grow = (int)Math.Round(S(4) * shownZoom);
+                            draw = Rectangle.Inflate(item.Area, grow, grow);
                         }
+                        g.DrawImage(trayIcon.Image, draw);
                         x += small + smallGap;
                     }
 
-                    // Network, volume and battery: opens our panel (the surface
-                    // Win+A opens), the mouse wheel anywhere changes volume.
+                    // Network and volume are separate press targets: the
+                    // globe reaches Windows' network flyout, the speaker
+                    // its volume flyout (see SystemTrayClick); the wheel
+                    // anywhere still changes volume. Battery rides along
+                    // with the speaker.
                     if (showStatus)
                     {
-                        Item status = AddSlot("status", new Rectangle(x, top, statusWidth, icon));
-                        float statusZoom = slots.Count - 1 == zoomSlot ? shownZoom : 0f;
-                        using (Font glyphs = new Font("Segoe MDL2 Assets", (10.5f + 2.5f * statusZoom) * scale))
+                        int netWidth = S(24), volWidth = statusWidth - netWidth;
                         using (StringFormat middle = new StringFormat())
                         {
                             middle.Alignment = StringAlignment.Center;
                             middle.LineAlignment = StringAlignment.Center;
-                            g.DrawString(StatusGlyphs(), glyphs, statusZoom > 0f ? Brushes.White : Brushes.Gainsboro, status.Area, middle);
+                            Item net = AddSlot("net", new Rectangle(x, top, netWidth, icon));
+                            float netZoom = slots.Count - 1 == zoomSlot ? shownZoom : 0f;
+                            using (Font glyphs = new Font("Segoe MDL2 Assets", (10.5f + 2.5f * netZoom) * scale))
+                            {
+                                g.DrawString(NetGlyph(), glyphs, netZoom > 0f ? Brushes.White : Brushes.Gainsboro, net.Area, middle);
+                            }
+                            x += netWidth;
+                            Item vol = AddSlot("vol", new Rectangle(x, top, volWidth, icon));
+                            float volZoom = slots.Count - 1 == zoomSlot ? shownZoom : 0f;
+                            using (Font glyphs = new Font("Segoe MDL2 Assets", (10.5f + 2.5f * volZoom) * scale))
+                            {
+                                g.DrawString(VolGlyphs(), glyphs, volZoom > 0f ? Brushes.White : Brushes.Gainsboro, vol.Area, middle);
+                            }
+                            x += volWidth + smallGap;
                         }
-                        x += statusWidth + smallGap;
                     }
                     if (showClock)
                     {
@@ -718,17 +731,30 @@ namespace ZLag
             catch (IOException) { }
         }
 
-        private static string StatusGlyphs()
+        private static bool HasBatteryGlyph()
+        {
+            PowerStatus power = SystemInformation.PowerStatus;
+            return (power.BatteryChargeStatus & BatteryChargeStatus.NoSystemBattery) == 0 && power.BatteryLifePercent <= 1f;
+        }
+
+        private static string NetGlyph()
         {
             bool online = System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable();
-            string text = (online ? "\uE774" : "\uEB55") + " \uE767";
-            PowerStatus power = SystemInformation.PowerStatus;
-            if ((power.BatteryChargeStatus & BatteryChargeStatus.NoSystemBattery) == 0 && power.BatteryLifePercent <= 1f)
+            return online ? "\uE774" : "\uEB55";
+        }
+
+        private static string VolGlyphs()
+        {
+            string text = "\uE767";
+            if (HasBatteryGlyph())
             {
+                PowerStatus power = SystemInformation.PowerStatus;
                 text += " " + (char)(0xE850 + (int)Math.Round(power.BatteryLifePercent * 9));
             }
             return text;
         }
+
+        private static string StatusGlyphs() { return NetGlyph() + " " + VolGlyphs(); }
 
         private void Push(Bitmap canvas, int left, int top)
         {
@@ -754,7 +780,6 @@ namespace ZLag
         {
             zoomTimer.Stop();
             if (uninstalling) { Taskbar.Show(); }
-            if (overflow != null) { overflow.Hide(); overflow.Dispose(); overflow = null; }
             if (host != null) { host.Dispose(); host = null; }
             if (notifications != null) { notifications.Dispose(); notifications = null; }
             UseOwnStart(false);
@@ -843,11 +868,7 @@ namespace ZLag
             // the dock waits below it until the pointer reaches the bottom edge.
             covered = (alwaysHide || MaximizedApp()) && !Wanted();
             SetHidden(covered);
-            if (covered)
-            {
-                if (overflow != null && overflow.Visible) { overflow.Hide(); }
-                return;
-            }
+            if (covered) { return; }
             RaiseDock();
             if (IsHandleCreated)
             {
@@ -864,7 +885,6 @@ namespace ZLag
             if (host != null) { host.Visible(); state.Append(host.Changes); }
             if (notifications != null) { state.Append('n').Append(notifications.Changes); }
             if (state.ToString() != signature) { signature = state.ToString(); Draw(); }
-            if (overflow != null && overflow.Visible) { overflow.RefreshIcons(); }
         }
 
         // ---- window switcher: ours instead of Task View / Alt+Tab ------------
@@ -1016,8 +1036,8 @@ namespace ZLag
                 if (slot >= 0 && animateZoom) { zoomSlot = slot; zoomLastTick = 0; zoomTimer.Start(); }
                 string text = slot < 0 ? "" : (slots[slot].Icon != null ? slots[slot].Icon.Tip
                               : (slots[slot].App != null ? slots[slot].App.Title
-                              : (slots[slot].Kind == "status" ? "Network, volume and battery \u00B7 click for notifications \u00B7 scroll here for volume"
-                              : (slots[slot].Kind == "clock" ? "Notifications" : ""))));
+                              : (slots[slot].Kind == "net" ? "Network \u00B7 click for available networks \u00B7 right-click for its menu"
+                              : (slots[slot].Kind == "vol" ? "Volume \u00B7 click for controls \u00B7 right-click for its menu" : (slots[slot].Kind == "clock" ? "Notifications" : "")))));
                 Draw();
                 tip.SetToolTip(this, text);
             }
@@ -1185,18 +1205,12 @@ namespace ZLag
             int slot = SlotAt(e.Location);
             if (slot < 0) { return; }
             Item item = slots[slot];
-            if (item.Kind != "traybutton" && overflow != null && overflow.Visible) { overflow.Hide(); }
-            if (item.Kind == "traybutton")
-            {
-                if (overflow == null) { overflow = new TrayOverflow(host, scale); }
-                Point centre = PointToScreen(new Point(item.Area.X + item.Area.Width / 2, item.Area.Y));
-                overflow.Toggle(centre, PointToScreen(new Point(0, 0)).Y);
-            }
-            else if (item.Kind == "tray")
+            if (item.Kind == "tray")
             {
                 if (host != null) { host.Click(item.Icon, e.Button == MouseButtons.Right, Cursor.Position); }
             }
-            else if (e.Button == MouseButtons.Right && item.Kind != "status") { ShowMenu(item); }
+            else if (item.Kind == "net" || item.Kind == "vol") { SystemTrayClick(item, e.Button == MouseButtons.Right); }
+            else if (e.Button == MouseButtons.Right) { ShowMenu(item); }
             else if (item.Kind == "z") { if (start != null) { start.Toggle(); } else { WinKey(0); } }
             else if (item.Kind == "app")
             {
@@ -1209,15 +1223,21 @@ namespace ZLag
                 }
                 else { Focus(app.Windows[0]); }
             }
-            else if (item.Kind == "status")
-            {
-                // The same panel Win+A opens. Synthesizing Win+A used to ask
-                // Explorer for its stock quick-settings/notification centre,
-                // which cannot show while the taskbar is hidden, so this
-                // click did nothing at all.
-                if (notifications != null) { notifications.ShowPanel(); }
-            }
             else if (notifications != null) { notifications.ShowPanel(); }
+        }
+
+        // Globe/speaker presses behave like the stock tray icons: the
+        // click (or right-click) goes to Explorer's own network/volume
+        // tray icon, so its real flyout (available networks, volume
+        // controls) or real context menu appears -- no custom menus and
+        // no Settings pages. When Explorer has no such icon on this
+        // machine (e.g. no audio device), fall back to the dock panel so
+        // the glyph never does nothing.
+        private void SystemTrayClick(Item item, bool right)
+        {
+            Guid guid = item.Kind == "net" ? TrayHost.NetworkGuid : TrayHost.VolumeGuid;
+            if (host != null && host.ClickByGuid(guid, right, Cursor.Position)) { return; }
+            if (!right && notifications != null) { notifications.ShowPanel(); }
         }
 
         private void ShowMenu(Item item)

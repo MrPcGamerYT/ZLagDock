@@ -292,20 +292,26 @@ function Get-Spot {
 # A tray icon from a background app, like a real stock tray icon.
 $clickFile = Join-Path $env:TEMP 'zlag-tray-click.txt'
 Remove-Item $clickFile -ErrorAction SilentlyContinue
-$trayApp = @"
+# Four tray apps at once (like a real desktop's Discord/Spotify/etc.), so
+# the dock tray row must show 4+ icons side by side.
+$trayProcesses = @()
+foreach ($spec in @(@('ZLagTestApp', 'Lime'), @('ZLagTestApp2', 'Orange'), @('ZLagTestApp3', 'Magenta'), @('ZLagTestApp4', 'Cyan'))) {
+    $trayApp = @"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 `$bitmap = New-Object Drawing.Bitmap 32, 32
-`$g = [Drawing.Graphics]::FromImage(`$bitmap); `$g.Clear([Drawing.Color]::Lime); `$g.Dispose()
+`$g = [Drawing.Graphics]::FromImage(`$bitmap); `$g.Clear([Drawing.Color]::$($spec[1])); `$g.Dispose()
 `$icon = New-Object Windows.Forms.NotifyIcon
 `$icon.Icon = [Drawing.Icon]::FromHandle(`$bitmap.GetHicon())
-`$icon.Text = 'ZLagTestApp'
+`$icon.Text = '$($spec[0])'
 `$icon.add_MouseUp({ Set-Content '$clickFile' `$_.Button })
 `$icon.Visible = `$true
 [Windows.Forms.Application]::Run()
 "@
-$trayScript = Join-Path $env:TEMP 'zlag-tray-app.ps1'
-Set-Content $trayScript $trayApp
-$trayProcess = Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $trayScript -WindowStyle Hidden -PassThru
+    $trayScript = Join-Path $env:TEMP ('zlag-tray-app-' + $spec[0] + '.ps1')
+    Set-Content $trayScript $trayApp
+    $trayProcesses += Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $trayScript -WindowStyle Hidden -PassThru
+}
+$trayProcess = $trayProcesses[0]
 
 $task = Get-ScheduledTask -TaskName 'Z-LAG Dock' -ErrorAction SilentlyContinue
 $autoStarted = [bool](Dock-Process)
@@ -339,40 +345,22 @@ try {
     Record 'taskbarHiddenDuringRestart' $false "ERROR: $_"
 }
 
-for ($i = 0; $i -lt 30 -and -not (Get-Spot 'traybutton'); $i++) { Start-Sleep -Seconds 1 }
+for ($i = 0; $i -lt 30 -and -not (Get-Spot 'tray' 'ZLagTestApp4'); $i++) { Start-Sleep -Seconds 1 }
 (New-Object -ComObject Shell.Application).MinimizeAll()
 Start-Sleep -Seconds 3
 Save-Screen 'desktop'
 
-# ---- tray icons gather behind ^; the overflow panel icons work --------------
-# Windows 11 style: one small ^ button in the dock; clicking it opens the
-# overflow panel above the dock with every tray icon in a big slot. Those
-# icons are the apps' own -- clicks forward to the owning app, and the panel
-# writes its slots to its own test file at screen coordinates.
-$overflowFile = Join-Path $env:TEMP 'zlagdock-tray.txt'
-function Find-OverflowSpot {
-    if (-not (Test-Path $overflowFile)) { return $null }
-    foreach ($line in Get-Content $overflowFile) {
-        $parts = $line -split '\|'
-        if ($parts.Count -ge 4 -and $parts[0] -eq 'tray' -and $parts[3] -eq 'ZLagTestApp') { return @([int]$parts[1], [int]$parts[2]) }
-    }
-    return $null
-}
-Set-Content $overflowFile ''
-$chevron = Get-Spot 'traybutton'
-$chevronSeen = [bool]$chevron
-if ($chevron) { [ZT]::Click($chevron[0], $chevron[1]); Start-Sleep -Seconds 2 }
-$spot = Find-OverflowSpot
+# ---- tray icons all show at once in one small row; clicks work --------------
+# No overflow arrow and no custom menus: every tray icon is visible in the
+# dock row (4+ here), and clicks/right-clicks forward to the owning app
+# exactly like the stock tray.
+$spot = Get-Spot 'tray' 'ZLagTestApp'
 $trayInDock = [bool]$spot
-Save-Screen 'trayicon'
 if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
-Record 'trayIconInDock' ($chevronSeen -and $trayInDock -and (Test-Path $clickFile)) "chevron=$chevronSeen inDock=$trayInDock clickFile=$(Test-Path $clickFile)"
+Record 'trayIconInDock' ($trayInDock -and (Test-Path $clickFile)) "inDock=$trayInDock clickFile=$(Test-Path $clickFile)"
+Save-Screen 'trayicon'
 
 # ---- tray right-clicks are forwarded too (the app's own context menu) --------
-# The left click above hid the panel, and its test file still holds the old
-# spots -- reopen it via ^ first, then read the fresh spots.
-if ($chevron) { [ZT]::Click($chevron[0], $chevron[1]); Start-Sleep -Seconds 2 }
-$spot = Find-OverflowSpot
 if ($spot) { Remove-Item $clickFile -ErrorAction SilentlyContinue; [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
 $rightText = ''
 if (Test-Path $clickFile) { $rightText = Get-Content $clickFile -Raw }
@@ -386,10 +374,9 @@ Record 'trayRightClickForwards' ($rightText -match 'Right') "rightClick=$($right
 # prove nothing (a Wi-Fi name, a percentage, empty), so the layout also
 # records each icon's GUID and the check matches on GUID as well as words.
 $shellTrayLines = @()
-$scanLines = @()
-if (Test-Path $layout) { $scanLines += @((Get-Content $layout) | Where-Object { $_ -like 'tray|*' }) }
-if (Test-Path $overflowFile) { $scanLines += @((Get-Content $overflowFile) | Where-Object { $_ -like 'tray|*' }) }
-$shellTrayLines = @($scanLines | Where-Object { $_ -match '(?i)network|wi-fi|wireless|ethernet|volume|speakers|headphones|battery|7820ae73|7820ae74|7820ae75' })
+if (Test-Path $layout) {
+    $shellTrayLines = @((Get-Content $layout) | Where-Object { $_ -like 'tray|*' -and $_ -match '(?i)network|wi-fi|wireless|ethernet|volume|speakers|headphones|battery|7820ae73|7820ae74|7820ae75' })
+}
 Record 'trayNoShellDuplicates' ($shellTrayLines.Count -eq 0) "shellTrayLines=$($shellTrayLines.Count) $($shellTrayLines -join '; ')"
 
 # ---- Windows taskbar totally hidden, even at the bottom edge ------------------
@@ -536,7 +523,12 @@ try {
     Record 'winNIsDockPanel' $false "ERROR: $_"
 }
 
-# ---- clicking the dock network/volume/battery icons opens our panel ----------
+# ---- pressing the globe/speaker reaches Windows' own controls --------------
+# Globe and speaker are separate targets now. A press forwards to
+# Explorer's own network/volume tray icon, so the real flyout (available
+# networks / volume controls) appears; on machines without that icon the
+# dock panel opens instead. Either way something real must appear: our
+# panel counts, a new dock window, or the foreground leaving the desktop.
 try {
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     foreach ($tryClose in 1..3) {
@@ -544,26 +536,37 @@ try {
         [ZT]::Press(0x1B); Start-Sleep -Seconds 1
         [ZT]::Click(10, 10); Start-Sleep -Seconds 1
     }
-    $beforePanel = Panel-Count
-    $spot = Get-Spot 'status'
+    $fgBefore = [ZT]::ForegroundClass()
+    $visBefore = Visible-Count
+    $spot = Get-Spot 'net'
     if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
-    $statusOpened = [bool]$spot -and (Panel-Count -ge 1) -and ([ZT]::ForegroundClass() -ne 'Windows.UI.Core.CoreWindow')
-    Save-Screen 'statuspanel'
-    [ZT]::Press(0x1B); Start-Sleep -Seconds 2
-    $statusClosed = (Panel-Count) -eq 0
-    if (-not $statusClosed) { [ZT]::Click(10, 10); Start-Sleep -Seconds 2; $statusClosed = (Panel-Count) -eq 0 }
-    Record 'statusButtonOpensPanel' ($statusOpened -and $statusClosed) "spot=$([bool]$spot) before=$beforePanel opened=$statusOpened closed=$statusClosed foreground=$([ZT]::ForegroundClass())"
+    $fgNet = [ZT]::ForegroundClass()
+    $netOpened = [bool]$spot -and ((Panel-Count) -ge 1 -or (Visible-Count) -gt $visBefore -or ($fgNet -ne $fgBefore -and $fgNet -ne 'Progman'))
+    Save-Screen 'netpanel'
+    [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+    [ZT]::Click(10, 10); Start-Sleep -Seconds 1
+    $visBefore2 = Visible-Count
+    $fgBefore2 = [ZT]::ForegroundClass()
+    $spotV = Get-Spot 'vol'
+    if ($spotV) { [ZT]::Click($spotV[0], $spotV[1]); Start-Sleep -Seconds 3 }
+    $fgVol = [ZT]::ForegroundClass()
+    $volOpened = [bool]$spotV -and ((Panel-Count) -ge 1 -or (Visible-Count) -gt $visBefore2 -or ($fgVol -ne $fgBefore2 -and $fgVol -ne 'Progman'))
+    Save-Screen 'volpanel'
+    [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+    [ZT]::Click(10, 10); Start-Sleep -Seconds 1
+    Record 'statusButtonOpensPanel' ($netOpened -and $volOpened) "net=$netOpened fgNet=$fgNet vol=$volOpened fgVol=$fgVol panels=$(Panel-Count)"
 } catch {
     Record 'statusButtonOpensPanel' $false "ERROR: $_"
 }
 
-# ---- right-clicking the status icons opens our menu and harms nothing -------
+# ---- right-clicking the globe reaches its real menu and harms nothing -------
 try {
-    $spot = Get-Spot 'status'
+    $spot = Get-Spot 'net'
     if ($spot) { [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
     Save-Screen 'statusmenu'
     $menuForeground = [ZT]::ForegroundClass()
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+    [ZT]::Click(10, 10); Start-Sleep -Seconds 1
     Record 'statusRightMenu' ([bool]$spot -and [bool](Dock-Process)) "spot=$([bool]$spot) menuForeground=$menuForeground dockAlive=$([bool](Dock-Process))"
 } catch {
     Record 'statusRightMenu' $false "ERROR: $_"
@@ -902,7 +905,7 @@ try {
     Record 'settingsChangeApplied' $false "ERROR: $_"
 }
 
-Stop-Process -Id $trayProcess.Id -Force -ErrorAction SilentlyContinue
+$trayProcesses | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
 
 # ---- uninstall (the Control Panel button runs this) restores stock Windows -------
 if ($SkipUninstall) {
