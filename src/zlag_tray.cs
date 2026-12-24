@@ -248,6 +248,43 @@ namespace ZLag
             return false;
         }
 
+        // Explorer owns visibility while its taskbar is in auto-hide
+        // state: a bare SW_SHOW is re-hidden by its own timer within a
+        // moment (and the bar sits 2px on-screen), which empties every
+        // UIA/MSAA tree we query. Leave auto-hide first, let Explorer
+        // process the appbar state change, then show and verify; hover
+        // the bottom edge (Explorer's own trigger) as a last resort.
+        private static void EnsureTaskbarVisible(IntPtr tray, string which)
+        {
+            try
+            {
+                if (Native.IsWindowVisible(tray)) { return; }
+                Native.AppBarData data = new Native.AppBarData();
+                data.Size = Marshal.SizeOf(typeof(Native.AppBarData));
+                data.Window = tray;
+                data.Param = new IntPtr(2);   // ABS_ALWAYSONTOP
+                Native.SHAppBarMessage(10, ref data);   // ABM_SETSTATE
+                Thread.Sleep(150);
+                Native.ShowWindow(tray, 5);   // SW_SHOW
+                Native.SetWindowPos(tray, new IntPtr(-1), 0, 0, 0, 0, 0x13);   // TOPMOST, NOMOVE|NOSIZE|SHOWWINDOW
+                LogTray(which + ": ensure vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
+                if (!Native.IsWindowVisible(tray))
+                {
+                    Thread.Sleep(150);
+                    Native.ShowWindow(tray, 5);
+                    LogTray(which + ": ensure2 vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
+                }
+                if (!Native.IsWindowVisible(tray))
+                {
+                    var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                    SetCursorPos(bounds.Left + bounds.Width / 2, bounds.Bottom - 1);
+                    Thread.Sleep(250);
+                    LogTray(which + ": ensureCursor vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
+                }
+            }
+            catch (Exception e) { LogTray(which + ": ensure err " + e.Message); }
+        }
+
         // Windows 11 keeps its taskbar buttons inside a XAML island
         // (a CoreWindow / XamlExplorerHostIslandWindow descendant of the
         // taskbar). Their UI Automation tree hangs off that window's
@@ -282,6 +319,7 @@ namespace ZLag
                 // the flyout/menu it opens has been dismissed.
                 Taskbar.Show();
                 LogTray(which + ": taskbar shown vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
+                EnsureTaskbarVisible(tray, which);
                 // Find the button from the desktop root: starting at
                 // the taskbar HWND alone misses the tray buttons (the
                 // tree does not cross into the taskbar's child fragments
@@ -675,6 +713,7 @@ namespace ZLag
             {
                 IntPtr trayWnd = Taskbar.Window;
                 if (trayWnd == IntPtr.Zero) { return false; }
+                EnsureTaskbarVisible(trayWnd, which);
                 List<IntPtr> candidates = new List<IntPtr>();
                 EnumChildWindows(trayWnd, delegate(IntPtr h, IntPtr l)
                 {
@@ -841,6 +880,7 @@ namespace ZLag
             catch (Exception) { }
         }
 
+        [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
         [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr window, ref Point point);
 
