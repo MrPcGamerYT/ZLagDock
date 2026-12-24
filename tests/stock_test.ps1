@@ -773,6 +773,15 @@ try {
     $link.Save()
     [System.Runtime.InteropServices.Marshal]::ReleaseComObject($link) | Out-Null
     [System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell) | Out-Null
+    $linkExists = Test-Path (Join-Path $vendorFolder 'ZLagTestNested.lnk')
+    # Explorer registers a new Start shortcut in AppsFolder asynchronously;
+    # wait until the shell itself lists it before opening our Start menu.
+    $folderHas = $false
+    foreach ($i in 1..12) {
+        $names = @((New-Object -ComObject Shell.Application).NameSpace('shell:AppsFolder').Items() | ForEach-Object Name)
+        if ($names -contains 'ZLagTestNested') { $folderHas = $true; break }
+        Start-Sleep -Seconds 2
+    }
 
     Show-Dock
     Set-Content $startFile ''
@@ -785,11 +794,12 @@ try {
     $nestedShown = [bool](Select-String -Path $startFile -Pattern 'ZLagTestNested' -Quiet -ErrorAction SilentlyContinue)
     [Windows.Forms.SendKeys]::SendWait('{ENTER}')
     Start-Sleep -Seconds 4
+    $firstLine = @(Get-Content $startFile -ErrorAction SilentlyContinue)[0]
     $nestedLaunched = [bool](Get-Process notepad -ErrorAction SilentlyContinue)
     Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
     [ZT]::Press(0x1B); Start-Sleep -Seconds 2
     Remove-Item $vendorFolder -Recurse -Force -ErrorAction SilentlyContinue
-    Record 'nestedStartFolderApp' ($nestedShown -and $nestedLaunched) "shown=$nestedShown launched=$nestedLaunched"
+    Record 'nestedStartFolderApp' ($nestedShown -and $nestedLaunched -and $linkExists -and $folderHas) "shown=$nestedShown launched=$nestedLaunched link=$linkExists folderHas=$folderHas $firstLine"
 } catch {
     Record 'nestedStartFolderApp' $false "ERROR: $_"
 }
