@@ -7,7 +7,9 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 
 namespace ZLag
@@ -330,11 +332,11 @@ namespace ZLag
             icons.Clear();
             icons.AddRange(host.Visible());
             if (icons.Count == 0) { Hide(); return; }
-            Layout();
+            Arrange();
             if (Visible) { Place(); Invalidate(); }
         }
 
-        private void Layout()
+        private void Arrange()
         {
             spots.Clear();
             int slot = S(36), pad = S(10);
@@ -394,7 +396,7 @@ namespace ZLag
                 hover = at;
                 // Hovering "..." shifts it to the start and shows every
                 // icon; hovering it there gathers them back.
-                if (at >= 0 && spots[at].More) { expanded = !expanded; Layout(); Place(); }
+                if (at >= 0 && spots[at].More) { expanded = !expanded; Arrange(); Place(); }
                 Invalidate();
             }
         }
@@ -411,7 +413,7 @@ namespace ZLag
             if (spot.More)
             {
                 expanded = !expanded;
-                Layout();
+                Arrange();
                 Place();
                 Invalidate();
                 return;
