@@ -2965,7 +2965,7 @@ namespace ZLag
                     {
                         RectangleF fill = new RectangleF(trackRect.X, trackRect.Y, kx - trackRect.X, trackRect.Height);
                         using (GraphicsPath fp = Rounded(fill, trackRect.Height / 2f))
-                        using (LinearGradientBrush fb = new LinearGradientBrush(fill, Color.FromArgb(0, 183, 255), Color.FromArgb(160, 80, 255), LinearGradientMode.Horizontal)) { g.FillPath(fp, fb); }
+                        using (LinearGradientBrush fb = new LinearGradientBrush(fill, Color.FromArgb(0, 183, 255), Color.FromArgb(160, 80, 255), LinearGradientMode.Horizontal)) { g.FillPath(fb, fp); }
                     }
                     float cy = trackRect.Y + trackRect.Height / 2f;
                     using (SolidBrush sh = new SolidBrush(Color.FromArgb(70, 0, 0, 0))) { g.FillEllipse(sh, kx - knobR, cy - knobR + 1.5f * k, knobR * 2f, knobR * 2f); }
@@ -2979,8 +2979,8 @@ namespace ZLag
                         int pct = (int)Math.Round(level * 100f);
                         g.DrawString(pct + "%", pctFont, Brushes.White, pctRect, pf);
                     }
+                    PushLayered(bmp);
                 }
-                PushLayered(bmp);
             }
 
             private static bool InRect(RectangleF r, float x, float y)
