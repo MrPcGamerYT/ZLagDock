@@ -163,7 +163,7 @@ if ($toolArguments) {
             # ShellServiceObjects with AutoStart so Explorer
             # creates it at every startup. Then restart Explorer
             # once so it picks the dock up right away.
-            if (Test-Path -LiteralPath $regasm) { & $regasm /codebase /nologo $hostDll 2>$null | Out-Null }
+            if (Test-Path -LiteralPath $regasm) { $regOut = (& $regasm /codebase /nologo $hostDll 2>&1 | Out-String).Trim(); Write-Host ('::notice title=regasmComp::' + $regOut) }
             Set-ThemeValue "$ssoKey\$bandGuid" 'AutoStart' '' 'String'
             Set-ThemeValue $ssoDelayKey 'ZLagDock' $bandGuid 'String'
             Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue

@@ -262,7 +262,11 @@ try {
     $ssoVal = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}' -ErrorAction SilentlyContinue
     $ssoThere = ($null -ne $ssoVal) -and ($null -ne $ssoVal.AutoStart)
     $noLoaderProc = -not (Get-Process ZLagDockLoader -ErrorAction SilentlyContinue)
-    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $loaderThere -and (-not $taskThere) -and $ssoThere -and $noLoaderProc) "exit $($run.ExitCode) dll=$dllThere loader=$loaderThere taskAbsent=$(-not $taskThere) ssoAutoStart=$ssoThere noLoaderProc=$noLoaderProc"
+    $clsidInproc = [string](Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Classes\CLSID\{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}\InprocServer32' -Name '(Default)' -ErrorAction SilentlyContinue)
+    $clsidThere = -not [string]::IsNullOrWhiteSpace($clsidInproc)
+    $hostModule = $false
+    try { $hostModule = [bool]((Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1).Modules | Where-Object { $_.ModuleName -eq 'ZLagDockHost.dll' }) } catch { }
+    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $loaderThere -and (-not $taskThere) -and $ssoThere -and $clsidThere -and $noLoaderProc) "exit $($run.ExitCode) dll=$dllThere loader=$loaderThere taskAbsent=$(-not $taskThere) ssoAutoStart=$ssoThere clsidInproc=[$clsidInproc] hostModuleInExplorer=$hostModule noLoaderProc=$noLoaderProc"
     Start-Sleep -Seconds 5
 
     Set-Content $layout ''
