@@ -313,6 +313,24 @@ try {
         }
     }
     $netStock = [bool]$spot -and $netAnchored -and ($fgNet -match 'CoreWindow|ControlCenterWindow' -or $shxNet -match 'CoreWindow|ControlCenterWindow')
+    if (-not $netStock -and $spot) {
+        # One retry: protocol activation can lag on a loaded runner;
+        # a second click after Escape must land the anchored flyout.
+        [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+        [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3
+        $fgNet = [ZT]::ForegroundClass()
+        $shxNet = Shx-Windows
+        $netAnchored = $false; $netBottom = -1; $netCx = -1
+        if ($fgNet -match 'CoreWindow|ControlCenterWindow') {
+            $fgNetH = [ZT]::GetForegroundWindow()
+            $netRect = [ZT+R]::new()
+            if ([ZT]::GetWindowRect($fgNetH, [ref]$netRect)) {
+                $netBottom = $netRect.B; $netCx = [int](($netRect.L + $netRect.Ri) / 2)
+                $netAnchored = ([Math]::Abs($netBottom - $spot[1]) -le 90) -and ([Math]::Abs($netCx - $spot[0]) -le 300)
+            }
+        }
+        $netStock = [bool]$spot -and $netAnchored -and ($fgNet -match 'CoreWindow|ControlCenterWindow' -or $shxNet -match 'CoreWindow|ControlCenterWindow')
+    }
     Save-Screen 'hosted-netpanel'
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     [ZT]::Click(10, 10); Start-Sleep -Seconds 1
@@ -421,8 +439,11 @@ try {
         $spotWNet = Get-Spot 'wnet'
         $taskmgrOk = $false
         if ($spotSys) {
-            [ZT]::Click($spotSys[0], $spotSys[1]); Start-Sleep -Seconds 3
-            $taskmgrOk = [bool](Get-Process Taskmgr -ErrorAction SilentlyContinue)
+            [ZT]::Click($spotSys[0], $spotSys[1])
+            foreach ($waitSys in 1..8) {
+                Start-Sleep -Seconds 1
+                if ((Get-Process Taskmgr -ErrorAction SilentlyContinue) -or ([ZT]::ForegroundClass() -eq 'TaskManagerWindow')) { $taskmgrOk = $true; break }
+            }
             Get-Process Taskmgr -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 1
         }

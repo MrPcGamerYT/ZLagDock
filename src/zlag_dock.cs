@@ -722,15 +722,27 @@ namespace ZLag
             int small = S(24), smallGap = S(8), statusWidth = showStatus ? S(48) + (HasBatteryGlyph() ? S(16) : 0) : 0;
             List<TrayIcon> trayIcons = host != null && showTray ? host.Visible() : new List<TrayIcon>();
             int trayArea = trayIcons.Count * (small + smallGap);
-            int widgetSysW = showWidgetSys ? S(104) : 0, widgetNetW = showWidgetNet ? S(122) : 0;
-            int widgetBatW = showWidgetBat && HasBatteryGlyph() ? S(50) : 0;
-            int widgetWxW = showWidgetWx && WeatherText() != null ? S(104) : 0;
-            int widgetCount = (widgetSysW > 0 ? 1 : 0) + (widgetNetW > 0 ? 1 : 0) + (widgetBatW > 0 ? 1 : 0) + (widgetWxW > 0 ? 1 : 0);
-            int widgetsWidth = widgetSysW + widgetNetW + widgetBatW + widgetWxW + (widgetCount > 0 ? S(10) * widgetCount : 0);
-            dockWidth = pad * 2 + (apps.Count + 1) * (icon + gap) + S(14) + trayArea + statusWidth + smallGap
-                        + (showClock ? gap + clockWidth : 0) + widgetsWidth;
-            int width = dockWidth + S(20), fullHeight = height + lift;
             Rectangle screen = Screen.PrimaryScreen.Bounds;
+            int widgetSysW = showWidgetSys ? S(100) : 0, widgetNetW = showWidgetNet ? S(116) : 0;
+            int widgetBatW = showWidgetBat && HasBatteryGlyph() ? S(50) : 0;
+            int widgetWxW = showWidgetWx && WeatherText() != null ? S(100) : 0;
+            // Fit the screen: on narrow displays drop widgets from the
+            // right (weather, battery, network, system) rather than
+            // pushing the dock's left edge (the Z logo) off-screen.
+            while (true)
+            {
+                int wc = (widgetSysW > 0 ? 1 : 0) + (widgetNetW > 0 ? 1 : 0) + (widgetBatW > 0 ? 1 : 0) + (widgetWxW > 0 ? 1 : 0);
+                int ww = widgetSysW + widgetNetW + widgetBatW + widgetWxW + (wc > 0 ? S(10) * wc : 0);
+                int total = pad * 2 + (apps.Count + 1) * (icon + gap) + S(14) + trayArea + statusWidth + smallGap
+                            + (showClock ? gap + clockWidth : 0) + ww + S(20);
+                if (total <= screen.Width) { dockWidth = total - S(20); break; }
+                if (widgetWxW > 0) { widgetWxW = 0; continue; }
+                if (widgetBatW > 0) { widgetBatW = 0; continue; }
+                if (widgetNetW > 0) { widgetNetW = 0; continue; }
+                if (widgetSysW > 0) { widgetSysW = 0; continue; }
+                dockWidth = total - S(20); break;
+            }
+            int width = dockWidth + S(20), fullHeight = height + lift;
             int left = screen.Left + (screen.Width - width) / 2, windowTop = screen.Bottom - fullHeight - S(6);
             float shownZoom = 1f - (1f - zoom) * (1f - zoom);   // ease-out
 
