@@ -289,12 +289,12 @@ namespace ZLag
             Button windows = MakeButton("Windows controls", S(212), S(100), S(96));
             windows.Click += delegate { Close(); if (stockControls != null) { stockControls(); } };
 
-            float level; bool muted; string name;
+            float startLevel; bool startMuted; string startName;
             setting = true;
-            if (AudioEngine.TryGet(out level, out muted, out name))
+            if (AudioEngine.TryGet(out startLevel, out startMuted, out startName))
             {
-                slider.Value = Math.Max(0, Math.Min(100, (int)Math.Round(level * 100)));
-                deviceLabel.Text = string.IsNullOrEmpty(name) ? "Audio output" : name;
+                slider.Value = Math.Max(0, Math.Min(100, (int)Math.Round(startLevel * 100)));
+                deviceLabel.Text = string.IsNullOrEmpty(startName) ? "Audio output" : startName;
             }
             else
             {
@@ -542,7 +542,7 @@ namespace ZLag
 
         private void UpdateHeader(string wifiSsid, int wifiSignal)
         {
-            string state = Dock.NetState();
+            string state = ZLag.Dock.NetState();   // qualified: Form.Dock (DockStyle) would shadow the type
             if (state == "ethernet")
             {
                 headerLabel.Text = "Ethernet connected" + WiredDetail();
