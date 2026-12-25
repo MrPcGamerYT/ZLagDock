@@ -314,11 +314,35 @@ namespace ZLag
 
                 dock = new Dock();
                 dock.Open();
+                DateTime settingsStamp = DateTime.MinValue;
+                try { settingsStamp = Settings.Stamp; } catch (Exception) { }
                 System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
                 timer.Interval = 500;
                 timer.Tick += delegate
                 {
-                    try { dock.Tick(); }
+                    try
+                    {
+                        // Settings reload: standalone restarts its child
+                        // on a stamp change; hosted must recreate the
+                        // dock, whose settings are read once at
+                        // construction -- otherwise the Settings window
+                        // writes a file nobody reads until sign-in.
+                        DateTime now = DateTime.MinValue;
+                        try { now = Settings.Stamp; } catch (Exception) { }
+                        if (now != DateTime.MinValue && settingsStamp != DateTime.MinValue && now != settingsStamp)
+                        {
+                            settingsStamp = now;
+                            Dock old = dock;
+                            dock = null;
+                            try { old.Release(false); } catch (Exception) { }
+                            try { old.Retire(); } catch (Exception) { }
+                            dock = new Dock();
+                            dock.Open();
+                            Banners.SuppressGlobal();
+                            Log("hosted dock recreated for settings change");
+                        }
+                        if (dock != null) { dock.Tick(); }
+                    }
                     catch (Exception e) { Log(e); }
                 };
                 timer.Start();

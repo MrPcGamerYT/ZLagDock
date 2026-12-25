@@ -32,13 +32,15 @@ namespace ZLag
 
     internal sealed class SettingsForm : Form
     {
-        private readonly ComboBox size, glass, popup, bg;
-        private readonly CheckBox alwaysHide, tray, status, clock, hoverZoom, recent, autoUpdate;
+        private readonly ComboBox size, glass, popup, bg, zoomScale, previewDelay;
+        private readonly CheckBox alwaysHide, tray, status, clock, hoverZoom, recent, autoUpdate, previews;
         private readonly CheckBox widgetSys, widgetNet, widgetBat, widgetWx;
         private static readonly int[] Sizes = { 85, 100, 120 };
         private static readonly int[] Alphas = { 255, 240, 226, 205 };
         private static readonly int[] Seconds = { 5, 7, 10, 20 };
         private static readonly int[] Bgs = { 120, 165, 205 };
+        private static readonly int[] ZoomScales = { 130, 150, 160, 180, 200 };
+        private static readonly int[] PreviewDelays = { 200, 400, 700, 1000 };
         private int row = 110;
 
         public SettingsForm()
@@ -48,7 +50,7 @@ namespace ZLag
             Font = new Font("Segoe UI", 9f);
             AutoScaleDimensions = new SizeF(96f, 96f);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(460, 692);
+            ClientSize = new Size(460, 780);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -103,6 +105,9 @@ namespace ZLag
             widgetBat = Tick("Widgets: battery level", Settings.Get("widgetbat", 1) == 1);
             widgetWx = Tick("Widgets: weather", Settings.Get("widgetwx", 1) == 1);
             hoverZoom = Tick("Animate icon zoom on hover", Settings.Get("hoverzoom", 1) == 1);
+            zoomScale = Choice("Zoom size", new string[] { "1.3x", "1.5x", "1.6x", "1.8x", "2.0x" }, ZoomScales, Settings.Get("zoomscale", 160));
+            previews = Tick("Window previews on hover", Settings.Get("previews", 1) == 1);
+            previewDelay = Choice("Preview delay", new string[] { "0.2 seconds", "0.4 seconds", "0.7 seconds", "1 second" }, PreviewDelays, Settings.Get("previewdelay", 400));
             row += 8;
             Heading("Start menu");
             recent = Tick("Show recently opened files", Settings.Get("showrecent", 1) == 1);
@@ -296,6 +301,8 @@ namespace ZLag
                 "alwayshide=" + (alwaysHide.Checked ? 1 : 0),
                 "showtray=" + (tray.Checked ? 1 : 0), "showstatus=" + (status.Checked ? 1 : 0),
                 "showclock=" + (clock.Checked ? 1 : 0), "hoverzoom=" + (hoverZoom.Checked ? 1 : 0),
+                "zoomscale=" + ZoomScales[zoomScale.SelectedIndex], "previews=" + (previews.Checked ? 1 : 0),
+                "previewdelay=" + PreviewDelays[previewDelay.SelectedIndex],
                 "widgetsys=" + (widgetSys.Checked ? 1 : 0), "widgetnet=" + (widgetNet.Checked ? 1 : 0),
                 "widgetbat=" + (widgetBat.Checked ? 1 : 0), "widgetwx=" + (widgetWx.Checked ? 1 : 0),
                 "showrecent=" + (recent.Checked ? 1 : 0),

@@ -104,8 +104,64 @@ namespace ZLag
         [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder name, ref int size);
         [DllImport("shell32.dll")] public static extern IntPtr SHAppBarMessage(int message, ref AppBarData data);
+        // Real OS build via RtlGetVersion: Environment.OSVersion lies
+        // (reports 6.2.9200) in any process without a supportedOS
+        // manifest -- including this exe -- which silently disabled
+        // every Win11 branch (>= 22000) in standalone mode.
+        public static int OsBuild()
+        {
+            try
+            {
+                OsVersionInfo info = new OsVersionInfo();
+                info.Size = (uint)Marshal.SizeOf(typeof(OsVersionInfo));
+                if (RtlGetVersion(ref info) == 0) { return (int)info.BuildNumber; }
+            }
+            catch (Exception) { }
+            return Environment.OSVersion.Version.Build;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct OsVersionInfo
+        {
+            public uint Size;
+            public uint Major;
+            public uint Minor;
+            public uint BuildNumber;
+            public uint PlatformId;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Type;
+        }
+
+        [DllImport("ntdll.dll")] private static extern int RtlGetVersion(ref OsVersionInfo version);
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr w, int attribute, out int value, int size);
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr w, int attribute, ref int value, int size);
+
+        // Live DWM thumbnails for hover previews (zlag_preview.cs).
+        [DllImport("dwmapi.dll")] public static extern int DwmRegisterThumbnail(IntPtr dest, IntPtr source, out IntPtr thumb);
+        [DllImport("dwmapi.dll")] public static extern int DwmUnregisterThumbnail(IntPtr thumb);
+        [DllImport("dwmapi.dll")] public static extern int DwmQueryThumbnailSourceSize(IntPtr thumb, out int width, out int height);
+        [DllImport("dwmapi.dll")] public static extern int DwmUpdateThumbnailProperties(IntPtr thumb, ref DwmThumbProps props);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct DwmThumbProps
+        {
+            public uint Flags;
+            public Rectangle Dest;
+            public Rectangle Src;
+            public byte Opacity;
+            public bool FVisible;
+            public bool FSourceWindow;
+        }
+
+        public static string TitleOf(IntPtr w)
+        {
+            try
+            {
+                System.Text.StringBuilder sb = new System.Text.StringBuilder(512);
+                if (GetWindowText(w, sb, sb.Capacity) > 0) { return sb.ToString(); }
+            }
+            catch (Exception) { }
+            return "";
+        }
 
         public static string ClassOf(IntPtr w)
         {
@@ -463,7 +519,7 @@ namespace ZLag
                 {
                     Native.SetLayeredWindowAttributes(w, 0, alpha, 2);
                 }
-                if (Environment.OSVersion.Version.Build >= 22000 && !coloured.Contains(w))
+                if (Native.OsBuild() >= 22000 && !coloured.Contains(w))
                 {
                     int caption = 0x0048101E, border = 0x00FF50A0;   // 0x00BBGGRR
                     Native.DwmSetWindowAttribute(w, 35, ref caption, 4);
@@ -592,13 +648,22 @@ namespace ZLag
         private readonly bool showWidgetSys = Settings.Get("widgetsys", 1) == 1, showWidgetNet = Settings.Get("widgetnet", 1) == 1,
                               showWidgetBat = Settings.Get("widgetbat", 1) == 1, showWidgetWx = Settings.Get("widgetwx", 1) == 1;
         private readonly bool animateZoom = Settings.Get("hoverzoom", 1) == 1;
+        private readonly float maxScale = Math.Max(1f, Math.Min(2f, Settings.Get("zoomscale", 160) / 100f));
         private readonly int bgAlpha = Math.Max(60, Math.Min(255, Settings.Get("bgalpha", 165)));
         private readonly System.Windows.Forms.Timer edge = new System.Windows.Forms.Timer();
         private readonly System.Windows.Forms.Timer zoomTimer = new System.Windows.Forms.Timer();
-        private int zoomSlot = -1;              // slot the zoom animation is sized for
-        private float zoom;                     // 0 = resting size, 1 = fully zoomed
-        private int zoomLastTick;               // TickCount of the last zoom frame
-        private bool zoomAnimating;             // true between first and final zoom frame
+        // Magnifier (lumbak-style): amount animates in time (150 ms in,
+        // 200 ms out, smoothstepped) while scales follow the pointer
+        // directly each frame -- no lag, however fast it moves.
+        private float magT;
+        private int magLastX = -1;              // screen x of pointer while magnifying (-1: none)
+        private int zoomLastTick;               // TickCount of the last magnifier frame
+        private bool zoomAnimating;             // true while the magnifier is not at rest
+        private int magRowLeft, magRowRight;    // screen px: rest tile row bounds (last draw)
+        private int magReachL, magReachR;       // px of bubble room reserved around the row
+        private int magShiftAfter;              // px the content after the tiles is pushed now
+        private int magActiveGrow;              // px the tallest tile grows upward now
+        private PreviewController previews;
 
         public Dock()
         {
@@ -613,6 +678,7 @@ namespace ZLag
             InstallTrayShowHook();
             zoomTimer.Interval = 16;
             zoomTimer.Tick += ZoomTick;
+            previews = new PreviewController(this);
         }
 
         protected override CreateParams CreateParams
@@ -658,6 +724,18 @@ namespace ZLag
             return ok ? name.ToString() : "";
         }
 
+        private static readonly int OwnPid = Process.GetCurrentProcess().Id;
+
+        // Windows of our own process that must never appear as
+        // apps. In hosted mode our process IS explorer.exe, so a
+        // bare PID check also excluded every File Explorer window;
+        // only our own WinForms windows (dock, panels, settings)
+        // are excluded -- by class, which no shell window wears.
+        private static bool IsOwnForm(IntPtr w, uint pid)
+        {
+            return pid == OwnPid && Native.ClassOf(w).StartsWith("WindowsForms");
+        }
+
         private static bool BelongsOnDock(IntPtr w)
         {
             if (!Native.IsWindowVisible(w)) { return false; }
@@ -690,7 +768,7 @@ namespace ZLag
             {
                 uint pid;
                 Native.GetWindowThreadProcessId(w, out pid);
-                if (pid == own || !BelongsOnDock(w)) { return true; }
+                if (IsOwnForm(w, pid) || !BelongsOnDock(w)) { return true; }
                 StringBuilder title = new StringBuilder(256);
                 if (Native.GetWindowText(w, title, title.Capacity) == 0) { return true; }
                 string path = PathOf(w);
@@ -764,6 +842,38 @@ namespace ZLag
         private void Draw()
         {
             int icon = S(40), gap = S(12), pad = S(12), height = S(62), lift = S(14), clockWidth = showClock ? S(78) : 0;
+            float magUnit = animateZoom ? maxScale - 1f : 0f;
+            if (magUnit > 0f)
+            {
+                int growMax = (int)Math.Round(icon * magUnit);
+                lift = Math.Max(lift, growMax - S(9) + S(4));
+                magActiveGrow = growMax;
+            }
+            else { magActiveGrow = 0; }
+            // Reserved bubble room around the tile row while magnifying
+            // (lumbak magnify::reach, per unit of magnification): the
+            // dock is sized for the fully magnified row up front, so it
+            // never resizes while the pointer moves along the icons.
+            float[] tileCentersRel = new float[apps.Count + 1];
+            {
+                float cxRel = 0f;
+                for (int i = 0; i <= apps.Count; i++)
+                {
+                    tileCentersRel[i] = cxRel + icon / 2f;
+                    cxRel += icon + gap;
+                    if (i == 0) { cxRel += S(14); }
+                }
+            }
+            int reachL = 0, reachR = 0;
+            if (magUnit > 0f)
+            {
+                float rl, rr;
+                MagnifyReach(tileCentersRel, icon + gap, out rl, out rr);
+                reachL = (int)Math.Round(rl * magUnit);
+                reachR = (int)Math.Round(rr * magUnit);
+            }
+            magReachL = reachL;
+            magReachR = reachR;
             // All tray icons show at once in one small row (no overflow
             // arrow, no custom menus); network and volume are separate
             // press targets that reach Windows' own flyouts/menus.
@@ -781,7 +891,7 @@ namespace ZLag
             {
                 int wc = (widgetSysW > 0 ? 1 : 0) + (widgetNetW > 0 ? 1 : 0) + (widgetBatW > 0 ? 1 : 0) + (widgetWxW > 0 ? 1 : 0);
                 int ww = widgetSysW + widgetNetW + widgetBatW + widgetWxW + (wc > 0 ? S(10) * wc : 0);
-                int total = pad * 2 + (apps.Count + 1) * (icon + gap) + S(14) + trayArea + statusWidth + smallGap
+                int total = pad * 2 + (apps.Count + 1) * (icon + gap) + reachL + reachR + S(14) + trayArea + statusWidth + smallGap
                             + (showClock ? gap + clockWidth : 0) + ww + S(20);
                 if (total <= screen.Width) { dockWidth = total - S(20); break; }
                 if (widgetWxW > 0) { widgetWxW = 0; continue; }
@@ -792,7 +902,42 @@ namespace ZLag
             }
             int width = dockWidth + S(20), fullHeight = height + lift;
             int left = screen.Left + (screen.Width - width) / 2, windowTop = screen.Bottom - fullHeight - S(6);
-            float shownZoom = 1f - (1f - zoom) * (1f - zoom);   // ease-out
+            // Magnifier state for this frame: per-tile scale and slide
+            // offset (screen px), from the pointer position the
+            // stepping timer last saw. At rest everything is 1/0 and
+            // the layout below stays the rest layout the tests read.
+            float magAmount = MagnifyAmount(magT);
+            float[] magScales = new float[apps.Count + 1];
+            int[] magOffsets = new int[apps.Count + 1];
+            for (int i = 0; i < magScales.Length; i++) { magScales[i] = 1f; }
+            magShiftAfter = 0;
+            magRowLeft = left + S(10) + pad + reachL;
+            magRowRight = magRowLeft + (int)tileCentersRel[tileCentersRel.Length - 1] + icon / 2;
+            if (magUnit > 0f && magT > 0f && magLastX >= 0)
+            {
+                float pitch = icon + gap;
+                float[] growth = new float[apps.Count + 1];
+                float beforePtr = 0f;
+                for (int i = 0; i <= apps.Count; i++)
+                {
+                    float center = magRowLeft + tileCentersRel[i];
+                    float s = 1f + magUnit * magAmount * MagnifyFalloff(magLastX - center, pitch);
+                    magScales[i] = s;
+                    growth[i] = pitch * (s - 1f);
+                    float frac = (magLastX - (center - pitch / 2f)) / pitch;
+                    if (frac < 0f) { frac = 0f; }
+                    if (frac > 1f) { frac = 1f; }
+                    beforePtr += growth[i] * frac;
+                }
+                float acc = 0f;
+                for (int i = 0; i <= apps.Count; i++)
+                {
+                    magOffsets[i] = (int)Math.Round(acc + growth[i] / 2f - beforePtr);
+                    acc += growth[i];
+                }
+                int lastTile = apps.Count;
+                magShiftAfter = magOffsets[lastTile] + (int)Math.Round(icon * (magScales[lastTile] - 1f) / 2f);
+            }
 
             using (Bitmap canvas = new Bitmap(width, fullHeight, PixelFormat.Format32bppArgb))
             {
@@ -812,45 +957,53 @@ namespace ZLag
                     }
 
                     slots.Clear();
-                    int x = S(10) + pad, top = lift + S(9);
+                    int x = S(10) + pad + reachL, top = lift + S(9);
                     for (int i = 0; i <= apps.Count; i++)
                     {
                         Item item = AddSlot(i == 0 ? "z" : "app", new Rectangle(x, top, icon, icon));
-                        Rectangle draw = item.Area;
-                        // Hover zooms the icon around its own centre; it does
-                        // not lift (the hit area above stays the un-zoomed slot).
-                        // The zoom is animated (see ZoomTick): `zoom` goes
-                        // 0 -> 1 over a few frames instead of jumping.
-                        if (i == zoomSlot && zoom > 0f)
+                        // Magnified draw rect: scaled around the tile's
+                        // bottom-centre (icons grow upward out of the bar)
+                        // and slid by the magnifier offset, so the icon
+                        // under the pointer stays put. At rest this is
+                        // exactly the old draw rect; slot/hit areas and
+                        // the layout file never move.
+                        Rectangle draw = i == 0 ? Rectangle.Inflate(item.Area, S(4), S(4)) : Rectangle.Inflate(item.Area, -S(2), -S(2));
+                        float tileScale = i < magScales.Length ? magScales[i] : 1f;
+                        int tileOffset = i < magOffsets.Length ? magOffsets[i] : 0;
+                        if (tileScale > 1f)
                         {
-                            int grow = (int)Math.Round(S(6) * shownZoom);
-                            draw = Rectangle.Inflate(item.Area, grow, grow);
+                            int nw = (int)Math.Round(draw.Width * tileScale);
+                            int nh = (int)Math.Round(draw.Height * tileScale);
+                            draw = new Rectangle(draw.X + (draw.Width - nw) / 2 + tileOffset, draw.Bottom - nh, nw, nh);
                         }
+                        else if (tileOffset != 0) { draw.Offset(tileOffset, 0); }
                         if (i == 0)
                         {
-                            if (logo != null) { g.DrawImage(logo, Rectangle.Inflate(draw, S(4), S(4))); }
+                            if (logo != null) { g.DrawImage(logo, draw); }
                         }
                         else
                         {
                             App app = apps[i - 1];
                             item.App = app;
-                            g.DrawImage(IconFor(app), Rectangle.Inflate(draw, -S(2), -S(2)));
+                            g.DrawImage(IconFor(app), draw);
                             if (app.Windows.Count > 0)
                             {
                                 int mark = app.Active ? S(18) : S(5);
                                 using (SolidBrush dot = new SolidBrush(app.Active ? Color.FromArgb(0, 200, 255) : Color.FromArgb(200, 185, 255)))
                                 {
-                                    g.FillRectangle(dot, x + (icon - mark) / 2, top + icon + S(3), mark, S(3));
+                                    g.FillRectangle(dot, draw.X + (draw.Width - mark) / 2, top + icon + S(3), mark, S(3));
                                 }
                             }
                         }
                         x += icon + gap;
                         if (i == 0)
                         {
-                            using (Pen line = new Pen(Color.FromArgb(90, 150, 130, 255), scale)) { g.DrawLine(line, x, top + S(4), x, top + icon - S(4)); }
+                            int sepX = x + (magOffsets.Length > 0 ? magOffsets[0] : 0);
+                            using (Pen line = new Pen(Color.FromArgb(90, 150, 130, 255), scale)) { g.DrawLine(line, sepX, top + S(4), sepX, top + icon - S(4)); }
                             x += S(14);
                         }
                     }
+                    x += magShiftAfter;
 
                     // Notification-area icons of running apps, all shown
                     // at once in one small row. Their clicks and
@@ -861,13 +1014,7 @@ namespace ZLag
                     {
                         Item item = AddSlot("tray", new Rectangle(x, top + (icon - small) / 2, small, small));
                         item.Icon = trayIcon;
-                        Rectangle draw = item.Area;
-                        if (slots.Count - 1 == zoomSlot && zoom > 0f)
-                        {
-                            int grow = (int)Math.Round(S(4) * shownZoom);
-                            draw = Rectangle.Inflate(item.Area, grow, grow);
-                        }
-                        g.DrawImage(trayIcon.Image, draw);
+                        g.DrawImage(trayIcon.Image, item.Area);
                         x += small + smallGap;
                     }
 
@@ -884,17 +1031,15 @@ namespace ZLag
                             middle.Alignment = StringAlignment.Center;
                             middle.LineAlignment = StringAlignment.Center;
                             Item net = AddSlot("net", new Rectangle(x, top, netWidth, icon));
-                            float netZoom = slots.Count - 1 == zoomSlot ? shownZoom : 0f;
-                            using (Font glyphs = new Font("Segoe MDL2 Assets", (10.5f + 2.5f * netZoom) * scale))
+                            using (Font glyphs = new Font("Segoe MDL2 Assets", 10.5f * scale))
                             {
-                                g.DrawString(NetGlyph(), glyphs, netZoom > 0f ? Brushes.White : Brushes.Gainsboro, net.Area, middle);
+                                g.DrawString(NetGlyph(), glyphs, Brushes.Gainsboro, net.Area, middle);
                             }
                             x += netWidth;
                             Item vol = AddSlot("vol", new Rectangle(x, top, volWidth, icon));
-                            float volZoom = slots.Count - 1 == zoomSlot ? shownZoom : 0f;
-                            using (Font glyphs = new Font("Segoe MDL2 Assets", (10.5f + 2.5f * volZoom) * scale))
+                            using (Font glyphs = new Font("Segoe MDL2 Assets", 10.5f * scale))
                             {
-                                g.DrawString(VolGlyphs(), glyphs, volZoom > 0f ? Brushes.White : Brushes.Gainsboro, vol.Area, middle);
+                                g.DrawString(VolGlyphs(), glyphs, Brushes.Gainsboro, vol.Area, middle);
                             }
                             x += volWidth + smallGap;
                         }
@@ -924,12 +1069,12 @@ namespace ZLag
                     // lumbak dock popularized): system load, network
                     // throughput, battery and weather -- each its own
                     // press target opening its own surface.
-                    if (widgetSysW > 0) { DrawWidget(g, "wsys", x, top, widgetSysW, "CPU \u00B7 RAM", SysLoadText(), shownZoom); x += widgetSysW + S(10); }
-                    if (widgetNetW > 0) { DrawWidget(g, "wnet", x, top, widgetNetW, "DOWN \u00B7 UP", NetSpeedText(), shownZoom); x += widgetNetW + S(10); }
-                    if (widgetBatW > 0) { DrawWidget(g, "wbat", x, top, widgetBatW, "BATTERY", BatteryText(), shownZoom); x += widgetBatW + S(10); }
-                    if (widgetWxW > 0) { DrawWidget(g, "wwx", x, top, widgetWxW, "WEATHER", WeatherText(), shownZoom); x += widgetWxW + S(10); }
+                    if (widgetSysW > 0) { DrawWidget(g, "wsys", x, top, widgetSysW, "CPU \u00B7 RAM", SysLoadText()); x += widgetSysW + S(10); }
+                    if (widgetNetW > 0) { DrawWidget(g, "wnet", x, top, widgetNetW, "DOWN \u00B7 UP", NetSpeedText()); x += widgetNetW + S(10); }
+                    if (widgetBatW > 0) { DrawWidget(g, "wbat", x, top, widgetBatW, "BATTERY", BatteryText()); x += widgetBatW + S(10); }
+                    if (widgetWxW > 0) { DrawWidget(g, "wwx", x, top, widgetWxW, "WEATHER", WeatherText()); x += widgetWxW + S(10); }
                 }
-                // During a zoom animation only the pixels move: skipping
+                // While the magnifier is active only the pixels move: skipping
                 // the layout write and the topmost re-assert per frame
                 // keeps the frames on schedule (they run again on the
                 // final frame, when zoomAnimating goes false).
@@ -939,10 +1084,10 @@ namespace ZLag
             }
         }
 
-        private void DrawWidget(Graphics g, string kind, int x, int top, int w, string label, string value, float zoomValue)
+        private void DrawWidget(Graphics g, string kind, int x, int top, int w, string label, string value)
         {
             AddSlot(kind, new Rectangle(x, top, w, S(40)));
-            float zf = slots.Count - 1 == zoomSlot ? zoomValue : 0f;
+
             using (StringFormat center = new StringFormat())
             {
                 center.Alignment = StringAlignment.Center;
@@ -950,7 +1095,7 @@ namespace ZLag
                 {
                     g.DrawString(label, small, Brushes.Silver, new RectangleF(x, top + S(1), w, S(13)), center);
                 }
-                using (Font val = new Font("Segoe UI Semibold", (10.5f + 2f * zf) * scale))
+                using (Font val = new Font("Segoe UI Semibold", 10.5f * scale))
                 {
                     g.DrawString(value ?? "", val, Brushes.White, new RectangleF(x, top + S(15), w, S(22)), center);
                 }
@@ -1295,10 +1440,24 @@ namespace ZLag
         public void Release(bool uninstalling)
         {
             zoomTimer.Stop();
+            if (previews != null) { previews.Dispose(); previews = null; }
             if (uninstalling) { Taskbar.RestoreOnScreen(); }
             if (host != null) { host.Dispose(); host = null; }
             if (notifications != null) { notifications.Dispose(); notifications = null; }
             UseOwnStart(false);
+        }
+
+        // Hosted settings reload: this instance is being replaced by
+        // a fresh Dock (which re-reads every setting). Stop its
+        // timers, hide and dispose it; the caller opens the new one.
+        internal void Retire()
+        {
+            try { edge.Stop(); } catch (Exception) { }
+            try { zoomTimer.Stop(); } catch (Exception) { }
+            if (previews != null) { previews.Dispose(); previews = null; }
+            try { Hide(); } catch (Exception) { }
+            try { tip.Dispose(); } catch (Exception) { }
+            try { Dispose(); } catch (Exception) { }
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -1333,7 +1492,7 @@ namespace ZLag
             {
                 uint pid;
                 Native.GetWindowThreadProcessId(w, out pid);
-                if (pid == own || !BelongsOnDock(w) || Native.IsIconic(w) || !Screen.FromHandle(w).Primary) { return true; }
+                if (IsOwnForm(w, pid) || !BelongsOnDock(w) || Native.IsIconic(w) || !Screen.FromHandle(w).Primary) { return true; }
                 maximized = Native.IsZoomed(w);
                 return false;
             }, IntPtr.Zero);
@@ -1438,7 +1597,7 @@ namespace ZLag
             {
                 uint pid;
                 Native.GetWindowThreadProcessId(w, out pid);
-                if (pid == own || !BelongsOnDock(w)) { return true; }
+                if (IsOwnForm(w, pid) || !BelongsOnDock(w)) { return true; }
                 StringBuilder title = new StringBuilder(256);
                 if (Native.GetWindowText(w, title, title.Capacity) == 0) { return true; }
                 if (w == foreground) { switcherStart = items.Count; }
@@ -1513,34 +1672,94 @@ namespace ZLag
             return -1;
         }
 
-        // Smooth hover zoom: grow the hovered icon (or shrink it back when
-        // the pointer leaves) over a few 16 ms frames instead of jumping
-        // between two sizes. Only the drawn size animates -- slot hit areas
-        // never change, so clicks always land where the layout file says.
+        // Lumbak-style magnifier (bar/magnify.rs): the amount animates
+        // in time (150 ms in, 200 ms out, smoothstepped) while the
+        // scales follow the pointer directly each frame -- no lag,
+        // however fast it moves -- so the bubble always settles fully
+        // in or out. Only the drawn tiles move; slot hit areas and
+        // the layout file never change.
+        private static float MagnifyAmount(float t) { return t * t * (3f - 2f * t); }
+
+        // Cosine falloff over 2.6 tiles: how far a tile `d` px from
+        // the pointer grows, 0..1 of the full magnification.
+        private static float MagnifyFalloff(float d, float tile)
+        {
+            float x = Math.Min(Math.Abs(d) / (tile * 2.6f), 1f);
+            return ((float)Math.Cos(Math.PI * x) + 1f) / 2f;
+        }
+
+        // How far the magnified row reaches past its rest ends (left,
+        // right), at most, wherever the pointer is along it, per unit
+        // of magnification: measured over every pointer position so
+        // the reserved room never has to change while moving.
+        private static void MagnifyReach(float[] centers, float tile, out float reachL, out float reachR)
+        {
+            reachL = 0f; reachR = 0f;
+            if (centers.Length == 0) { return; }
+            float lo = centers[0] - tile * 1.5f;
+            float hi = centers[centers.Length - 1] + tile * 1.5f;
+            int steps = Math.Max(1, (int)Math.Ceiling((hi - lo) / (tile / 32f)));
+            for (int k = 0; k <= steps; k++)
+            {
+                float x = lo + (hi - lo) * k / steps;
+                float before = 0f, total = 0f;
+                foreach (float c in centers)
+                {
+                    float g = tile * MagnifyFalloff(x - c, tile);
+                    total += g;
+                    float frac = (x - (c - tile / 2f)) / tile;
+                    if (frac < 0f) { frac = 0f; }
+                    if (frac > 1f) { frac = 1f; }
+                    before += g * frac;
+                }
+                if (before > reachL) { reachL = before; }
+                if (total - before > reachR) { reachR = total - before; }
+            }
+        }
+
+        // Pointer over the tile row itself (extended to the screen
+        // edge below the dock, and by the reserved reach while
+        // magnified), the only place magnification turns on.
+        private bool PointerOverRow()
+        {
+            try
+            {
+                Point p = Cursor.Position;
+                Rectangle screen = Screen.PrimaryScreen.Bounds;
+                int left = magRowLeft - (magT > 0f ? magReachL : 0);
+                int right = magRowRight + (magT > 0f ? magReachR : 0);
+                return p.X >= left && p.X < right && p.Y >= dockScreenTop - magActiveGrow - S(6) && p.Y <= screen.Bottom;
+            }
+            catch (Exception) { return false; }
+        }
+
         private void ZoomTick(object sender, EventArgs e)
         {
-            float target = hover >= 0 && animateZoom ? 1f : 0f;
-            // Keep the current zoom when the pointer moves to a neighbouring
-            // icon: restarting from 0 made the animation look like two
-            // disconnected jumps instead of one motion.
-            if (hover >= 0 && zoomSlot != hover) { zoomSlot = hover; }
-            // Advance by real elapsed time (~90 ms end to end), not by a
-            // fixed step per timer tick: fixed steps bunch into visible
-            // half-size jumps whenever a frame lands late.
+            if (!animateZoom || maxScale <= 1f) { zoomTimer.Stop(); zoomAnimating = false; return; }
+            // Advance by real elapsed time, not fixed steps: fixed
+            // steps bunch into visible jumps whenever a frame lands late.
             int now = Environment.TickCount;
             int delta = zoomLastTick == 0 ? 16 : now - zoomLastTick;
             zoomLastTick = now;
             if (delta < 0) { delta = 0; }
-            float step = delta / 90f;
-            if (zoom < target) { zoom = Math.Min(target, zoom + step); }
-            else if (zoom > target) { zoom = Math.Max(target, zoom - step); }
-            zoomAnimating = zoom != target;
+            if (delta > 100) { delta = 100; }
+            bool over = PointerOverRow();
+            if (over)
+            {
+                magLastX = Cursor.Position.X;
+                magT = Math.Min(1f, magT + delta / 150f);
+            }
+            else if (magT > 0f)
+            {
+                magT = Math.Max(0f, magT - delta / 200f);
+            }
+            zoomAnimating = over || magT > 0f;
             Draw();
             if (!zoomAnimating)
             {
                 zoomTimer.Stop();
                 zoomLastTick = 0;
-                if (target == 0f) { zoomSlot = -1; }
+                magLastX = -1;
             }
         }
 
@@ -1550,7 +1769,8 @@ namespace ZLag
             if (slot != hover)
             {
                 hover = slot;
-                if (slot >= 0 && animateZoom) { zoomSlot = slot; zoomLastTick = 0; zoomTimer.Start(); }
+                if (animateZoom && maxScale > 1f) { zoomLastTick = 0; zoomTimer.Start(); }
+                if (previews != null) { previews.HoverChanged(); }
                 string text = slot < 0 ? "" : (slots[slot].Icon != null ? slots[slot].Icon.Tip
                               : (slots[slot].App != null ? slots[slot].App.Title
                               : (slots[slot].Kind == "net" ? "Network \u00B7 click for available networks \u00B7 right-click for its menu"
@@ -1568,7 +1788,8 @@ namespace ZLag
         protected override void OnMouseLeave(EventArgs e)
         {
             // Shrink back smoothly (ZoomTick drives it to 0 and stops).
-            if (hover != -1) { hover = -1; zoomLastTick = 0; zoomTimer.Start(); }
+            if (hover != -1) { hover = -1; if (animateZoom && maxScale > 1f) { zoomLastTick = 0; zoomTimer.Start(); } }
+            if (previews != null) { previews.LeftDock(); }
         }
 
         // The same Z start menu on Windows 10 and Windows 11: the Z button and
@@ -1709,11 +1930,34 @@ namespace ZLag
             catch (FileNotFoundException) { }
         }
 
-        private static void Focus(IntPtr w)
+        internal static void Focus(IntPtr w)
         {
             if (Native.IsIconic(w)) { Native.ShowWindow(w, 9); }
             if (!Native.SetForegroundWindow(w)) { Native.SwitchToThisWindow(w, true); }
         }
+
+        // For the preview controller: what is hovered now, where a
+        // slot sits on screen (rest rect, unmagnified), the dock's
+        // top edge, the DPI scaler and an app's icon bitmap.
+        internal List<App> AppsSnapshot { get { return new List<App>(apps); } }
+
+        internal List<Item> ItemsSnapshot { get { return new List<Item>(slots); } }
+
+        internal Item HoverItem
+        {
+            get { return hover >= 0 && hover < slots.Count ? slots[hover] : null; }
+        }
+
+        internal Rectangle ScreenRectOf(Item item)
+        {
+            return new Rectangle(item.Area.X + dockScreenLeft, item.Area.Y + dockScreenTop, item.Area.Width, item.Area.Height);
+        }
+
+        internal int DockTop { get { return dockScreenTop; } }
+
+        internal int ScalePx(int value) { return S(value); }
+
+        internal Bitmap AppIcon(App app) { return IconFor(app); }
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
@@ -1921,7 +2165,7 @@ namespace ZLag
                 try { Process.Start("ms-availablenetworks:"); try { TrayHost.LogTray("network: ms-availablenetworks launched"); } catch (Exception) { } AnchorFlyoutBriefly(); return; }
                 catch (Exception) { }
             }
-            if (!right && item.Kind == "vol" && Environment.OSVersion.Version.Build >= 22000)
+            if (!right && item.Kind == "vol" && Native.OsBuild() >= 22000)
             {
                 // Windows 11 only: ms-controlcenter: opens Quick Settings
                 // directly (ShellHost) -- the same protocol the stock
@@ -1939,7 +2183,7 @@ namespace ZLag
                 }
                 catch (Exception) { }
             }
-            if (!right && item.Kind == "vol" && Environment.OSVersion.Version.Build >= 22000)
+            if (!right && item.Kind == "vol" && Native.OsBuild() >= 22000)
             {
                 // Windows 11's volume surface is Quick Settings, which
                 // Win+A opens natively -- no taskbar involvement at all.
