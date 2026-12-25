@@ -912,7 +912,7 @@ namespace ZLag
         // Cached providers so painting never blocks on hardware counters
         // or the network. Weather refreshes on a background thread.
 
-        private static readonly PerformanceCounter cpuCounter = MakeCpuCounter();
+        private static PerformanceCounter cpuCounter;
 
         private static PerformanceCounter MakeCpuCounter()
         {
@@ -920,14 +920,74 @@ namespace ZLag
             catch (Exception) { return null; }
         }
 
-        private static string sysCache, netCache = "0 B/s \u00B7 0 B/s";
-        private static DateTime sysAt = DateTime.MinValue, netAt = DateTime.MinValue;
-        private static long lastRx, lastTx;
+        private static volatile string sysCache = "-", netCache = "0 B/s \u00B7 0 B/s", batCache = "-";
+        private static volatile bool samplerStarted;
+
+        // All sampling happens on this background thread: PerformanceCounter
+        // cold-start and interface enumeration can take seconds and must
+        // never block the paint/UI thread (they delayed clicks past the
+        // user's -- and the tests' -- patience). Paint only reads caches.
+        private static void StartSampler()
+        {
+            if (samplerStarted) { return; }
+            samplerStarted = true;
+            Thread t = new Thread(SampleLoop);
+            t.IsBackground = true;
+            t.Name = "ZLagDockWidgets";
+            t.Start();
+        }
+
+        private static void SampleLoop()
+        {
+            cpuCounter = MakeCpuCounter();
+            long rx = 0, tx = 0;
+            DateTime lastNet = DateTime.MinValue;
+            while (true)
+            {
+                try { sysCache = SampleSys(); } catch (Exception) { }
+                try
+                {
+                    string state = ComputeNetState();
+                    if (state != netStateField)
+                    {
+                        netStateField = state;
+                        try { TrayHost.LogTray("networkState=" + state); } catch (Exception) { }
+                    }
+                }
+                catch (Exception) { }
+                try
+                {
+                    long nrx = 0, ntx = 0;
+                    foreach (System.Net.NetworkInformation.NetworkInterface ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                    {
+                        if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) { continue; }
+                        if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback) { continue; }
+                        System.Net.NetworkInformation.IPv4InterfaceStatistics st = ni.GetIPv4Statistics();
+                        nrx += st.BytesReceived;
+                        ntx += st.BytesSent;
+                    }
+                    DateTime now = DateTime.Now;
+                    if (lastNet != DateTime.MinValue && nrx >= rx && ntx >= tx)
+                    {
+                        double secs = Math.Max(0.2, (now - lastNet).TotalSeconds);
+                        netCache = FmtRate((nrx - rx) / secs) + " \u00B7 " + FmtRate((ntx - tx) / secs);
+                    }
+                    rx = nrx; tx = ntx; lastNet = now;
+                }
+                catch (Exception) { }
+                try { batCache = SampleBattery(); } catch (Exception) { }
+                Thread.Sleep(1000);
+            }
+        }
 
         private static string SysLoadText()
         {
-            DateTime now = DateTime.Now;
-            if (sysCache != null && (now - sysAt).TotalSeconds < 1) { return sysCache; }
+            StartSampler();
+            return sysCache;
+        }
+
+        private static string SampleSys()
+        {
             string cpu = "-", ram = "-";
             try { if (cpuCounter != null) { cpu = ((int)Math.Round(cpuCounter.NextValue())) + "%"; } } catch (Exception) { }
             try
@@ -937,9 +997,7 @@ namespace ZLag
                 if (Native.GlobalMemoryStatusEx(ref ms)) { ram = ms.MemoryLoad + "%"; }
             }
             catch (Exception) { }
-            sysCache = cpu + " \u00B7 " + ram;
-            sysAt = now;
-            return sysCache;
+            return cpu + " \u00B7 " + ram;
         }
 
         private static string FmtRate(double bytesPerSec)
@@ -951,34 +1009,17 @@ namespace ZLag
 
         private static string NetSpeedText()
         {
-            DateTime now = DateTime.Now;
-            if ((now - netAt).TotalSeconds < 1) { return netCache; }
-            long rx = 0, tx = 0;
-            try
-            {
-                foreach (System.Net.NetworkInformation.NetworkInterface ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
-                {
-                    if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) { continue; }
-                    if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback) { continue; }
-                    System.Net.NetworkInformation.IPv4InterfaceStatistics st = ni.GetIPv4Statistics();
-                    rx += st.BytesReceived;
-                    tx += st.BytesSent;
-                }
-            }
-            catch (Exception) { }
-            if (netAt != DateTime.MinValue)
-            {
-                double secs = Math.Max(0.2, (now - netAt).TotalSeconds);
-                if (rx >= lastRx && tx >= lastTx)
-                {
-                    netCache = FmtRate((rx - lastRx) / secs) + " \u00B7 " + FmtRate((tx - lastTx) / secs);
-                }
-            }
-            lastRx = rx; lastTx = tx; netAt = now;
+            StartSampler();
             return netCache;
         }
 
         private static string BatteryText()
+        {
+            StartSampler();
+            return batCache;
+        }
+
+        private static string SampleBattery()
         {
             try
             {
@@ -1115,17 +1156,22 @@ namespace ZLag
             return (power.BatteryChargeStatus & BatteryChargeStatus.NoSystemBattery) == 0 && power.BatteryLifePercent <= 1f;
         }
 
-        private static string netStateCache;
-        private static DateTime netStateAt = DateTime.MinValue;
+        // (state sampled by the widget sampler thread)
 
         // Stock-like network state: ethernet when a wired link is up,
         // wifi when a wireless link is up (wired wins, like Windows),
         // otherwise no connection. Cached 2 s (paint calls per frame);
         // changes are logged for diagnosis/tests.
+        private static volatile string netStateField = "none";
+
         private static string NetState()
         {
-            DateTime now = DateTime.Now;
-            if (netStateCache != null && (now - netStateAt).TotalSeconds < 2) { return netStateCache; }
+            StartSampler();
+            return netStateField;
+        }
+
+        private static string ComputeNetState()
+        {
             string state = "none";
             try
             {
@@ -1150,12 +1196,6 @@ namespace ZLag
                 state = wired ? "ethernet" : (wifi ? "wifi" : "none");
             }
             catch (Exception) { }
-            if (state != netStateCache)
-            {
-                try { TrayHost.LogTray("networkState=" + state); } catch (Exception) { }
-            }
-            netStateCache = state;
-            netStateAt = now;
             return state;
         }
 
