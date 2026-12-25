@@ -334,14 +334,22 @@ namespace ZLag
                         if (now != DateTime.MinValue && settingsStamp != DateTime.MinValue && now != settingsStamp)
                         {
                             settingsStamp = now;
-                            Dock old = dock;
-                            dock = null;
-                            try { old.Release(false); } catch (Exception) { }
-                            try { old.Retire(); } catch (Exception) { }
-                            dock = new Dock();
-                            dock.Open();
-                            Banners.SuppressGlobal();
-                            Log("hosted dock recreated for settings change");
+                            // After a restore (--stop/--restore) the user
+                            // has their stock taskbar back on purpose:
+                            // recreating the dock here would hide it again
+                            // and re-arm the hook machinery. Stay retired
+                            // (the Tick below still runs and no-ops).
+                            if (!TraySubclass.Retired)
+                            {
+                                Dock old = dock;
+                                dock = null;
+                                try { old.Release(false); } catch (Exception) { }
+                                try { old.Retire(); } catch (Exception) { }
+                                dock = new Dock();
+                                dock.Open();
+                                Banners.SuppressGlobal();
+                                Log("hosted dock recreated for settings change");
+                            }
                         }
                         if (dock != null) { dock.Tick(); }
                     }

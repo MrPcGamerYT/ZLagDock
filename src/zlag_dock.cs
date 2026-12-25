@@ -986,6 +986,8 @@ namespace ZLag
         private readonly int bgAlpha = Math.Max(60, Math.Min(255, Settings.Get("bgalpha", 165)));
         private readonly System.Windows.Forms.Timer edge = new System.Windows.Forms.Timer();
         private readonly System.Windows.Forms.Timer zoomTimer = new System.Windows.Forms.Timer();
+        // Portions derived from lumbak (https://github.com/Joansitoh/lumbak),
+        // MIT License, Copyright (c) Joansitoh.
         // Magnifier (lumbak-style): amount animates in time (150 ms in,
         // 200 ms out, smoothstepped) while scales follow the pointer
         // directly each frame -- no lag, however fast it moves.
@@ -1016,7 +1018,7 @@ namespace ZLag
             // race left. The WinEventHook re-park stays for
             // standalone mode (and as fallback if subclassing
             // ever failed).
-            if (!TraySubclass.Ensure()) { InstallTrayShowHook(); }
+            if (!TraySubclass.Ensure() && !TraySubclass.Retired) { InstallTrayShowHook(); }
             zoomTimer.Interval = 16;
             zoomTimer.Tick += ZoomTick;
             previews = new PreviewController(this);
@@ -2510,12 +2512,24 @@ namespace ZLag
 
         private void AnchorFlyoutBriefly()
         {
+            // Poll for the flyout, but do not sit on the UI thread
+            // for the full window when nothing is coming (no audio
+            // endpoint, unregistered protocol): once the foreground
+            // has been completely stable for ~400 ms and no flyout
+            // window exists, give up -- the edge watcher still
+            // anchors the flyout if it shows up later, and the
+            // volume path re-checks FindFlyout before its Win+A
+            // fallback so a slow flyout is never toggled shut.
+            IntPtr lastFg = Native.GetForegroundWindow();
+            int stable = 0;
             for (int i = 0; i < 300; i++)
             {
-                IntPtr fh = Native.GetForegroundWindow();
-                if (IsFlyoutClass(Native.ClassOf(fh))) { flyoutHwnd = fh; RepositionFlyout(fh); return; }
-                fh = FindFlyout();
+                IntPtr fgNow = Native.GetForegroundWindow();
+                if (IsFlyoutClass(Native.ClassOf(fgNow))) { flyoutHwnd = fgNow; RepositionFlyout(fgNow); return; }
+                IntPtr fh = FindFlyout();
                 if (fh != IntPtr.Zero) { flyoutHwnd = fh; RepositionFlyout(fh); return; }
+                if (fgNow == lastFg) { stable++; if (stable >= 100) { return; } }
+                else { lastFg = fgNow; stable = 0; }
                 Thread.Sleep(4);
             }
         }
@@ -2616,6 +2630,12 @@ namespace ZLag
                 // ignores marked events. Pace the chord (an
                 // instantaneous down/up can be missed by the shell
                 // hotkey) and verify before claiming success.
+                // The protocol launch above may still be opening
+                // (AnchorFlyoutBriefly gave up early on a stable
+                // foreground): never let Win+A toggle that flyout
+                // shut -- take it if it exists by now.
+                IntPtr pendingFlyout = FindFlyout();
+                if (pendingFlyout != IntPtr.Zero) { flyoutHwnd = pendingFlyout; RepositionFlyout(pendingFlyout); return; }
                 IntPtr ours = WinKeyHook.Ours;
                 Native.keybd_event(0x5B, 0, 1, ours);
                 Thread.Sleep(60);

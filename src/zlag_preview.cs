@@ -15,6 +15,9 @@ using System.Windows.Forms;
 // after a short grace. Hovering a card peeks: the monitor dims and
 // the window shows full size where it is. Clicking a card activates
 // its window; its X closes it. The popup never takes activation.
+//
+// Portions derived from lumbak (https://github.com/Joansitoh/lumbak),
+// MIT License, Copyright (c) Joansitoh.
 namespace ZLag
 {
     internal sealed class PreviewController : IDisposable
