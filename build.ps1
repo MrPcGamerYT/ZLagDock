@@ -86,7 +86,7 @@ try {
         # sign-in and must NEVER show a console window (user report:
         # "after install a console opens"). The generated version
         # file rides along so the loader reports the real version too.
-        $loaderOptions.CompilerOptions = '/target:winexe /optimize'
+        $loaderOptions.CompilerOptions = '/target:winexe /optimize /win32icon:"' + (Join-Path $PSScriptRoot 'assets\zlogo.ico') + '"'
         $loaderSources = [string[]]@((Join-Path $PSScriptRoot 'src\zlag_inject.cs'), $versionFile)
         $loaderResult = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromFile($loaderOptions, $loaderSources)
         if ($loaderResult.Errors.HasErrors) {

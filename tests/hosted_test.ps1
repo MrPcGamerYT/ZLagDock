@@ -67,6 +67,16 @@ function Save-Screen {
     } catch { Write-Host "screenshot $Name failed: $_" }
 }
 
+# Section 6 memory budget witness: hosted mode must not add more
+# than ~80 MB (the top of the 30-80 MB baseline) to explorer.exe.
+# Measured before install and after the hosted dock is proven;
+# the delta is reported in the log and as a CHECK line.
+function Measure-Explorer {
+    $ws = 0; $count = 0
+    Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object { $ws += $_.WorkingSet64; $count++ }
+    Write-Host ("EXPLORER-MEM processes={0} WorkingSetMB={1}" -f $count, [Math]::Round($ws / 1MB, 1))
+    return $ws
+}
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Text;
@@ -256,6 +266,7 @@ try {
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     # Bare install: hosted-in-Explorer is the shipped default, so this
     # exercises exactly what a user gets from install.ps1 / Setup.exe.
+    $explorerBefore = Measure-Explorer
     $run = Start-Process $ps -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'install.ps1') -Wait -PassThru
     $dllThere = Test-Path (Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDockHost.dll')
     $loaderThere = Test-Path (Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDockLoader.exe')
@@ -300,6 +311,9 @@ try {
     $loaderLogFile = Join-Path $env:TEMP 'zlagdock-loader.log'
     if (Test-Path -LiteralPath $loaderLogFile) { $loaderLog = (Get-Content -LiteralPath $loaderLogFile -Tail 6) -join ' / ' }
     Record 'hostedDockInExplorer' ([bool]$spotNet -and $noExe) "spotNet=[$($spotNet -join ',')] noDockExe=$noExe hostedLog=[$hostLog] loaderLog=[$loaderLog] layout=[$layoutDump]"
+    $explorerAfter = Measure-Explorer
+    $deltaMB = [Math]::Round(($explorerAfter - $explorerBefore) / 1MB, 1)
+    Record 'hostedExplorerMemory' ($deltaMB -le 80) "beforeMB=$([Math]::Round($explorerBefore / 1MB, 1)) afterMB=$([Math]::Round($explorerAfter / 1MB, 1)) deltaMB=$deltaMB budgetMB=80"
     Save-Screen 'hosted-desktop'
 
     Start-Sleep -Seconds 3
@@ -620,6 +634,78 @@ try {
         $trayVisible = ($trayH -ne [IntPtr]::Zero) -and [ZT]::IsWindowVisible($trayH)
         Record 'hostedTrayInvisible' (($trayAlpha -eq 0) -and ($trayParked -or -not $trayVisible)) "alpha=$trayAlpha parked=$trayParked top=$($trayRect2.T) visible=$trayVisible"
     } catch { Record 'hostedExplorerRestart' $false "ERROR: $_" }
+    # Dock design preview sweep: open our own Settings page (the
+    # ZLagDock.exe --settings Control Panel command, our backend),
+    # switch through all nine dock designs and screenshot each
+    # preview. Paint-only: the window is closed without saving,
+    # and nothing here polls or animates. Combo boxes top-to-bottom
+    # in Settings: Size, Dock background, Zoom size, Preview delay,
+    # Dock design (index 4), See-through windows, Popups stay for.
+    try {
+        $toolExe = Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDock.exe'
+        $designNames = @('Z-Neon','Glass','Aero','Minimal','Windows-11','Windows-10','Windows-7','Windows-8.1','Liquid-Glass')
+        $shots = 0; $haveCombo = $false
+        if (Test-Path -LiteralPath $toolExe) {
+            Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class ZDesign {
+    [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Ri, B; }
+    delegate bool P(IntPtr w, IntPtr p);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, P cb, IntPtr l);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w, StringBuilder t, int m);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out R r);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+    [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, int f, IntPtr e);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint m, IntPtr wp, IntPtr lp);
+    public static void Press(byte k) { keybd_event(k, 0, 0, IntPtr.Zero); keybd_event(k, 0, 2, IntPtr.Zero); }
+    public static bool ComboRect(IntPtr parent, int index, out R rect) {
+        List<R> found = new List<R>();
+        EnumChildWindows(parent, delegate(IntPtr w, IntPtr p) {
+            StringBuilder sb = new StringBuilder(64);
+            GetClassName(w, sb, 64);
+            if (sb.ToString() == "ComboBox") { R r; if (GetWindowRect(w, out r)) found.Add(r); }
+            return true;
+        }, IntPtr.Zero);
+        found.Sort(delegate(R a, R b) { return a.T.CompareTo(b.T); });
+        if (index < found.Count) { rect = found[index]; return true; }
+        rect = new R(); return false;
+    }
+}
+'@ -ErrorAction SilentlyContinue
+            Start-Process -FilePath $toolExe -ArgumentList '--settings' | Out-Null
+            $settingsH = [IntPtr]::Zero
+            foreach ($i in 1..20) {
+                $settingsH = [ZT]::FindWindow($null, 'Z LAG Dock')
+                if ($settingsH -ne [IntPtr]::Zero) { break }
+                Start-Sleep -Milliseconds 500
+            }
+            if ($settingsH -ne [IntPtr]::Zero) {
+                [ZDesign]::SetForegroundWindow($settingsH) | Out-Null
+                Start-Sleep -Seconds 1
+                $crect = [ZDesign+R]::new()
+                $haveCombo = [ZDesign]::ComboRect($settingsH, 4, [ref]$crect)
+                for ($idx = 0; $idx -lt $designNames.Count; $idx++) {
+                    if ($idx -gt 0 -and $haveCombo) {
+                        [ZT]::Click([int](($crect.L + $crect.R) / 2), [int](($crect.T + $crect.B) / 2))
+                        Start-Sleep -Milliseconds 400
+                        [ZDesign]::Press(0x24)
+                        for ($k = 0; $k -lt $idx; $k++) { [ZDesign]::Press(0x28); Start-Sleep -Milliseconds 80 }
+                        [ZDesign]::Press(0x0D)
+                        Start-Sleep -Milliseconds 600
+                    }
+                    Save-Screen ('design-' + $designNames[$idx])
+                    $shots++
+                    Write-Host "DIFF-SHOT $($designNames[$idx]) captured"
+                }
+                [ZDesign]::PostMessage($settingsH, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+                Start-Sleep -Seconds 1
+                Get-Process ZLagDock -ErrorAction SilentlyContinue |
+                    Where-Object { $_.MainWindowTitle -eq 'Z LAG Dock' } |
+                    Stop-Process -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Record 'hostedDesignPreview' ($shots -eq 9) "shots=$shots/9 combo=$haveCombo tool=$toolExe"
+    } catch { Record 'hostedDesignPreview' $false "ERROR: $_" }
 
 } catch {
     Record 'hostedGlobeSpeaker' $false "ERROR: $_"

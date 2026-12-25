@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Threading;
 using System.Windows.Forms;
@@ -109,7 +110,13 @@ namespace ZLag
             previews = Tick("Window previews on hover", Settings.Get("previews", 1) == 1);
             previewDelay = Choice("Preview delay", new string[] { "0.2 seconds", "0.4 seconds", "0.7 seconds", "1 second" }, PreviewDelays, Settings.Get("previewdelay", 400));
             peek = Tick("Peek window while hovering its preview", Settings.Get("peek", 1) == 1);
-            dockTemplate = Choice("Dock template", new string[] { "Z Neon", "Glass", "Aero", "Minimal" }, new int[] { 0, 1, 2, 3 }, Settings.Get("docktemplate", 0));
+            dockTemplate = Choice("Dock design (template)", new string[] { "Z Neon", "Glass", "Aero", "Minimal", "Windows 11", "Windows 10", "Windows 7", "Windows 8.1", "Liquid Glass" }, new int[] { 0, 1, 2, 3, 4, 5, 6, 7, 8 }, Settings.Get("docktemplate", 0));
+            TemplatePreview designPreview = new TemplatePreview();
+            designPreview.Template = dockTemplate.SelectedIndex;
+            designPreview.SetBounds(36, row, 384, 48);
+            Controls.Add(designPreview);
+            row += 56;
+            dockTemplate.SelectedIndexChanged += delegate { designPreview.Template = dockTemplate.SelectedIndex; designPreview.Invalidate(); };
             row += 8;
             Heading("Start menu");
             recent = Tick("Show recently opened files", Settings.Get("showrecent", 1) == 1);
@@ -292,6 +299,101 @@ namespace ZLag
             button.SetBounds(x, y, 112, 28);
             Controls.Add(button);
             return button;
+        }
+
+        // A live paint sample of the dock design above: the same fills,
+        // edges and gloss as the dock's templates, drawn on demand only
+        // (nothing here polls or animates; OK still saves, as before).
+        private sealed class TemplatePreview : Control
+        {
+            public int Template;
+
+            public TemplatePreview()
+            {
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+                BackColor = Color.FromArgb(24, 12, 64);
+            }
+
+            private static GraphicsPath Rounded(RectangleF r, int d)
+            {
+                GraphicsPath path = new GraphicsPath();
+                if (d <= 0) { path.AddRectangle(r); return path; }
+                path.AddArc(r.X, r.Y, d, d, 180, 90);
+                path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+                path.CloseFigure();
+                return path;
+            }
+
+            private static Brush FillFor(int template, RectangleF body)
+            {
+                if (template == 1) { return new LinearGradientBrush(body, Color.FromArgb(150, 58, 62, 78), Color.FromArgb(175, 24, 26, 36), LinearGradientMode.Vertical); }
+                if (template == 2) { return new LinearGradientBrush(body, Color.FromArgb(205, 96, 150, 205), Color.FromArgb(215, 38, 78, 130), LinearGradientMode.Vertical); }
+                if (template == 3) { return new SolidBrush(Color.FromArgb(165, 18, 18, 22)); }
+                if (template == 4) { return new SolidBrush(Color.FromArgb(165, 36, 36, 40)); }
+                if (template == 5) { return new SolidBrush(Color.FromArgb(165, 10, 10, 10)); }
+                if (template == 6) { return new LinearGradientBrush(body, Color.FromArgb(214, 120, 165, 215), Color.FromArgb(224, 45, 95, 165), LinearGradientMode.Vertical); }
+                if (template == 7) { return new SolidBrush(Color.FromArgb(255, 92, 46, 145)); }
+                if (template == 8) { return new LinearGradientBrush(body, Color.FromArgb(56, 210, 225, 245), Color.FromArgb(38, 160, 190, 225), LinearGradientMode.Vertical); }
+                return new SolidBrush(Color.FromArgb(165, 22, 10, 58));
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                RectangleF body = new RectangleF(2, 2, Width - 4, Height - 4);
+                int corner = Template == 7 ? 2 : Template == 5 ? 4 : Template == 3 ? 10 : Template == 4 ? 16 : Template == 2 ? 20 : Template == 6 ? 24 : Template == 1 ? 42 : Template == 8 ? 44 : 38;
+                using (GraphicsPath path = Rounded(body, corner))
+                {
+                    using (Brush fill = FillFor(Template, body)) { g.FillPath(fill, path); }
+                    if (Template == 1 || Template == 2 || Template == 6 || Template == 8)
+                    {
+                        int ga = Template == 6 ? 110 : Template == 8 ? 70 : Template == 2 ? 64 : 28;
+                        using (GraphicsPath clip = (GraphicsPath)path.Clone())
+                        {
+                            g.SetClip(clip);
+                            try
+                            {
+                                using (LinearGradientBrush gloss = new LinearGradientBrush(new RectangleF(body.X, body.Y, body.Width, body.Height / 2), Color.FromArgb(ga, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                                { g.FillRectangle(gloss, body.X, body.Y, body.Width, body.Height / 2); }
+                            }
+                            finally { g.ResetClip(); }
+                        }
+                    }
+                    if (Template == 0)
+                    {
+                        using (LinearGradientBrush neon = new LinearGradientBrush(body, Color.FromArgb(0, 183, 255), Color.FromArgb(160, 80, 255), 0f))
+                        using (Pen edge = new Pen(neon, 2f)) { g.DrawPath(edge, path); }
+                    }
+                    else
+                    {
+                        Color edgeColor = Template == 8 ? Color.FromArgb(200, 255, 255, 255) : Template == 6 ? Color.FromArgb(190, 220, 240, 255) : Template == 1 ? Color.FromArgb(110, 255, 255, 255) : Template == 2 ? Color.FromArgb(140, 190, 220, 255) : Color.FromArgb(60, 255, 255, 255);
+                        using (Pen edge = new Pen(edgeColor, Template == 8 ? 2f : 1.2f)) { g.DrawPath(edge, path); }
+                    }
+                    // Five little app icons; the first is the Z start button.
+                    float cy = body.Y + body.Height / 2;
+                    for (int i = 0; i < 5; i++)
+                    {
+                        float cx = body.X + 36 + i * 52;
+                        float s = i == 0 ? 30 : 24;
+                        using (SolidBrush iconBrush = new SolidBrush(i == 0 ? Color.FromArgb(0, 150, 215) : Color.FromArgb(120, 235, 235, 245)))
+                        { g.FillEllipse(iconBrush, cx - s / 2, cy - s / 2, s, s); }
+                        if (i == 0)
+                        {
+                            using (Font font = new Font("Segoe UI Semibold", 13f))
+                            using (SolidBrush textBrush = new SolidBrush(Color.White))
+                            using (StringFormat format = new StringFormat())
+                            {
+                                format.Alignment = StringAlignment.Center;
+                                format.LineAlignment = StringAlignment.Center;
+                                g.DrawString("Z", font, textBrush, new RectangleF(cx - s / 2, cy - s / 2, s, s), format);
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         private void Save()
