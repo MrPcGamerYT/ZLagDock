@@ -1936,6 +1936,7 @@ namespace ZLag
         private void Draw()
         {
             int icon = S(40), gap = S(12), pad = S(12), height = S(62), lift = S(14), clockWidth = showClock ? S(78) : 0;
+            int padIn = pad, pillGap = S(10), grpGap = S(10);   // every bubble: same inset both sides, same gap between bubbles/groups
             float magUnit = animateZoom ? maxScale - 1f : 0f;
             if (magUnit > 0f)
             {
@@ -1966,35 +1967,66 @@ namespace ZLag
                 reachL = (int)Math.Round(rl * magUnit);
                 reachR = (int)Math.Round(rr * magUnit);
             }
+            if (reachR < reachL) { reachR = reachL; } else { reachL = reachR; }   // symmetric rest padding
             magReachL = reachL;
             magReachR = reachR;
             // All tray icons show at once in one small row (no overflow
             // arrow, no custom menus); network and volume are separate
             // press targets that reach Windows' own flyouts/menus.
-            int small = S(24), smallGap = S(8), statusWidth = showStatus ? S(76) + (HasBatteryGlyph() ? S(62) : 0) : 0;
+            int small = S(24), smallGap = S(8), statusWidth = showStatus ? S(76) + (HasBatteryGlyph() ? S(66) : 0) : 0;
             List<TrayIcon> trayIcons = host != null && showTray ? host.Visible() : new List<TrayIcon>();
             int trayArea = trayIcons.Count * (small + smallGap);
             Rectangle screen = Screen.PrimaryScreen.Bounds;
-            int widgetSysW = showWidgetSys ? S(100) : 0, widgetNetW = showWidgetNet ? S(116) : 0;
-            int widgetBatW = showWidgetBat && HasBatteryGlyph() ? S(76) : 0;
-            int widgetWxW = showWidgetWx && WeatherText() != null ? S(Math.Min(190, Math.Max(84, 30 + WeatherText().Length * 7))) : 0;
+            int widgetSysW = showWidgetSys ? MeasureTextWidth(SysLoadText(), "CPU \u00B7 RAM") : 0, widgetNetW = showWidgetNet ? MeasureTextWidth(NetSpeedText(), "DOWN \u00B7 UP") : 0;
+            int widgetBatW = showWidgetBat && HasBatteryGlyph() ? MeasureTextWidth(BatteryText(), "BATTERY") : 0;
+            int widgetWxW = showWidgetWx && WeatherText() != null ? MeasureTextWidth(WeatherText(), "WEATHER") : 0;
+            if (showClock)
+            {
+                // Width from the actual strings: clock text never
+                // spills past the bubble edge.
+                using (Bitmap probe = new Bitmap(1, 1))
+                using (Graphics pg = Graphics.FromImage(probe))
+                using (Font tf = new Font("Segoe UI Semibold", 11f * scale))
+                using (Font df = new Font("Segoe UI", 8f * scale))
+                {
+                    float need = Math.Max(pg.MeasureString(DateTime.Now.ToShortTimeString(), tf).Width, pg.MeasureString(DateTime.Now.ToShortDateString(), df).Width);
+                    int measured = (int)Math.Ceiling(need) + S(8);
+                    if (measured > clockWidth) { clockWidth = measured; }
+                }
+            }
             int widgetMediaW = showWidgetMedia && MediaMeter.Active ? S(172) : 0;
             // Fit the screen: on narrow displays drop widgets from the
             // right (weather, battery, network, system) rather than
             // pushing the dock's left edge (the Z logo) off-screen.
+            int wc = 0, sysContentW = 0, sepWidgets = 0, mainContentRight = 0, firstWidgetX = 0;
             while (true)
             {
-                int wc = (widgetSysW > 0 ? 1 : 0) + (widgetNetW > 0 ? 1 : 0) + (widgetBatW > 0 ? 1 : 0) + (widgetWxW > 0 ? 1 : 0) + (widgetMediaW > 0 ? 1 : 0);
-                int ww = widgetSysW + widgetNetW + widgetBatW + widgetWxW + widgetMediaW + (wc > 0 ? S(10) * wc : 0);
-                int total = pad * 2 + (apps.Count + 1) * (icon + gap) + reachL + reachR + S(14) + trayArea + statusWidth + smallGap
-                            + (showClock ? gap + clockWidth : 0) + ww + S(20);
-                if (total <= screen.Width) { dockWidth = total - S(20); break; }
+                int sysPresent = (widgetSysW > 0 ? 1 : 0) + (widgetNetW > 0 ? 1 : 0) + (widgetBatW > 0 ? 1 : 0);
+                wc = sysPresent + (widgetMediaW > 0 ? 1 : 0) + (widgetWxW > 0 ? 1 : 0);
+                int gCount = (widgetMediaW > 0 ? 1 : 0) + (sysPresent > 0 ? 1 : 0) + (widgetWxW > 0 ? 1 : 0);
+                sysContentW = widgetSysW + widgetNetW + widgetBatW + (sysPresent > 1 ? S(10) * (sysPresent - 1) : 0);
+                int widgetsSpan = widgetMediaW + widgetSysW + widgetNetW + widgetBatW + widgetWxW
+                    + (sysPresent > 1 ? S(10) * (sysPresent - 1) : 0)
+                    + (2 * padIn + pillGap) * Math.Max(0, gCount - 1);
+                // Mirrors the slot progression below exactly: every
+                // main-bubble group ends with one grpGap trailing,
+                // stripped at the end so the right inset equals the
+                // left (padIn + symmetric magnification reserve).
+                int tilesSpan = (apps.Count + 1) * (icon + gap) + S(14) - gap + grpGap;
+                int traySpan = trayIcons.Count > 0 ? trayArea + grpGap - smallGap : 0;
+                int mainSpan = tilesSpan + traySpan + (showStatus ? statusWidth + grpGap : 0) + (showClock ? clockWidth + grpGap : 0);
+                mainContentRight = S(10) + pad + reachL + mainSpan - grpGap;
+                sepWidgets = wc > 0 ? 2 * padIn + pillGap + reachR : 0;
+                firstWidgetX = mainContentRight + sepWidgets;
+                int rightEdge = mainContentRight + (wc > 0 ? sepWidgets + widgetsSpan + padIn : padIn + reachR);
+                dockWidth = rightEdge - S(10);
+                if (dockWidth + S(20) <= screen.Width) { break; }
                 if (widgetWxW > 0) { widgetWxW = 0; continue; }
                 if (widgetBatW > 0) { widgetBatW = 0; continue; }
                 if (widgetNetW > 0) { widgetNetW = 0; continue; }
                 if (widgetSysW > 0) { widgetSysW = 0; continue; }
                 if (widgetMediaW > 0) { widgetMediaW = 0; continue; }
-                dockWidth = total - S(20); break;
+                break;
             }
             int width = dockWidth + S(20), fullHeight = height + lift;
             int left = screen.Left + (screen.Width - width) / 2, windowTop = screen.Bottom - fullHeight - S(6);
@@ -2055,21 +2087,20 @@ namespace ZLag
                     // every hit area) is unchanged; only the
                     // background painting splits.
                     int mediaGroupW = widgetMediaW;
-                    int sysGroupW = widgetSysW + widgetNetW + widgetBatW
-                        + (widgetSysW > 0 && (widgetNetW > 0 || widgetBatW > 0) ? S(10) : 0)
-                        + (widgetNetW > 0 && widgetBatW > 0 ? S(10) : 0);
+                    int sysGroupW = sysContentW;
                     int wxGroupW = widgetWxW;
                     int groupCount = (mediaGroupW > 0 ? 1 : 0) + (sysGroupW > 0 ? 1 : 0) + (wxGroupW > 0 ? 1 : 0);
                     if (groupCount > 0)
                     {
-                        int widgetStartX = S(10) + pad + reachL + (apps.Count + 1) * (icon + gap) + S(14) + trayArea
-                            + (showStatus ? statusWidth + smallGap : 0) + (showClock ? clockWidth + gap : 0) + magShiftAfter;
-                        float mainRight = widgetStartX - S(6) - S(8);
-                        DrawBubble(g, new RectangleF(S(10), lift, Math.Max(S(30), mainRight - S(10)), height - S(2)));
-                        int gx = widgetStartX;
-                        if (mediaGroupW > 0) { DrawBubble(g, new RectangleF(gx - S(6), lift, mediaGroupW + S(12), height - S(2))); gx += mediaGroupW + S(10); }
-                        if (sysGroupW > 0) { DrawBubble(g, new RectangleF(gx - S(6), lift, sysGroupW + S(12), height - S(2))); gx += sysGroupW + S(10); }
-                        if (wxGroupW > 0) { DrawBubble(g, new RectangleF(gx - S(6), lift, wxGroupW + S(12), height - S(2))); gx += wxGroupW + S(10); }
+                        // Every bubble: content inset padIn on both
+                        // sides, pillGap between bubbles -- the same
+                        // particular gap at every start and end.
+                        int mainBubbleRight = mainContentRight + padIn + reachR;
+                        DrawBubble(g, new RectangleF(S(10), lift, mainBubbleRight - S(10), height - S(2)));
+                        int gx = firstWidgetX;
+                        if (mediaGroupW > 0) { DrawBubble(g, new RectangleF(gx - padIn, lift, mediaGroupW + 2 * padIn, height - S(2))); gx += mediaGroupW + 2 * padIn + pillGap; }
+                        if (sysGroupW > 0) { DrawBubble(g, new RectangleF(gx - padIn, lift, sysGroupW + 2 * padIn, height - S(2))); gx += sysGroupW + 2 * padIn + pillGap; }
+                        if (wxGroupW > 0) { DrawBubble(g, new RectangleF(gx - padIn, lift, wxGroupW + 2 * padIn, height - S(2))); }
                     }
                     else
                     {
@@ -2152,7 +2183,9 @@ namespace ZLag
                             {
                                 // Floating glass templates (previews): a dot
                                 // per running app, stretched to a pill under
-                                // the active one. Others keep the dash.
+                                // the active one. Others keep the dash. An
+                                // app open only minimized gets an extra hollow
+                                // dot under it, like stock Windows shows.
                                 int mark = app.Active ? S(18) : S(5);
                                 bool pillDot = dockTemplate == 3 || dockTemplate == 8 || dockTemplate == 9 || dockTemplate == 11 || dockTemplate == 12;
                                 Color dotColor = app.Active
@@ -2160,8 +2193,17 @@ namespace ZLag
                                     : (dockTemplate == 12 ? Color.FromArgb(120, 124, 135) : Color.FromArgb(200, 185, 255));
                                 using (SolidBrush dot = new SolidBrush(dotColor))
                                 {
-                                    if (pillDot) { g.FillEllipse(dot, draw.X + (draw.Width - mark) / 2, top + icon + S(4), mark, S(5)); }
-                                    else { g.FillRectangle(dot, draw.X + (draw.Width - mark) / 2, top + icon + S(3), mark, S(3)); }
+                                    if (pillDot) { g.FillEllipse(dot, draw.X + (draw.Width - mark) / 2, top + icon + S(1), mark, S(4)); }
+                                    else { g.FillRectangle(dot, draw.X + (draw.Width - mark) / 2, top + icon + S(1), mark, S(3)); }
+                                }
+                                bool allMin = true;
+                                foreach (IntPtr hw in app.Windows) { if (!Native.IsIconic(hw)) { allMin = false; break; } }
+                                if (allMin)
+                                {
+                                    using (Pen hollow = new Pen(dotColor, Math.Max(1f, scale)))
+                                    {
+                                        g.DrawEllipse(hollow, draw.X + (draw.Width - S(4)) / 2, top + icon + (pillDot ? S(6) : S(5)), S(4), S(4));
+                                    }
                                 }
                             }
                         }
@@ -2173,7 +2215,7 @@ namespace ZLag
                             x += S(14);
                         }
                     }
-                    x += magShiftAfter;
+                    x += magShiftAfter - gap + grpGap;   // uniform group gap after the tiles
 
                     // Notification-area icons of running apps, all shown
                     // at once in one small row. Their clicks and
@@ -2187,6 +2229,7 @@ namespace ZLag
                         g.DrawImage(trayIcon.Image, item.Area);
                         x += small + smallGap;
                     }
+                    if (trayIcons.Count > 0) { x += grpGap - smallGap; }
 
                     // Network and volume are separate press targets: the
                     // globe reaches Windows' network flyout, the speaker
@@ -2196,7 +2239,7 @@ namespace ZLag
                     if (showStatus)
                     {
                         int netWidth = S(38), volWidth = S(38);
-                        int batSlotW = HasBatteryGlyph() ? S(62) : 0;
+                        int batSlotW = HasBatteryGlyph() ? S(66) : 0;
                         using (StringFormat middle = new StringFormat())
                         {
                             middle.Alignment = StringAlignment.Center;
@@ -2227,7 +2270,7 @@ namespace ZLag
                                 DrawBatteryStatus(g, x, top, batSlotW, icon);
                                 x += batSlotW;
                             }
-                            x += smallGap;
+                            x += grpGap;
                         }
                     }
                     if (showClock)
@@ -2252,17 +2295,19 @@ namespace ZLag
                                 }
                             }
                         }
-                        x += clockWidth + gap;
+                        x += clockWidth + grpGap;
                     }
 
                     // Widgets in the dock row (the live-info strip the
                     // lumbak dock popularized): system load, network
                     // throughput, battery and weather -- each its own
                     // press target opening its own surface.
-                    if (widgetMediaW > 0) { DrawMediaWidget(g, x, top, widgetMediaW, 1f); x += widgetMediaW + S(10); }
-                    if (widgetSysW > 0) { DrawWidget(g, "wsys", x, top, widgetSysW, "CPU \u00B7 RAM", SysLoadText(), 1f); x += widgetSysW + S(10); }
-                    if (widgetNetW > 0) { DrawWidget(g, "wnet", x, top, widgetNetW, "DOWN \u00B7 UP", NetSpeedText(), 1f); x += widgetNetW + S(10); }
-                    if (widgetBatW > 0) { DrawWidget(g, "wbat", x, top, widgetBatW, "BATTERY", BatteryText(), 1f); x += widgetBatW + S(10); }
+                    int grpSep = 2 * padIn + pillGap;   // content-to-content across a bubble boundary
+                    if (widgetMediaW > 0) { DrawMediaWidget(g, x, top, widgetMediaW, 1f); x += widgetMediaW + grpSep; }
+                    if (widgetSysW > 0) { DrawWidget(g, "wsys", x, top, widgetSysW, "CPU \u00B7 RAM", SysLoadText(), 1f); x += widgetSysW + (widgetNetW > 0 || widgetBatW > 0 ? S(10) : grpSep); }
+                    if (widgetNetW > 0) { DrawWidget(g, "wnet", x, top, widgetNetW, "DOWN \u00B7 UP", NetSpeedText(), 1f); x += widgetNetW + (widgetBatW > 0 ? S(10) : grpSep); }
+                    if (widgetBatW > 0) { DrawWidget(g, "wbat", x, top, widgetBatW, "BATTERY", BatteryText(), 1f); x += widgetBatW + grpSep; }
+                    if (widgetWxW > 0) { DrawWidget(g, "wwx", x, top, widgetWxW, "WEATHER", WeatherText(), 1f); x += widgetWxW + pillGap; }
                     if (widgetWxW > 0) { DrawWidget(g, "wwx", x, top, widgetWxW, "WEATHER", WeatherText(), 1f); x += widgetWxW + S(10); }
                     if (extDragKey != null && extDragApp != null)
                     {
@@ -2320,7 +2365,7 @@ namespace ZLag
         private void DrawMediaWidget(Graphics g, int x, int top, int w, float f)
         {
             AddSlot("wmedia", new Rectangle(x, top, w, S(40)));
-            float cx = x + w * 0.42f;
+            float cx = x + w * 0.5f;
             float bx = cx - w * f / 2f;
             float by = top + S(40) - S(40) * f;
             int iconSize = Math.Max(8, (int)(S(27) * f));
@@ -2424,18 +2469,34 @@ namespace ZLag
             }
         }
 
+        // Pill width from the widest drawn string (label or value),
+        // so widget text always stays inside its bubble.
+        private int MeasureTextWidth(string value, string label)
+        {
+            using (Bitmap probe = new Bitmap(1, 1))
+            using (Graphics pg = Graphics.FromImage(probe))
+            using (Font small = new Font("Segoe UI", 7.5f * scale))
+            using (Font val = new Font("Segoe UI Semibold", 10.5f * scale))
+            {
+                float w = Math.Max(pg.MeasureString(label, small).Width, pg.MeasureString(value ?? "", val).Width);
+                return Math.Max(S(56), (int)Math.Ceiling(w) + S(14));
+            }
+        }
+
         private void DrawWidget(Graphics g, string kind, int x, int top, int w, string label, string value, float f)
         {
             AddSlot(kind, new Rectangle(x, top, w, S(40)));
             // Hover magnification like the tiles: the contents grow
             // around the slot's bottom, anchored a little left of centre
             // so the last widget never spills past the pill's edge.
-            float cx = x + w * 0.42f;
+            float cx = x + w * 0.5f;
             float bx = cx - w * f / 2f;
             float by = top + S(40) - S(40) * f;
             using (StringFormat center = new StringFormat())
             {
                 center.Alignment = StringAlignment.Center;
+                center.Trimming = StringTrimming.EllipsisCharacter;
+                center.FormatFlags = StringFormatFlags.NoWrap;
                 using (Font small = new Font("Segoe UI", 7.5f * scale * f))
                 {
                     g.DrawString(label, small, dockTemplate == 12 ? (Brush)DarkDim : Brushes.Silver, new RectangleF(bx, by, w * f, S(13) * f), center);

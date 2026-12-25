@@ -518,9 +518,27 @@ namespace ZLag
                             }
                             float tx = cx + (icon != null ? 28f : 6f);
                             float tw = cardW - tx - 34f;
+                            if (i == 0 && shownWins.Count > 1) { tw -= 36f; }   // room for the "+N" chip
                             RectangleF tr = new RectangleF(Px(tx), Px(PAD + EDGE + 4f), Math.Max(1, Px(tw)), Px(22f));
                             string title = shownWins[i].Title ?? "";
                             g.DrawString(title, font, Brushes.White, tr, fmt);
+                            if (i == 0 && shownWins.Count > 1)
+                            {
+                                // More windows than the first card: a "+N"
+                                // chip in the header (1+ tabs open).
+                                string chip = "+" + (shownWins.Count - 1);
+                                float chipW = Math.Max(Px(26f), g.MeasureString(chip, font).Width + Px(12f));
+                                float chipX = cx + cardW - Px(10f) - chipW - (hot == 0 ? Px(26f) : 0f);
+                                RectangleF chr = new RectangleF(Px(chipX), Px(PAD + EDGE + 4f), Px(chipW), Px(20f));
+                                using (GraphicsPath chp = Rounded(chr, Px(10f)))
+                                using (SolidBrush chb = new SolidBrush(Color.FromArgb(225, 0, 170, 240))) { g.FillPath(chb, chp); }
+                                using (StringFormat cf = new StringFormat())
+                                {
+                                    cf.Alignment = StringAlignment.Center;
+                                    cf.LineAlignment = StringAlignment.Center;
+                                    g.DrawString(chip, font, Brushes.White, chr, cf);
+                                }
+                            }
                             Rectangle thr = ThumbRectPhys(i);
                             using (GraphicsPath tp = Rounded(thr, Px(5f)))
                             using (SolidBrush tb = new SolidBrush(Color.FromArgb(255, 10, 10, 16))) { g.FillPath(tb, tp); }

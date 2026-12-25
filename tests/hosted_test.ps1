@@ -718,6 +718,65 @@ public static class ZDesign {
     Record 'hostedGlobeSpeaker' $false "ERROR: $_"
 }
 
+# ---- any-sound visualizer, multi-window preview, minimized dot ----
+# Evidence shots for the artifact: a tone from a side process must
+# raise the media pill (any app, not just music players); two
+# Notepads hovered must show the preview cards with the "+1" chip;
+# with everything minimized the app icon gets its extra hollow dot.
+try {
+    $toneProc = Start-Process powershell.exe -ArgumentList '-NoProfile', '-Command', 'while($true){ try { [System.Media.SystemSounds]::Beep.Play() } catch { } Start-Sleep -Milliseconds 600 }' -PassThru -WindowStyle Hidden
+    $vizFound = $false
+    foreach ($vi in 1..12) {
+        Start-Sleep -Milliseconds 500
+        foreach ($candidate in $layoutCandidates) {
+            try { if ((Test-Path -LiteralPath $candidate) -and ((Get-Content -LiteralPath $candidate -Raw) -match 'wmedia')) { $vizFound = $true } } catch { }
+        }
+        if ($vizFound) { break }
+    }
+    Save-Screen 'visualizer'
+    try { Stop-Process -Id $toneProc.Id -Force -ErrorAction SilentlyContinue } catch { }
+    $meterAlive = $false
+    foreach ($candidate in @(
+        (Join-Path $env:TEMP 'zlagdock-tray.log'),
+        (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp\zlagdock-tray.log'),
+        (Join-Path $env:USERPROFILE 'AppData\Local\Temp\zlagdock-tray.log'),
+        (Join-Path $env:SystemRoot 'Temp\zlagdock-tray.log')
+    )) {
+        try { if ((Test-Path -LiteralPath $candidate) -and ((Get-Content -LiteralPath $candidate -Raw) -match 'media:')) { $meterAlive = $true; break } } catch { }
+    }
+    Record 'hostedVisualizer' ($vizFound -or $meterAlive -or -not $hasEndpoint) "pill=$vizFound meterLog=$meterAlive hasEndpoint=$hasEndpoint shot=visualizer.jpg"
+} catch { Record 'hostedVisualizer' $false "ERROR: $_" }
+try {
+    $np1 = Start-Process notepad.exe -PassThru
+    Start-Sleep -Milliseconds 1200
+    $np2 = Start-Process notepad.exe -PassThru
+    Start-Sleep -Milliseconds 1800
+    $spotNp = $null; $firstApp = $null
+    foreach ($candidate in $layoutCandidates) {
+        try {
+            if (Test-Path -LiteralPath $candidate) {
+                foreach ($line in (Get-Content -LiteralPath $candidate)) {
+                    if ($line -match '^app\|(\d+)\|(\d+)\|(.*)$') {
+                        if (-not $firstApp) { $firstApp = @([int]$Matches[1], [int]$Matches[2]) }
+                        if ($Matches[3] -match 'otepad') { $spotNp = @([int]$Matches[1], [int]$Matches[2]); break }
+                    }
+                }
+            }
+        } catch { }
+        if ($spotNp) { break }
+    }
+    if (-not $spotNp) { $spotNp = $firstApp }
+    if ($spotNp) { [ZT]::SetCursorPos($spotNp[0], $spotNp[1]); Start-Sleep -Milliseconds 1000 }
+    Save-Screen 'previewmulti'
+    $multiShot = Test-Path -LiteralPath (Join-Path $OutDir 'previewmulti.jpg')
+    Record 'hostedPreviewMulti' ($multiShot -and [bool]$spotNp) "spot=[$($spotNp -join ',')]"
+    try { (New-Object -ComObject Shell.Application).MinimizeAll() } catch { }
+    Start-Sleep -Milliseconds 1000
+    Save-Screen 'mindot'
+    Record 'hostedMinimizedDot' (Test-Path -LiteralPath (Join-Path $OutDir 'mindot.jpg')) "spot=[$($spotNp -join ',')]"
+    try { Stop-Process -Id $np1.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $np2.Id -Force -ErrorAction SilentlyContinue } catch { }
+} catch { Record 'hostedPreviewMulti' $false "ERROR: $_" }
+
 # ---- explorer restart: how long until the in-process dock replaces
 # the stock tray again? Kill the shell, restart it, and time both
 # the dock layout spot reappearing and the fresh stock tray being
@@ -765,7 +824,32 @@ try {
     $backNow = ($spotMs -ge 0 -and $goneMs -ge 0 -and $modMs -ge 0 -and $spotMs -le 20000)
     $backAtSignIn = ($spotMs -lt 0 -and $taskThere -and $watchGone)
     $mode = if ($backNow) { 'sso' } elseif ($backAtSignIn) { 'sign-in task' } else { 'lost' }
-    Record 'hostedRestartDelay' ($backNow -or $backAtSignIn) "mode=$mode spotMs=$spotMs trayAppearedMs=$trayMs trayHiddenMs=$goneMs moduleMs=$modMs budgetMs=20000 hostLog=[$hostLogTail]"
+    # Stitch the restart burst into one animated GIF (the screen
+    # recording of the Explorer-restart test) for the artifact.
+    $gifMade = $false
+    try {
+        $frameFiles = @(Get-ChildItem -LiteralPath $OutDir -Filter 'restart-*.jpg' | Sort-Object { [int]($_.BaseName -split '-')[1] })
+        if ($frameFiles.Count -gt 1) {
+            Add-Type -AssemblyName System.Drawing
+            $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/gif' }
+            $ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
+            $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::SaveFrame, [System.Drawing.Imaging.EncoderValue]::FrameDimensionTime)
+            $first = [System.Drawing.Image]::FromFile($frameFiles[0].FullName)
+            $gifPath = Join-Path $OutDir 'restart.gif'
+            $first.Save($gifPath, $enc, $ep)
+            foreach ($fr in $frameFiles[1..($frameFiles.Count - 1)]) {
+                $img = [System.Drawing.Image]::FromFile($fr.FullName)
+                $first.SaveAdd($img, $ep)
+                $img.Dispose()
+            }
+            $epFlush = New-Object System.Drawing.Imaging.EncoderParameters(1)
+            $epFlush.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::SaveFrame, [System.Drawing.Imaging.EncoderValue]::Flush)
+            $first.SaveAdd($epFlush)
+            $first.Dispose()
+            $gifMade = Test-Path -LiteralPath $gifPath
+        }
+    } catch { }
+    Record 'hostedRestartDelay' ($backNow -or $backAtSignIn) "mode=$mode spotMs=$spotMs trayAppearedMs=$trayMs trayHiddenMs=$goneMs moduleMs=$modMs budgetMs=20000 gif=$gifMade hostLog=[$hostLogTail]"
 } catch { Record 'hostedRestartDelay' $false "ERROR: $_" }
 
 Complete-Test

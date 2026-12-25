@@ -518,10 +518,63 @@ namespace ZLag
             return null;
         }
 
+        // Account picture when one exists, else the Windows default
+        // user avatar, else our custom Z logo.
+        // the stock Start menu shows when no photo was ever picked.
+        private static Bitmap DefaultAvatar(out string sourcePath, out DateTime stamp)
+        {
+            sourcePath = null;
+            stamp = DateTime.MinValue;
+            List<string> candidates = new List<string>();
+            try
+            {
+                string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Microsoft\\User Account Pictures");
+                if (Directory.Exists(folder))
+                {
+                    foreach (string pat in new string[] { "default_user.png", "default_user_*.png", "default_user*.jpg", "default_user*.bmp", "guest_user*.png", "guest_user*.jpg" })
+                    {
+                        foreach (string hit in Directory.GetFiles(folder, pat)) { candidates.Add(hit); }
+                    }
+                }
+                string pub = Path.Combine(Path.GetPathRoot(Environment.SystemFolder), "Users\\Public\\AccountPictures");
+                if (Directory.Exists(pub))
+                {
+                    List<FileInfo> files = new List<FileInfo>();
+                    foreach (FileInfo fi in new DirectoryInfo(pub).GetFiles())
+                    {
+                        string ext = fi.Extension.ToLowerInvariant();
+                        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp") { files.Add(fi); }
+                    }
+                    files.Sort(delegate(FileInfo a, FileInfo b) { return b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc); });
+                    foreach (FileInfo fi in files) { candidates.Add(fi.FullName); }
+                }
+            }
+            catch (Exception) { }
+            foreach (string path in candidates)
+            {
+                try
+                {
+                    if (!File.Exists(path)) { continue; }
+                    using (FileStream stream = File.OpenRead(path))
+                    using (Image loaded = Image.FromStream(stream))
+                    {
+                        Bitmap bmp = new Bitmap(loaded);
+                        sourcePath = path;
+                        stamp = File.GetLastWriteTimeUtc(path);
+                        return bmp;
+                    }
+                }
+                catch (Exception) { }
+            }
+            return null;
+        }
+
         // Account picture when one exists, else our custom Z logo.
         private static Bitmap LoadLogo(out string sourcePath, out DateTime stamp)
         {
             Bitmap pic = AccountPicture(out sourcePath, out stamp);
+            if (pic != null) { return pic; }
+            pic = DefaultAvatar(out sourcePath, out stamp);
             if (pic != null) { return pic; }
             sourcePath = null;
             stamp = DateTime.MinValue;
