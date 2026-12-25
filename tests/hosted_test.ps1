@@ -730,7 +730,7 @@ try {
     $sw.Restart()
     $restartUtc = [DateTime]::UtcNow
     Start-Process (Join-Path $env:WINDIR 'explorer.exe')
-    $spotMs = -1; $goneMs = -1; $trayMs = -1
+    $spotMs = -1; $goneMs = -1; $trayMs = -1; $modMs = -1
     $deadline = [DateTime]::Now.AddSeconds(45)
     while ([DateTime]::Now -lt $deadline) {
         Start-Sleep -Milliseconds 200
@@ -745,13 +745,23 @@ try {
         $t = [ZT]::ExplorerTray()
         if ($trayMs -lt 0 -and $t -ne [IntPtr]::Zero) { $trayMs = $sw.ElapsedMilliseconds }
         if ($goneMs -lt 0 -and $trayMs -ge 0 -and (Tray-Gone)) { $goneMs = $sw.ElapsedMilliseconds }
-        if ($spotMs -ge 0 -and $goneMs -ge 0) { break }
+        if ($modMs -lt 0) {
+            try {
+                $ep = Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($ep -and ($ep.Modules | Where-Object { $_.ModuleName -eq 'ZLagDockHost.dll' })) { $modMs = $sw.ElapsedMilliseconds }
+            } catch { }
+        }
+        if ($spotMs -ge 0 -and $goneMs -ge 0 -and $modMs -ge 0) { break }
     }
     Write-Host "RESTART-DELAY hosted spotMs=$spotMs trayAppearedMs=$trayMs trayHiddenMs=$goneMs"
-    $backNow = ($spotMs -ge 0 -and $goneMs -ge 0 -and $spotMs -le 20000)
+    $hostLogTail = ''
+    foreach ($candidate in $logCandidates) {
+        if (Test-Path -LiteralPath $candidate) { $hostLogTail = (Get-Content -LiteralPath $candidate -Tail 8) -join ' / '; break }
+    }
+    $backNow = ($spotMs -ge 0 -and $goneMs -ge 0 -and $modMs -ge 0 -and $spotMs -le 20000)
     $backAtSignIn = ($spotMs -lt 0 -and $taskThere -and $watchGone)
     $mode = if ($backNow) { 'sso' } elseif ($backAtSignIn) { 'sign-in task' } else { 'lost' }
-    Record 'hostedRestartDelay' ($backNow -or $backAtSignIn) "mode=$mode spotMs=$spotMs trayAppearedMs=$trayMs trayHiddenMs=$goneMs budgetMs=20000"
+    Record 'hostedRestartDelay' ($backNow -or $backAtSignIn) "mode=$mode spotMs=$spotMs trayAppearedMs=$trayMs trayHiddenMs=$goneMs moduleMs=$modMs budgetMs=20000 hostLog=[$hostLogTail]"
 } catch { Record 'hostedRestartDelay' $false "ERROR: $_" }
 
 Complete-Test
