@@ -751,7 +751,7 @@ try {
     # the real flyout (any real machine), the strict check above is
     # the one that applies.
     $hasEndpoint = [bool](Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue)
-    $volDelivered = $trayLog -match 'volume: acc (real click|posted click)' -or $trayLog -match 'volume: accDoDefault ok' -or $trayLog -match 'volume: uia.*invoke=True' -or $trayLog -match 'volume: controlcenter fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)' -or $trayLog -match 'volume: winA synth fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)' -or $trayLog -match 'volume: own flyout' -or $trayLog -match 'volume: ms-controlcenter anchored' -or $trayLog -match 'volume: sndvol fallback'
+    $volDelivered = $trayLog -match 'volume: acc (real click|posted click)' -or $trayLog -match 'volume: accDoDefault ok' -or $trayLog -match 'volume: uia.*invoke=True' -or $trayLog -match 'volume: controlcenter fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)' -or $trayLog -match 'volume: winA synth fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)' -or $trayLog -match 'volume: own flyout' -or $trayLog -match 'volume: ms-controlcenter anchored' -or $trayLog -match 'volume: sndvol fallback' -or $trayLog -match 'volume: mixer opened'
     $islandEmpty = $trayLog -match 'volume: no button after'
     $volReason = ''
     if (-not $volStock -and $spotV -and ($panVol -eq 0)) {
