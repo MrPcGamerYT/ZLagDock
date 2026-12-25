@@ -259,7 +259,10 @@ try {
     $dllThere = Test-Path (Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDockHost.dll')
     $loaderThere = Test-Path (Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDockLoader.exe')
     $taskThere = [bool](Get-ScheduledTask -TaskName 'Z-LAG Dock' -ErrorAction SilentlyContinue)
-    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $loaderThere -and $taskThere) "exit $($run.ExitCode) dll=$dllThere loader=$loaderThere task=$taskThere"
+    $ssoVal = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}' -ErrorAction SilentlyContinue
+    $ssoThere = ($null -ne $ssoVal) -and ($null -ne $ssoVal.AutoStart)
+    $noLoaderProc = -not (Get-Process ZLagDockLoader -ErrorAction SilentlyContinue)
+    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $loaderThere -and (-not $taskThere) -and $ssoThere -and $noLoaderProc) "exit $($run.ExitCode) dll=$dllThere loader=$loaderThere taskAbsent=$(-not $taskThere) ssoAutoStart=$ssoThere noLoaderProc=$noLoaderProc"
     Start-Sleep -Seconds 5
 
     Set-Content $layout ''
@@ -542,8 +545,8 @@ try {
         Record 'hostedWinRStillWorks' ($runDialog -ne [IntPtr]::Zero) "foreground=$([ZT]::ForegroundClass())"
     } catch { Record 'hostedWinRStillWorks' $false "ERROR: $_" }
 
-    # Explorer restart: the loader watchdog re-injects into the new
-    # shell; the dock and the hidden taskbar must come back.
+    # Explorer restart: Explorer recreates the shell service object
+    # in the new shell; the dock and hidden taskbar must come back.
     try {
         $oldList = @(Get-Process explorer -ErrorAction SilentlyContinue)
         $oldPid = if ($oldList.Count -gt 0) { $oldList[0].Id } else { 0 }

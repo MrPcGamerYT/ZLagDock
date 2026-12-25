@@ -31,12 +31,13 @@ $startMenu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'
 $toolLink = Join-Path $startMenu 'Z LAG Dock.lnk'
 $undoLink = Join-Path $startMenu 'Remove Z LAG Dock.lnk'
 $taskName = 'Z-LAG Dock'
-# Hosted mode: a scheduled-task loader injects the dock into the
-# running explorer.exe (StartAllBack-style), so the dock lives
-# in-process with Explorer rather than as its own process.
+# Hosted mode: the dock lives inside explorer.exe (StartAllBack-style)
+# as a COM shell service object Explorer creates itself at startup --
+# no helper process, no scheduled task, no watchdog.
 $bandGuid = '{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}'
 $bandKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\DeskBands'
 $ssoKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects'
+$ssoDelayKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad'
 $bhoKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Browser Helper Objects'
 $hostDll = Join-Path $toolDir 'ZLagDockHost.dll'
 $loaderExe = Join-Path $toolDir 'ZLagDockLoader.exe'
@@ -80,6 +81,7 @@ $wasHosted = ((Get-ItemPropertyValue -LiteralPath $bandKey -Name $bandGuid -Erro
 if (Test-Path -LiteralPath $hostDll) { & $regasm /u /nologo $hostDll 2>$null | Out-Null }
 Remove-ItemProperty -LiteralPath $bandKey -Name $bandGuid -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "$ssoKey\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-ItemProperty -LiteralPath $ssoDelayKey -Name 'ZLagDock' -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "$bhoKey\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "HKLM:\SOFTWARE\Classes\CLSID\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
 if ($wasHosted) {
@@ -124,11 +126,14 @@ if ($toolArguments) {
 
         # Part of Windows from the user's point of view: it starts at every
         # sign-in for every user, without elevation and with no time limit.
-        if ($Hosted) {
-            $action = New-ScheduledTaskAction -Execute $loaderExe -Argument ('--watch "' + $hostDll + '"')
-        } else {
+        # Hosted mode needs no scheduled task: Explorer creates the dock
+        # in-process at every startup via its ShellServiceObjects entry
+        # (registered below). Standalone mode still starts at sign-in.
+        $action = $null
+        if (-not $Hosted) {
             $action = New-ScheduledTaskAction -Execute $tool -Argument ($toolArguments -join ' ')
         }
+        if ($action) {
         $trigger = New-ScheduledTaskTrigger -AtLogOn
         $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
         # Highest priority and run-as-soon-as-missed: the dock must start
@@ -139,10 +144,13 @@ if ($toolArguments) {
             -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 0 -StartWhenAvailable
         Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal `
             -Settings $settings -Force -ErrorAction Stop | Out-Null
+        }
 
         if ($Hosted) {
-            # The loader injects the dock into the running Explorer;
-            # no COM registration (or Explorer restart) is needed.
+            # Explorer loads the dock itself: the class implements
+            # IOleCommandTarget and is enrolled as a shell service
+            # object (AutoStart), so every shell startup creates it
+            # in-process. No loader process or task is involved.
             $prebuiltDll = Join-Path $PSScriptRoot 'ZLagDockHost.dll'
             if (Test-Path -LiteralPath $prebuiltDll) { [void](Copy-WithRetry $prebuiltDll $hostDll) }
             $prebuiltLoader = Join-Path $PSScriptRoot 'ZLagDockLoader.exe'
@@ -150,6 +158,18 @@ if ($toolArguments) {
             if (-not (Test-Path -LiteralPath $hostDll) -or -not (Test-Path -LiteralPath $loaderExe)) {
                 & (Join-Path $PSScriptRoot 'build.ps1') -Output $tool -Version $installVersion -HostedDll $hostDll -LoaderExe $loaderExe
             }
+            # Register the COM class (RegAsm /codebase points the
+            # CLSID at this DLL via mscoree) and enroll it under
+            # ShellServiceObjects with AutoStart so Explorer
+            # creates it at every startup. Then restart Explorer
+            # once so it picks the dock up right away.
+            if (Test-Path -LiteralPath $regasm) { & $regasm /codebase /nologo $hostDll 2>$null | Out-Null }
+            Set-ThemeValue "$ssoKey\$bandGuid" 'AutoStart' '' 'String'
+            Set-ThemeValue $ssoDelayKey 'ZLagDock' $bandGuid 'String'
+            Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+            Start-Process explorer.exe
+            Start-Sleep -Seconds 3
             Set-ThemeValue $ZLagKey 'Hosted' 1
         }
 
@@ -172,6 +192,9 @@ if ($toolArguments) {
             'cd /d "%SystemRoot%"',
             'start "" /min cmd /c "ping -n 3 127.0.0.1 >nul & rd /s /q "%~dp0.""')
         if ($Hosted) {
+            $undoLines += ('reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\' + $bandGuid + '" /f >nul 2>&1')
+            $undoLines += ('reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad" /v ZLagDock /f >nul 2>&1')
+            $undoLines += ('reg delete "HKLM\SOFTWARE\Classes\CLSID\' + $bandGuid + '" /f >nul 2>&1')
             $undoLines += 'taskkill /f /im ZLagDockLoader.exe >nul 2>&1'
             $undoLines += 'taskkill /f /im explorer.exe >nul 2>&1'
             $undoLines += 'timeout /t 2 /nobreak >nul'
@@ -188,7 +211,7 @@ if ($toolArguments) {
         Set-ThemeValue $ZLagKey 'FxInstalled' 1
         if ($fxTaskbar) { & (Join-Path $PSScriptRoot 'dock_policy.ps1') }
 
-        Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue   # no sign-out needed; in hosted mode the loader injects into the running Explorer
+        if ($action) { Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue }   # hosted: Explorer already loaded the dock above
     } catch {
         Write-Output ('[Z-LAG] Z LAG Dock was not installed: ' + $_.Exception.Message)
         exit 1

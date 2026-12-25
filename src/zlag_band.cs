@@ -74,17 +74,48 @@ namespace ZLag
         [PreserveSig] int GetSite(ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppvSite);
     }
 
+    // OLECMD as the shell passes it to IOleCommandTarget::QueryStatus.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct OleCmdZ
+    {
+        public uint cmdID;
+        public uint cmdf;
+    }
+
+    // IOleCommandTarget (B722B405-4804-11D2-BCE5-00C04F68BAA7): the
+    // interface Explorer talks to when it creates us as a shell
+    // service object at startup. QI for it must succeed or Explorer
+    // unloads the DLL again immediately. Commands arrive in the
+    // CGID_ShellServiceObject group: 2 = open/init, 3 = close.
+    [ComVisible(true)]
+    [ComImport, Guid("B722B405-4804-11D2-BCE5-00C04F68BAA7"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IOleCommandTargetZ
+    {
+        [PreserveSig] int QueryStatus(IntPtr pguidCmdGroup, uint cCmds, [In, Out] OleCmdZ[] prgCmds, IntPtr pCmdText);
+        [PreserveSig] int Exec(IntPtr pguidCmdGroup, uint nCmdID, uint nCmdexecopt, IntPtr pvaIn, IntPtr pvaOut);
+    }
+
     [ComVisible(true)]
     [Guid("7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F")]
     [ClassInterface(ClassInterfaceType.None)]
     [ProgId("ZLagDock.DeskBand")]
-    public sealed class DeskBand : IDeskBandZ, IPersistStreamZ, IObjectWithSiteZ
+    [ThreadingModel("Apartment")]
+    public sealed class DeskBand : IDeskBandZ, IPersistStreamZ, IObjectWithSiteZ, IOleCommandTargetZ
     {
         private const int S_OK = 0;
         private const int S_FALSE = 1;
         private const int E_NOINTERFACE = unchecked((int)0x80004002);
 
         private static readonly Guid BandGuid = new Guid("7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F");
+        // CGID_ShellServiceObject (shlguid.h): command group for shell
+        // service objects; command 2 = open/init, 3 = close.
+        private static readonly Guid CgidShellServiceObject = new Guid("000214D2-0000-0000-C000-000000000046");
+        private const int OLECMDERR_NOTSUPPORTED = unchecked((int)0x80040100);
+        private const int OLECMDERR_UNKNOWNGROUP = unchecked((int)0x80040101);
+        private const int E_FAIL = unchecked((int)0x80004005);
+        // Keeps this instance (and thus the loaded assembly) alive for
+        // the shell lifetime; Explorer also holds its own COM ref.
+        private static DeskBand keepAlive;
         private static readonly object Gate = new object();
         private static bool started;
         private static Dock dock;
@@ -96,11 +127,52 @@ namespace ZLag
 
         public DeskBand()
         {
+            keepAlive = this;
             // Whichever shell host creates us first -- deskband,
             // shell service object, or browser helper object --
             // starts the dock. Explorer creates all of these on its
             // main thread while the shell starts.
             StartDock();
+        }
+
+        // IOleCommandTarget: Explorer creates this class as a shell
+        // service object at startup (enrolled under ShellServiceObjects
+        // with AutoStart) and sends OPEN (2) in the
+        // CGID_ShellServiceObject group. The constructor already
+        // started the dock; StartDock is single-guarded, so this is a
+        // no-op confirmation. CLOSE (3) needs nothing: the shell is
+        // going away. Runs on Explorer's main thread, returns at once.
+        public int QueryStatus(IntPtr pguidCmdGroup, uint cCmds, OleCmdZ[] prgCmds, IntPtr pCmdText)
+        {
+            try
+            {
+                if (pguidCmdGroup == IntPtr.Zero || prgCmds == null) { return OLECMDERR_UNKNOWNGROUP; }
+                Guid group = (Guid)Marshal.PtrToStructure(pguidCmdGroup, typeof(Guid));
+                if (group != CgidShellServiceObject) { return OLECMDERR_UNKNOWNGROUP; }
+                for (int i = 0; i < prgCmds.Length && i < cCmds; i++)
+                {
+                    if (prgCmds[i].cmdID == 2 || prgCmds[i].cmdID == 3)
+                    {
+                        prgCmds[i].cmdf = 1 | 2;   // OLECMDF_SUPPORTED | OLECMDF_ENABLED
+                    }
+                }
+                return S_OK;
+            }
+            catch (Exception) { return OLECMDERR_NOTSUPPORTED; }
+        }
+
+        public int Exec(IntPtr pguidCmdGroup, uint nCmdID, uint nCmdexecopt, IntPtr pvaIn, IntPtr pvaOut)
+        {
+            try
+            {
+                if (pguidCmdGroup == IntPtr.Zero) { return OLECMDERR_UNKNOWNGROUP; }
+                Guid group = (Guid)Marshal.PtrToStructure(pguidCmdGroup, typeof(Guid));
+                if (group != CgidShellServiceObject) { return OLECMDERR_UNKNOWNGROUP; }
+                if (nCmdID == 2) { Log("sso: OPEN"); StartDock(); return S_OK; }
+                if (nCmdID == 3) { Log("sso: CLOSE"); return S_OK; }
+                return OLECMDERR_NOTSUPPORTED;
+            }
+            catch (Exception e) { Log("sso Exec err " + e); return E_FAIL; }
         }
 
         internal static void Log(string text)
