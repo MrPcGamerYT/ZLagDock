@@ -1,6 +1,6 @@
 # Installs Z LAG Dock. Run as the signed-in user, elevated.
 #   .\install.ps1              dock HOSTED INSIDE explorer.exe + neon File Explorer (default:
-#                              the dock runs in-process in File Explorer via the loader/watchdog)
+#                              the dock runs in-process in File Explorer via the one-shot loader)
 #   .\install.ps1 -NoHosted    dock as a standalone ZLagDock.exe process instead
 #   .\install.ps1 -NoExplorer  hosted dock only
 #   .\install.ps1 -Hosted      (accepted, already the default) dock inside explorer.exe
@@ -59,11 +59,15 @@ function Copy-WithRetry {
 
 # Start clean, so unticking an effect on a reinstall removes it.
 Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+# Any earlier loader (watch-era or hung) ends now, wherever it
+# was started from -- replacing files alone never restarts a
+# running process, and no separate loader may outlive an install.
+Stop-Process -Name ZLagDockLoader -Force -ErrorAction SilentlyContinue
 if (Test-Path -LiteralPath $tool) {
     Start-Process -FilePath $tool -ArgumentList '--stop' -Wait
     Start-Sleep -Seconds 2
     Stop-Process -Name ZLagDock -Force -ErrorAction SilentlyContinue
-    Stop-Process -Name ZLagDockLoader -Force -ErrorAction SilentlyContinue   # hosted watchdog
+    Stop-Process -Name ZLagDockLoader -Force -ErrorAction SilentlyContinue   # hosted loader stragglers (one-shot now)
     Start-Process -FilePath $tool -ArgumentList '--restore' -Wait
     & (Join-Path $PSScriptRoot 'dock_policy.ps1') -Remove
 }

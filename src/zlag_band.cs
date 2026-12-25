@@ -232,6 +232,10 @@ namespace ZLag
             try
             {
                 Log("hosted start (pid " + System.Diagnostics.Process.GetCurrentProcess().Id + ")");
+                // The loader's job is done the moment we exist:
+                // clear any straggler so no separate ZLagDockLoader
+                // process ever lingers in Task Manager.
+                Program.KillStaleLoaders();
                 // The dock only writes its layout file if it already
                 // exists (the exe-mode test pre-creates it). In hosted
                 // mode nobody does, and Explorer's %TEMP% resolution may
