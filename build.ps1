@@ -89,7 +89,8 @@ try {
         # file rides along so the loader reports the real version too.
         $loaderOptions.CompilerOptions = '/target:winexe /optimize'
         Write-Host "::notice title=stage::before-loader-compile loaderExe=$LoaderExe versionFile=$versionFile"
-        $loaderResult = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromFile($loaderOptions, @((Join-Path $PSScriptRoot 'src\zlag_inject.cs'), $versionFile))
+        $loaderSources = [string[]]@((Join-Path $PSScriptRoot 'src\zlag_inject.cs'), $versionFile)
+        $loaderResult = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromFile($loaderOptions, $loaderSources)
         if ($loaderResult.Errors.HasErrors) {
             throw (($loaderResult.Errors | ForEach-Object { '{0}({1}): {2}' -f ($(if ($_.FileName) { Split-Path -Leaf $_.FileName } else { '<assembly>' })), $_.Line, $_.ErrorText }) -join "`n")
         }
