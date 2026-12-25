@@ -212,6 +212,18 @@ $layoutCandidates = @(
     (Join-Path $env:SystemRoot 'Temp\zlagdock-layout.txt'),
     (Join-Path $env:SystemRoot 'zlagdock-layout.txt')
 )
+function Tray-Gone {
+    # Gone = hidden, or parked fully below the screen (shown-but-
+    # offscreen while a click delivery is in flight). The stock bar
+    # must never be ON the user's screen again.
+    $t = [ZT]::ExplorerTray()
+    if ($t -eq [IntPtr]::Zero) { return $true }
+    if (-not [ZT]::IsWindowVisible($t)) { return $true }
+    $r = [ZT+R]::new()
+    if ([ZT]::GetWindowRect($t, [ref]$r)) { return ($r.T -ge [ZT]::GetSystemMetrics(1)) }
+    return $false
+}
+
 function Get-Spot {
     param([string]$Kind, [string]$Name)
     # Explorer resolves %TEMP% its own way in hosted mode; the dock
@@ -282,7 +294,7 @@ try {
     Save-Screen 'hosted-desktop'
 
     Start-Sleep -Seconds 3
-    $trayHidden = -not [ZT]::IsWindowVisible([ZT]::ExplorerTray())
+    $trayHidden = (Tray-Gone)
     Record 'hostedTaskbarHidden' $trayHidden "trayVisible=$(-not $trayHidden)"
 
     # Globe: real stock network surface, anchored above the dock icon.
@@ -321,10 +333,19 @@ try {
         if (Test-Path -LiteralPath $candidate) { $trayLog = (Get-Content -LiteralPath $candidate -Tail 60) -join ' / '; break }
     }
     $hasEndpoint = [bool](Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue)
-    $volDelivered = $trayLog -match 'volume: acc (real click|posted click)' -or $trayLog -match 'volume: accDoDefault ok' -or $trayLog -match 'volume: uia.*invoke=True'
-    $volStock = [bool]$spotV -and ($fgVol -match 'CoreWindow|ControlCenterWindow' -or $shxVol -match 'CoreWindow|ControlCenterWindow' -or (-not $hasEndpoint -and $volDelivered))
+    $volAnchored = $false; $volBottom = -1; $volCx = -1
+    if ($spotV -and ($fgVol -match 'CoreWindow|ControlCenterWindow')) {
+        $fgVolH = [ZT]::GetForegroundWindow()
+        $volRect = [ZT+R]::new()
+        if ([ZT]::GetWindowRect($fgVolH, [ref]$volRect)) {
+            $volBottom = $volRect.B; $volCx = [int](($volRect.L + $volRect.Ri) / 2)
+            $volAnchored = ([Math]::Abs($volBottom - $spotV[1]) -le 90) -and ([Math]::Abs($volCx - $spotV[0]) -le 300)
+        }
+    }
+    $volDelivered = $trayLog -match 'volume: acc (real click|posted click)' -or $trayLog -match 'volume: accDoDefault ok' -or $trayLog -match 'volume: uia.*invoke=True' -or $trayLog -match 'volume: controlcenter fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)' -or $trayLog -match 'volume: winA synth fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)'
+    $volStock = [bool]$spotV -and ((($fgVol -match 'CoreWindow|ControlCenterWindow') -and $volAnchored) -or (-not $hasEndpoint -and $volDelivered))
     Save-Screen 'hosted-volpanel'
-    Record 'hostedGlobeSpeaker' ($netStock -and $volStock) "netStock=$netStock fgNet=$fgNet netAnchored=$netAnchored netBottom=$netBottom netCx=$netCx volStock=$volStock fgVol=$fgVol hasEndpoint=$hasEndpoint volDelivered=$volDelivered trayLog=[$trayLog]"
+    Record 'hostedGlobeSpeaker' ($netStock -and $volStock) "netStock=$netStock fgNet=$fgNet netAnchored=$netAnchored netBottom=$netBottom netCx=$netCx volStock=$volStock fgVol=$fgVol volAnchored=$volAnchored volBottom=$volBottom volCx=$volCx hasEndpoint=$hasEndpoint volDelivered=$volDelivered trayLog=[$trayLog]"
 
     # Every dock icon, clicked, inside Explorer: globe/speaker
     # right-clicks (own menu, stock bar never shown, cursor never
@@ -349,7 +370,7 @@ try {
         $menuNet = [bool]$spotR -and (([ZT]::FindWindow('#32768', $null) -ne [IntPtr]::Zero) -or ([ZT]::GetForegroundWindow() -ne $fgBeforeR))
         $cur = ([ZT]::CursorAt() -split ',') | ForEach-Object { [int]$_ }
         $cursorOkNet = [bool]$spotR -and ([Math]::Abs($cur[0] - $spotR[0]) -le 3) -and ([Math]::Abs($cur[1] - $spotR[1]) -le 3)
-        $trayHiddenR = -not [ZT]::IsWindowVisible([ZT]::ExplorerTray())
+        $trayHiddenR = (Tray-Gone)
         $detail += " rightNet menu=$menuNet cursor=$($cur -join ',') spot=$($spotR -join ',') trayHidden=$trayHiddenR;"
         if (-not ($menuNet -and $cursorOkNet -and $trayHiddenR)) { $allOk = $false }
         [ZT]::Press(0x1B); Start-Sleep -Seconds 1
@@ -361,7 +382,7 @@ try {
         $menuVol = [bool]$spotRV -and (([ZT]::FindWindow('#32768', $null) -ne [IntPtr]::Zero) -or ([ZT]::GetForegroundWindow() -ne $fgBeforeRV))
         $curV = ([ZT]::CursorAt() -split ',') | ForEach-Object { [int]$_ }
         $cursorOkVol = [bool]$spotRV -and ([Math]::Abs($curV[0] - $spotRV[0]) -le 3) -and ([Math]::Abs($curV[1] - $spotRV[1]) -le 3)
-        $trayHiddenRV = -not [ZT]::IsWindowVisible([ZT]::ExplorerTray())
+        $trayHiddenRV = (Tray-Gone)
         $detail += " rightVol menu=$menuVol cursor=$($curV -join ',') spot=$($spotRV -join ',') trayHidden=$trayHiddenRV;"
         if (-not ($menuVol -and $cursorOkVol -and $trayHiddenRV)) { $allOk = $false }
         [ZT]::Press(0x1B); Start-Sleep -Seconds 1
@@ -393,6 +414,21 @@ try {
             if (-not $menuApp -and -not (Get-Spot 'net')) { $allOk = $false }
             [ZT]::Press(0x1B); Start-Sleep -Seconds 1
         } else { $detail += " appRight noSlot;" }
+
+        # The globe glyph follows the real link state (wifi/ethernet/
+        # none) instead of always drawing a globe.
+        $trayLog2 = ''
+        foreach ($candidate in @(
+            (Join-Path $env:TEMP 'zlagdock-tray.log'),
+            (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp\zlagdock-tray.log'),
+            (Join-Path $env:USERPROFILE 'AppData\Local\Temp\zlagdock-tray.log'),
+            (Join-Path $env:SystemRoot 'Temp\zlagdock-tray.log')
+        )) {
+            if (Test-Path -LiteralPath $candidate) { $trayLog2 = (Get-Content -LiteralPath $candidate -Tail 200) -join ' / '; break }
+        }
+        $netStateOk = $trayLog2 -match 'networkState=(wifi|ethernet|none)'
+        $detail += " netState=$netStateOk;"
+        if (-not $netStateOk) { $allOk = $false }
 
         $stillThere = [bool](Get-Spot 'net') -and [bool](Get-Process explorer -ErrorAction SilentlyContinue)
         if (-not $stillThere) { $allOk = $false }
@@ -482,7 +518,7 @@ try {
             Start-Sleep -Seconds 2
         }
         Start-Sleep -Seconds 3
-        $trayHidden2 = -not [ZT]::IsWindowVisible([ZT]::ExplorerTray())
+        $trayHidden2 = (Tray-Gone)
         Save-Screen 'hosted-after-restart'
         Record 'hostedExplorerRestart' ($back -and $trayHidden2) "oldPid=$oldPid newPid=$newPid dockBack=$back trayHidden=$trayHidden2"
     } catch { Record 'hostedExplorerRestart' $false "ERROR: $_" }

@@ -48,6 +48,7 @@ namespace ZLag
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, StringBuilder text, int max);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr w, StringBuilder text, int max);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
         [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] public static extern int GetWindowLong(IntPtr w, int index);
         [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] public static extern int SetWindowLong(IntPtr w, int index, int value);
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr w, int command);
@@ -145,12 +146,54 @@ namespace ZLag
             Native.SHAppBarMessage(10, ref data);        // ABM_SETSTATE
         }
 
-        // Taskbars on the other monitors.
+        // Move a taskbar window fully below the primary screen. Shown
+        // but parked there, Explorer realizes its tray buttons for
+        // delivery while the bar never appears on the user's screen --
+        // not even for a frame on an icon press. StartAllBack-class
+        // tools suppress Shell_TrayWnd from inside Explorer; the dock
+        // already lives in-process in hosted mode, and parking makes
+        // the same guarantee in standalone mode.
+        // Move a taskbar window fully below the primary screen. Shown
+        // but parked there, Explorer realizes its tray buttons for
+        // delivery while the bar never appears on the user's screen --
+        // not even for a frame on an icon press. With hideWindow the
+        // move+hide is one atomic SetWindowPos (the "tuck" the
+        // open-source lumbak taskbar uses: parked, a show has nothing
+        // to show). Returns false when another monitor occupies the
+        // strip below the primary screen (parking there would put
+        // the bar on that monitor); callers then hide in place.
+        internal static bool ParkBelow(IntPtr w, bool hideWindow)
+        {
+            try
+            {
+                var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                Native.Rect r;
+                if (!Native.GetWindowRect(w, out r)) { return false; }
+                int h = r.Bottom - r.Top; if (h <= 0) { h = 48; }
+                int parkY = bounds.Bottom + 4;
+                if (r.Top < parkY)
+                {
+                    var parkRect = new Rectangle(r.Left, parkY, r.Right - r.Left, h);
+                    foreach (System.Windows.Forms.Screen s in System.Windows.Forms.Screen.AllScreens)
+                    {
+                        if (!s.Primary && s.Bounds.IntersectsWith(parkRect)) { return false; }
+                    }
+                    Native.SetWindowPos(w, new IntPtr(-1), r.Left, parkY, 0, 0, hideWindow ? 0x91 : 0x11);   // TOPMOST, NOSIZE|NOACTIVATE[|HIDEWINDOW]
+                }
+                else if (hideWindow && Native.IsWindowVisible(w)) { Native.ShowWindow(w, 0); }
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+
+        // Taskbars on the other monitors: parked below the primary
+        // screen like the main bar (shown or hidden to match).
         private static void Others(bool show)
         {
             IntPtr w = IntPtr.Zero;
             while ((w = Native.FindWindowEx(IntPtr.Zero, w, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
             {
+                ParkBelow(w, !show);
                 if (Native.IsWindowVisible(w) != show) { Native.ShowWindow(w, show ? 5 : 0); }
             }
         }
@@ -192,28 +235,8 @@ namespace ZLag
         {
             IntPtr w = Window;
             if (w == IntPtr.Zero) { return; }
-            try
-            {
-                Native.Rect r;
-                var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
-                if (Native.GetWindowRect(w, out r) && r.Bottom > r.Top)
-                {
-                    // Explorer slides the bar down to a 2px sliver when
-                    // its auto-hide timer fires; NOMOVE would leave it
-                    // there. Put it back on-screen explicitly (unless
-                    // it is a top-edge bar already fully shown).
-                    bool fullyShown = r.Top >= bounds.Top && r.Bottom <= bounds.Bottom && bounds.Bottom - r.Top > 20;
-                    if (!fullyShown)
-                    {
-                        int top = bounds.Bottom - (r.Bottom - r.Top);
-                        Native.SetWindowPos(w, new IntPtr(-1), r.Left, top, 0, 0, 0x51);   // TOPMOST, NOSIZE|NOACTIVATE|SHOWWINDOW
-                        return;
-                    }
-                }
-            }
-            catch (Exception) { }
-            Native.ShowWindow(w, 5);   // SW_SHOW
-            Native.SetWindowPos(w, new IntPtr(-1), 0, 0, 0, 0, 0x13);   // TOPMOST, NOMOVE|NOSIZE|NOACTIVATE
+            ParkBelow(w, false);
+            if (!Native.IsWindowVisible(w)) { Native.ShowWindow(w, 5); }   // SW_SHOW (already parked)
         }
 
         public static void Hide()
@@ -221,23 +244,57 @@ namespace ZLag
             if (held && DateTime.Now < heldUntil) { return; }
             Others(false);
             IntPtr w = Window;
-            if (w != IntPtr.Zero && Native.IsWindowVisible(w)) { SetAutoHide(true); Native.ShowWindow(w, 0); }
+            if (w != IntPtr.Zero)
+            {
+                SetAutoHide(true);
+                if (!ParkBelow(w, true) && Native.IsWindowVisible(w)) { Native.ShowWindow(w, 0); }
+            }
         }
 
+        // Delivery show: parked below the screen, never on it. The
+        // bar realizes its buttons for searches/invokes while staying
+        // invisible; flyouts it raises open off-screen and are moved
+        // onto the dock icon before they are ever seen.
         public static void Show()
         {
             Others(true);
             IntPtr w = Window;
             if (w != IntPtr.Zero)
             {
-                Native.ShowWindow(w, 5);   // SW_SHOW
-                SetAutoHide(false);        // ABS_ALWAYSONTOP
-                // ABM_SETSTATE is processed asynchronously by Explorer,
-                // and a just-shown auto-hide taskbar can linger as a 2px
-                // sliver (its tray buttons then have no live tree and
-                // clicks land on the desktop). Force it topmost/shown.
-                Native.SetWindowPos(w, new IntPtr(-1), 0, 0, 0, 0, 0x13);   // TOPMOST, NOMOVE|NOSIZE|SHOWWINDOW
+                ParkBelow(w, false);
+                Native.ShowWindow(w, 5);   // SW_SHOW (already parked)
             }
+        }
+
+        // The genuine restore (--restore / uninstall): every bar back
+        // on-screen at the bottom edge, appbar state cleared.
+        public static void RestoreOnScreen()
+        {
+            try
+            {
+                var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                ReleaseHold();
+                SetAutoHide(false);
+                IntPtr w = Window;
+                if (w != IntPtr.Zero)
+                {
+                    Native.Rect r;
+                    int h = 48, left = bounds.Left;
+                    if (Native.GetWindowRect(w, out r) && r.Bottom > r.Top) { h = r.Bottom - r.Top; left = r.Left; }
+                    Native.SetWindowPos(w, new IntPtr(-1), left, bounds.Bottom - h, 0, 0, 0x11);   // TOPMOST, NOSIZE|NOACTIVATE
+                    Native.ShowWindow(w, 5);
+                }
+                IntPtr s = IntPtr.Zero;
+                while ((s = Native.FindWindowEx(IntPtr.Zero, s, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+                {
+                    Native.Rect r2;
+                    int h2 = 48, left2 = bounds.Left;
+                    if (Native.GetWindowRect(s, out r2) && r2.Bottom > r2.Top) { h2 = r2.Bottom - r2.Top; left2 = r2.Left; }
+                    Native.SetWindowPos(s, new IntPtr(-1), left2, bounds.Bottom - h2, 0, 0, 0x11);
+                    Native.ShowWindow(s, 5);
+                }
+            }
+            catch (Exception) { }
         }
     }
 
@@ -867,10 +924,58 @@ namespace ZLag
             return (power.BatteryChargeStatus & BatteryChargeStatus.NoSystemBattery) == 0 && power.BatteryLifePercent <= 1f;
         }
 
+        private static string netStateCache;
+        private static DateTime netStateAt = DateTime.MinValue;
+
+        // Stock-like network state: ethernet when a wired link is up,
+        // wifi when a wireless link is up (wired wins, like Windows),
+        // otherwise no connection. Cached 2 s (paint calls per frame);
+        // changes are logged for diagnosis/tests.
+        private static string NetState()
+        {
+            DateTime now = DateTime.Now;
+            if (netStateCache != null && (now - netStateAt).TotalSeconds < 2) { return netStateCache; }
+            string state = "none";
+            try
+            {
+                bool wifi = false, wired = false;
+                foreach (System.Net.NetworkInformation.NetworkInterface ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) { continue; }
+                    System.Net.NetworkInformation.NetworkInterfaceType t = ni.NetworkInterfaceType;
+                    if (t == System.Net.NetworkInformation.NetworkInterfaceType.Loopback
+                        || t == System.Net.NetworkInformation.NetworkInterfaceType.Tunnel) { continue; }
+                    if (t == System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211) { wifi = true; continue; }
+                    if (t == System.Net.NetworkInformation.NetworkInterfaceType.Ethernet
+                        || t == System.Net.NetworkInformation.NetworkInterfaceType.GigabitEthernet
+                        || t == System.Net.NetworkInformation.NetworkInterfaceType.FastEthernetT
+                        || t == System.Net.NetworkInformation.NetworkInterfaceType.Ethernet3Megabit) { wired = true; continue; }
+                    string d = (ni.Description ?? "") + " " + (ni.Name ?? "");
+                    if (d.IndexOf("wi-fi", StringComparison.OrdinalIgnoreCase) >= 0
+                        || d.IndexOf("wireless", StringComparison.OrdinalIgnoreCase) >= 0
+                        || d.IndexOf("wlan", StringComparison.OrdinalIgnoreCase) >= 0) { wifi = true; }
+                    else { wired = true; }
+                }
+                state = wired ? "ethernet" : (wifi ? "wifi" : "none");
+            }
+            catch (Exception) { }
+            if (state != netStateCache)
+            {
+                try { TrayHost.LogTray("networkState=" + state); } catch (Exception) { }
+            }
+            netStateCache = state;
+            netStateAt = now;
+            return state;
+        }
+
         private static string NetGlyph()
         {
-            bool online = System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable();
-            return online ? "\uE774" : "\uEB55";
+            // Segoe MDL2, the same glyphs the stock tray draws:
+            // Wifi U+E701, Ethernet U+E839, Globe U+E774.
+            string state = NetState();
+            if (state == "wifi") { return "\uE701"; }
+            if (state == "ethernet") { return "\uE839"; }
+            return "\uE774";
         }
 
         private static string VolGlyphs()
@@ -909,7 +1014,7 @@ namespace ZLag
         public void Release(bool uninstalling)
         {
             zoomTimer.Stop();
-            if (uninstalling) { Taskbar.Show(); }
+            if (uninstalling) { Taskbar.RestoreOnScreen(); }
             if (host != null) { host.Dispose(); host = null; }
             if (notifications != null) { notifications.Dispose(); notifications = null; }
             UseOwnStart(false);
@@ -1393,6 +1498,20 @@ namespace ZLag
             catch (Exception) { }
         }
 
+        // Poll every few ms for the flyout and move it onto our icon
+        // the instant it appears, before the edge watcher would even
+        // tick: it is never seen at the stock position first.
+        private void AnchorFlyoutBriefly()
+        {
+            for (int i = 0; i < 80; i++)
+            {
+                IntPtr fh = Native.GetForegroundWindow();
+                string fc = Native.ClassOf(fh);
+                if (fc == "Windows.UI.Core.CoreWindow" || fc == "ControlCenterWindow") { RepositionFlyout(fh); return; }
+                Thread.Sleep(4);
+            }
+        }
+
         private void SystemTrayClick(Item item, bool right)
         {
             try { SystemTrayClickInner(item, right); }
@@ -1441,34 +1560,40 @@ namespace ZLag
             {
                 // Proven on Windows 10 and 11 alike: the shell protocol
                 // opens the real networks surface (flyout / Quick
-                // Settings) directly, taskbar hidden or not. Move it
-                // onto our icon the instant it appears (tight poll,
-                // before the 25ms watcher would even tick): the flyout
-                // must never be seen at the stock bottom-right first.
+                // Settings) directly, taskbar parked or not -- the bar
+                // is never shown on-screen for this. Move the flyout
+                // onto our icon the instant it appears: it must never
+                // be seen at the stock bottom-right first.
+                try { Process.Start("ms-availablenetworks:"); AnchorFlyoutBriefly(); return; }
+                catch (Exception) { }
+            }
+            if (!right && item.Kind == "vol")
+            {
+                // Windows 11: ms-controlcenter: opens Quick Settings
+                // directly (ShellHost) -- the same protocol the stock
+                // volume/network/power icons invoke, with no taskbar
+                // show at all (the open-source lumbak taskbar uses it
+                // the same way). Anchor onto our icon immediately;
+                // verify by foreground before claiming success.
                 try
                 {
-                    Process.Start("ms-availablenetworks:");
-                    for (int i = 0; i < 80; i++)
-                    {
-                        IntPtr fh = Native.GetForegroundWindow();
-                        string fc = Native.ClassOf(fh);
-                        if (fc == "Windows.UI.Core.CoreWindow" || fc == "ControlCenterWindow") { RepositionFlyout(fh); break; }
-                        Thread.Sleep(4);
-                    }
-                    return;
+                    Process.Start("ms-controlcenter:");
+                    Thread.Sleep(500);
+                    string fgCc = Native.ClassOf(Native.GetForegroundWindow());
+                    try { TrayHost.LogTray("volume: controlcenter fg=" + fgCc); } catch (Exception) { }
+                    if (fgCc == "Windows.UI.Core.CoreWindow" || fgCc == "ControlCenterWindow") { AnchorFlyoutBriefly(); return; }
                 }
                 catch (Exception) { }
             }
-            if (host != null && host.ClickSystemButton(guid, right)) { return; }
-            if (host != null && host.ClickAccessibleButton(guid, right)) { return; }
             if (!right && item.Kind == "vol" && Environment.OSVersion.Version.Build >= 22000)
             {
                 // Windows 11's volume surface is Quick Settings, which
-                // Win+A opens natively. Synthesize it marked as ours so
-                // our own Win+A interception (dock panel) leaves it
-                // alone -- the hook ignores marked events. Pace the
-                // chord (an instantaneous down/up can be missed by the
-                // shell hotkey) and verify before claiming success.
+                // Win+A opens natively -- no taskbar involvement at all.
+                // Synthesize it marked as ours so our own Win+A
+                // interception (dock panel) leaves it alone -- the hook
+                // ignores marked events. Pace the chord (an
+                // instantaneous down/up can be missed by the shell
+                // hotkey) and verify before claiming success.
                 IntPtr ours = WinKeyHook.Ours;
                 Native.keybd_event(0x5B, 0, 1, ours);
                 Thread.Sleep(60);
@@ -1479,10 +1604,16 @@ namespace ZLag
                 Native.keybd_event(0x5B, 0, 2 | 1, ours);
                 Thread.Sleep(600);
                 string fgWinA = Native.ClassOf(Native.GetForegroundWindow());
-                if (fgWinA == "Windows.UI.Core.CoreWindow" || fgWinA == "ControlCenterWindow") { return; }
+                try { TrayHost.LogTray("volume: winA synth fg=" + fgWinA); } catch (Exception) { }
+                if (fgWinA == "Windows.UI.Core.CoreWindow" || fgWinA == "ControlCenterWindow") { AnchorFlyoutBriefly(); return; }
             }
-            if (host != null && host.ClickToolbarButton(guid, right)) { return; }
-            if (host != null && host.ClickByGuid(guid, right, Cursor.Position)) { return; }
+            // Fallbacks against the parked (off-screen) bar: realized
+            // for delivery, never visible. Every success anchors the
+            // flyout onto our icon immediately.
+            if (host != null && host.ClickSystemButton(guid, right)) { AnchorFlyoutBriefly(); return; }
+            if (host != null && host.ClickAccessibleButton(guid, right)) { AnchorFlyoutBriefly(); return; }
+            if (host != null && host.ClickToolbarButton(guid, right)) { AnchorFlyoutBriefly(); return; }
+            if (host != null && host.ClickByGuid(guid, right, Cursor.Position)) { AnchorFlyoutBriefly(); return; }
             if (!right && notifications != null) { notifications.ShowPanel(); }
         }
 
@@ -1533,7 +1664,7 @@ namespace ZLag
                 menu.Items.Add("Settings", null, delegate { Start("ms-settings:"); });
                 menu.Items.Add("File Explorer", null, delegate { Start("explorer.exe"); });
                 menu.Items.Add("Check for updates", null, delegate { CheckUpdatesManually(); });
-                menu.Items.Add("Z LAG Dock settings", null, delegate { Process.Start(Application.ExecutablePath, "--settings"); });
+                menu.Items.Add("Z LAG Dock settings", null, delegate { Process.Start(TrayHost.ToolExe(), "--settings"); });
             }
             else if (item.Kind == "app")
             {
@@ -1655,6 +1786,16 @@ namespace ZLag
                         Taskbar.ReleaseHold();
                         Taskbar.Hide();
                     }
+                    // Even while the flyout is not foreground (its
+                    // open animation), keep it glued to our icon by
+                    // class lookup -- it must not appear at the
+                    // bottom edge, not even for a few frames.
+                    if (flyoutAnchored && DateTime.Now < holdTaskbarUntil)
+                    {
+                        IntPtr fh = Native.FindWindow("ControlCenterWindow", null);
+                        if (fh == IntPtr.Zero) { fh = Native.FindWindow("Windows.UI.Core.CoreWindow", null); }
+                        if (fh != IntPtr.Zero) { RepositionFlyout(fh); }
+                    }
                 }
                 if (covered && hidden && Wanted()) { covered = false; SetHidden(false); }
                 else if (!hidden) { RaiseDock(); }
@@ -1750,7 +1891,7 @@ namespace ZLag
         private static void Run(string[] args)
         {
             List<string> options = new List<string>(args);
-            if (options.Contains("--restore")) { Taskbar.Show(); Banners.Restore(); return; }
+            if (options.Contains("--restore")) { Taskbar.RestoreOnScreen(); Banners.Restore(); return; }
             if (options.Contains("--settings"))
             {
                 bool only;

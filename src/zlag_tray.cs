@@ -255,7 +255,13 @@ namespace ZLag
         // state first (logging it via ABM_GETSTATE); hover the bottom
         // edge -- Explorer's own show trigger -- as the reliable
         // fallback, restoring the cursor after the attempt.
-        private static bool TrayFullyShown(IntPtr tray)
+        // The stock bar is "ready" for delivery when it is shown but
+        // parked fully below the screen: Explorer realizes its tray
+        // buttons (UIA/MSAA trees live) while the user never sees
+        // the bar -- not even for a frame while an icon is pressed.
+        // StartAllBack-class tools suppress Shell_TrayWnd from inside
+        // Explorer the same way; we simply never move it on-screen.
+        private static bool TrayReady(IntPtr tray)
         {
             try
             {
@@ -263,9 +269,28 @@ namespace ZLag
                 Native.Rect r;
                 var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
                 if (!Native.GetWindowRect(tray, out r)) { return false; }
-                return r.Top >= bounds.Top && bounds.Bottom - r.Top > 20 && r.Bottom <= bounds.Bottom + 2;
+                return r.Top >= bounds.Bottom;
             }
             catch (Exception) { return false; }
+        }
+
+        // The real ZLagDock.exe next to this code. In hosted mode this
+        // assembly is ZLagDockHost.dll inside explorer.exe, where
+        // Application.ExecutablePath is explorer.exe itself -- launching
+        // "--settings" from there opened Explorer, not our settings.
+        public static string ToolExe()
+        {
+            try
+            {
+                string loc = typeof(TrayHost).Assembly.Location;
+                if (!string.IsNullOrEmpty(loc))
+                {
+                    string exe = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(loc), "ZLagDock.exe");
+                    if (System.IO.File.Exists(exe)) { return exe; }
+                }
+            }
+            catch (Exception) { }
+            return System.Windows.Forms.Application.ExecutablePath;
         }
 
         private static int AppBarState(IntPtr tray)
@@ -326,37 +351,35 @@ namespace ZLag
         // ShowWindow/SetWindowPos only, and delivery goes through UI
         // Automation invokes / posted messages that need no pointer.
 
+        // Park the bar below the screen and show it there: realized
+        // for button searches/invokes, invisible to the user. The
+        // move happens before the show, so even the first frame is
+        // off-screen. No appbar state change (also avoids same-process
+        // SHAppBarMessage in hosted mode), no cursor movement.
         private static void EnsureTaskbarVisible(IntPtr tray, string which)
         {
             try
             {
-                if (TrayFullyShown(tray))
-                {
-                    // Already shown: nothing to do. (No cursor hover
-                    // nudge -- the pointer is the user's, always.)
-                    return;
-                }
+                if (tray == IntPtr.Zero) { return; }
+                if (TrayReady(tray)) { return; }
+                var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                Native.Rect r;
+                int left = bounds.Left, height = 48;
+                if (Native.GetWindowRect(tray, out r) && r.Bottom > r.Top) { left = r.Left; height = r.Bottom - r.Top; }
                 int before = AppBarState(tray);
-                Native.AppBarData data = new Native.AppBarData();
-                data.Size = Marshal.SizeOf(typeof(Native.AppBarData));
-                data.Window = tray;
-                data.Param = new IntPtr(2);   // ABS_ALWAYSONTOP
-                IntPtr setRet = Native.SHAppBarMessage(10, ref data);   // ABM_SETSTATE
-                Thread.Sleep(120);
-                Native.ShowWindow(tray, 5);   // SW_SHOW
-                Native.SetWindowPos(tray, new IntPtr(-1), 0, 0, 0, 0, 0x13);   // TOPMOST, NOMOVE|NOSIZE|SHOWWINDOW
-                Thread.Sleep(120);
-                LogTray(which + ": ensure state=" + before + "->" + AppBarState(tray) + " setRet=" + setRet
-                    + " vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
-                if (!TrayFullyShown(tray))
+                Taskbar.ParkBelow(tray, false);
+                if (!Native.IsWindowVisible(tray)) { Native.ShowWindow(tray, 5); }   // SW_SHOW (already parked)
+                Thread.Sleep(150);
+                LogTray(which + ": parked state=" + before + "->" + AppBarState(tray)
+                    + " vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray) + " h=" + height);
+                if (!TrayReady(tray))
                 {
-                    LogTray(which + ": ensureStillHidden state=" + AppBarState(tray) + " vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
-                }
-                if (!TrayFullyShown(tray))
-                {
-                    Native.ShowWindow(tray, 5);
+                    // Explorer slid it back toward the edge; park again
+                    // (the dock watcher keeps re-parking every tick).
+                    Taskbar.ParkBelow(tray, false);
+                    if (!Native.IsWindowVisible(tray)) { Native.ShowWindow(tray, 5); }
                     Thread.Sleep(120);
-                    LogTray(which + ": ensure2 vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
+                    LogTray(which + ": parked2 vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
                 }
             }
             catch (Exception e) { LogTray(which + ": ensure err " + e.Message); }
@@ -961,7 +984,7 @@ namespace ZLag
                         hitInfo += " atPoint=" + (atPoint == IntPtr.Zero ? "-" : AccWindowClass(atPoint));
                     }
                     LogTray(hitInfo);
-                    if (!TrayFullyShown(trayWnd)) { EnsureTaskbarVisible(trayWnd, which); }
+                    if (!TrayReady(trayWnd)) { EnsureTaskbarVisible(trayWnd, which); }
                     // Try each delivery and verify by the foreground: a
                     // delivery that opened nothing must not stop the
                     // chain (the GUID callback further down still gets
@@ -1051,7 +1074,7 @@ namespace ZLag
             return "?";
         }
 
-        private static void LogTray(string text)
+        internal static void LogTray(string text)
         {
             // Every plausible temp directory: in hosted mode this runs
             // inside Explorer, whose %TEMP% may be a per-session subdir
