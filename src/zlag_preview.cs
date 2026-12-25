@@ -9,7 +9,7 @@ using System.Windows.Forms;
 // its window(s) as live DWM thumbnails with a title header; moving
 // to another tile switches instantly; leaving starts a grace timer,
 // then the card closes. Clicking a thumbnail focuses that window.
-namespace ZLagDock
+namespace ZLag
 {
     internal sealed class PreviewController : IDisposable
     {
