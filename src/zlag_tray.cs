@@ -367,8 +367,8 @@ namespace ZLag
                 int left = bounds.Left, height = 48;
                 if (Native.GetWindowRect(tray, out r) && r.Bottom > r.Top) { left = r.Left; height = r.Bottom - r.Top; }
                 int before = AppBarState(tray);
-                Taskbar.ParkBelow(tray, false);
-                if (!Native.IsWindowVisible(tray)) { Native.ShowWindow(tray, 5); }   // SW_SHOW (already parked)
+                bool parked = Taskbar.ParkBelow(tray, false);
+                if (parked && !Native.IsWindowVisible(tray)) { Native.ShowWindow(tray, 5); }   // SW_SHOW (already parked)
                 Thread.Sleep(150);
                 LogTray(which + ": parked state=" + before + "->" + AppBarState(tray)
                     + " vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray) + " h=" + height);
@@ -376,8 +376,8 @@ namespace ZLag
                 {
                     // Explorer slid it back toward the edge; park again
                     // (the dock watcher keeps re-parking every tick).
-                    Taskbar.ParkBelow(tray, false);
-                    if (!Native.IsWindowVisible(tray)) { Native.ShowWindow(tray, 5); }
+                    parked = Taskbar.ParkBelow(tray, false);
+                    if (parked && !Native.IsWindowVisible(tray)) { Native.ShowWindow(tray, 5); }
                     Thread.Sleep(120);
                     LogTray(which + ": parked2 vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
                 }
@@ -436,8 +436,9 @@ namespace ZLag
                 if (tray == IntPtr.Zero) { LogTray(which + ": no taskbar window"); return false; }
                 // The buttons only exist in the tree while the taskbar
                 // is shown (a hidden taskbar exposes no UIA buttons at
-                // all), so show it first; the dock holds it up until
-                // the flyout/menu it opens has been dismissed.
+                // all), so show it (parked) first; the dock releases
+                // the hold the moment delivery succeeds, so the bar
+                // is up only for the search/click itself.
                 Taskbar.Show();
                 LogTray(which + ": taskbar shown vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
                 EnsureTaskbarVisible(tray, which);
