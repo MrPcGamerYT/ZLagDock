@@ -1,0 +1,34 @@
+# One workspace: the backend (crates/core) and the app (apps/dock: the bar, and Settings with
+# `--settings`). One Cargo.lock, one target/, one `cargo test --workspace`.
+[workspace]
+resolver = "3"
+members = ["crates/core", "apps/dock", "apps/dock/ui"]
+exclude = ["vendor"] # patched crates (see [patch.crates-io] below), not ours to test
+
+[profile.release]
+# Thin LTO over 16 codegen units: about the same code as fat LTO in one unit, built on every core
+# (fat LTO in one unit took 5-9 min for the dock alone in CI, one thread).
+lto = "thin"
+opt-level = 3
+panic = "abort"
+strip = true
+
+# Quick builds to try a change on the live dock: release speed, no LTO, incremental.
+# cargo build -p zlagdock-dock --profile quick  →  target/quick/ZLagDock.exe
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
+# Slint's software renderer with one change (vendor/i-slint-renderer-software/fonts/vectorfont.rs,
+# `enhance_contrast`): text drawn with DirectWrite's contrast, so it weighs what Windows' own does.
+# Keep it at the version apps/dock pins slint to; on a Slint update, copy the new crate and
+# re-apply the change.
+[patch.crates-io]
+i-slint-renderer-software = { path = "vendor/i-slint-renderer-software" }
+
+# What clippy is run for (CI too): code that is wrong, suspicious or slow. Not its taste in style.
+[workspace.lints.clippy]
+style = { level = "allow", priority = -1 }
+complexity = { level = "allow", priority = -1 }

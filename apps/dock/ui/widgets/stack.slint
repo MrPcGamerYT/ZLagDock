@@ -1,0 +1,186 @@
+// Cards down a vertical bar (widgets/stack.rs): a column of cells as wide as the bar, each a
+// picture (a ring, an icon, the tray's glyph) over a short text and a dimmer one, centred. Rust
+// reads them from each card's own data, wraps the texts and places everything; this only draws.
+//   s = per cell [text, sub text, text on the picture]
+//   n = [cells, sub text px, then per cell (16 each): look, y, h, picture px, value, tint, a, b, c,
+//        text y (-1: none), text px, sub y (-1: none), dim (0/1), text tint, d, e]
+//   look: 0 text only, 1 ring (value 0..100, a: its text's px), 2 the tray's glyph (img; a its
+//         size, b aspect, c text on it (0/1), d / e that text box's left / width), 3 weather
+//         (a kind, b day, c mono), 4 sun, 5 calendar (a state, value progress 0..1 or -1),
+//         6 device (a kind)
+//   tint: -1 the accent, -2 the text colour, else 0xRRGGBB
+import { WData } from "card.slint";
+import { TrayGlyph } from "../tray.slint";
+import { Ring } from "ring.slint";
+import { Sun } from "display.slint";
+import { WxIcon } from "weather.slint";
+import { PeriGlyph } from "peripherals.slint";
+
+global StackTint {
+    pure public function pc(code: float, accent: color, fg: color) -> color {
+        if (code < -1.5) {
+            return fg;
+        }
+        if (code < 0) {
+            return accent;
+        }
+        return Colors.rgb(Math.floor(code / 65536), Math.round(Math.mod(Math.floor(code / 256), 256)), Math.round(Math.mod(code, 256)));
+    }
+}
+
+export component StackView inherits Rectangle {
+    in property <WData> d;
+    in property <color> fg;
+    in property <color> accent;
+    in property <length> icon;
+    in property <bool> top;
+    in property <bool> hot;
+    in property <bool> button;
+    property <length> sf: d.n[1] * 1px;
+    // The hover mark: the whole column, as the other cards' pill.
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        border-radius: 8px;
+        background: hot ? fg.with-alpha(0.12) : fg.with-alpha(0);
+        animate background { duration: 150ms; }
+    }
+    for i in d.n[0]: Rectangle {
+        property <int> o: 2 + i * 16;
+        property <int> look: Math.round(d.n[o]);
+        property <length> ph: d.n[o + 3] * 1px;
+        x: 0;
+        y: d.n[o + 1] * 1px;
+        width: root.width;
+        height: d.n[o + 2] * 1px;
+        opacity: d.n[o + 12] > 0.5 ? 0.55 : 1;
+        // A ring with its number in it.
+        if look == 1: Ring {
+            x: (parent.width - self.width) / 2;
+            y: 0;
+            size: parent.ph;
+            value: d.n[parent.o + 4];
+            tint: StackTint.pc(d.n[parent.o + 5], root.accent, root.fg);
+            track: root.fg.with-alpha(0.22);
+        }
+        if look == 1 && d.s[3 * i + 2] != "": Text {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.ph;
+            text: d.s[3 * i + 2];
+            font-size: d.n[parent.o + 6] * 1px;
+            font-weight: 600;
+            color: root.fg;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        // A tray icon as the tray draws it (as on the bar: sysicon.slint), its own text on it
+        // (the battery's percentage, the bell's count).
+        if look == 2: TrayGlyph {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.ph;
+            img: root.d.img;
+            size: d.n[parent.o + 6] * 1px;
+            aspect: d.n[parent.o + 7];
+            fg: root.fg;
+            label: d.s[3 * i + 2];
+            inside: d.n[parent.o + 8] > 0.5;
+            label-w: 0;
+            text-l: d.n[parent.o + 14];
+            text-w: d.n[parent.o + 15];
+        }
+        if look == 3: WxIcon {
+            x: (parent.width - parent.ph) / 2;
+            y: 0;
+            width: parent.ph;
+            height: parent.ph;
+            kind: d.n[parent.o + 6];
+            day: d.n[parent.o + 7] > 0.5;
+            mono: d.n[parent.o + 8] > 0.5;
+            fg: root.fg;
+        }
+        if look == 4: Sun {
+            x: (parent.width - parent.ph) / 2;
+            y: 0;
+            size: parent.ph;
+            c: root.fg;
+        }
+        // The meetings' calendar on its tile (agenda.slint's): accent with a white calendar in a
+        // call, a dot in it while one is on, how far the meeting has gone along its foot.
+        if look == 5: Rectangle {
+            property <int> state: Math.round(d.n[parent.o + 6]);
+            property <float> progress: d.n[parent.o + 4];
+            property <length> glyph: round(self.height * 0.62 / 1px) * 1px;
+            x: (parent.width - parent.ph) / 2;
+            y: 0;
+            width: parent.ph;
+            height: parent.ph;
+            border-radius: 7px;
+            clip: true;
+            background: self.state == 5 ? root.accent : root.fg.with-alpha(0.12);
+            animate background { duration: 200ms; }
+            Path {
+                x: (parent.width - parent.glyph) / 2;
+                y: (parent.height - parent.glyph) / 2;
+                width: parent.glyph;
+                height: parent.glyph;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                stroke: parent.state == 5 ? #ffffff : parent.state == 3 ? root.accent : root.fg;
+                stroke-width: parent.glyph * 1.8 / 24;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                fill: transparent;
+                commands: "M4.5 6.5h15v13h-15z M4.5 10.5h15 M8.5 4v4 M15.5 4v4";
+            }
+            if state == 3: Rectangle {
+                x: parent.width * 0.5 - 2px;
+                y: (parent.height - parent.glyph) / 2 + parent.glyph * 0.62 - 2px;
+                width: 4px;
+                height: 4px;
+                border-radius: 2px;
+                background: root.accent;
+            }
+            if progress >= 0: Rectangle {
+                x: 0;
+                y: parent.height - 3px;
+                width: parent.width * Math.min(1, parent.progress);
+                height: 3px;
+                background: parent.state == 5 ? #ffffff : root.accent;
+            }
+        }
+        if look == 6: PeriGlyph {
+            x: (parent.width - parent.ph) / 2;
+            y: 0;
+            width: parent.ph;
+            height: parent.ph;
+            kind: d.n[parent.o + 6];
+            ink: root.fg;
+        }
+        if d.n[o + 9] >= 0: Text {
+            x: 0;
+            y: d.n[parent.o + 9] * 1px;
+            width: parent.width;
+            text: d.s[3 * i];
+            font-size: d.n[parent.o + 10] * 1px;
+            font-weight: 600;
+            color: StackTint.pc(d.n[parent.o + 13], root.accent, root.fg);
+            horizontal-alignment: center;
+        }
+        if d.n[o + 11] >= 0: Text {
+            x: 0;
+            y: d.n[parent.o + 11] * 1px;
+            width: parent.width;
+            text: d.s[3 * i + 1];
+            font-size: root.sf;
+            color: root.fg;
+            opacity: 0.65;
+            horizontal-alignment: center;
+        }
+    }
+}

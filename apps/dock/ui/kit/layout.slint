@@ -1,0 +1,652 @@
+// The kit's page structure (Settings' pages, a widget editor's tabs): groups of rows with a label
+// and an optional hint,
+// the control beside them or, when it doesn't fit, under them; a "More options" disclosure; tabs;
+// a scrolling page with Settings' thin scrollbar; the keys of a window that uses the kit.
+import { Kit } from "theme.slint";
+import { KitPop, KitPopKind } from "overlay.slint";
+import { KitFocus } from "focus.slint";
+
+// A search result being shown (the search's pick): the row or group titled
+// `label` on the page lights up for a moment (Rust clears `label`), and the page scrolls it into
+// view (`reveal`: its window position and height; KitScroll `follow` answers).
+export global KitFind {
+    in-out property <string> label;
+    // The KitMore it's folded under, by its label: it opens.
+    in-out property <string> more;
+    out property <length> at;
+    out property <length> tall;
+    out property <int> asked;
+    // Centred (a result shown), or scrolled just enough to be seen (a result list's pick moving).
+    out property <bool> near;
+    public function reveal(y: length, h: length) {
+        at = y;
+        tall = h;
+        near = false;
+        asked += 1;
+    }
+    public function show(y: length, h: length) {
+        at = y;
+        tall = h;
+        near = true;
+        asked += 1;
+    }
+}
+
+// A row: an `icon` (KitGlyph), a label (and a hint under it) with its control on the right; past the
+// width the label needs (180 px) the control goes under them, left-aligned. Put the control(s) inside. A rule on top separates it from the row above (KitGroup hides the first).
+// `wide`: the control always goes under them, the whole width. `warn`: the hint in amber, with ⚠ in
+// front. Not `enabled`: the control and label dim, and the hint, which then says why, is a warning.
+export component KitRow inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <string> hint;
+    in property <bool> warn;
+    in property <bool> enabled: true;
+    in property <bool> wide;
+    property <bool> alert: root.warn || !root.enabled;
+    property <float> ink: root.enabled ? 1 : 0.45;
+    animate ink { duration: Kit.ms(200ms); easing: ease-out; }
+    // Where the texts start: past the icon.
+    property <length> x0: root.icon == "" ? 16px : 46px;
+    property <length> avail: root.width - root.x0 - 16px;
+    property <bool> under: root.wide || ctl.preferred-width + 200px > root.width - 32px;
+    property <length> cw: root.wide ? avail : min(ctl.preferred-width, avail);
+    property <length> tw: under ? avail : avail - cw - 20px;
+    // Found by the search: lit, then fading.
+    property <bool> hit: KitFind.label != "" && KitFind.label == root.label;
+    property <float> lit: hit ? 1 : 0;
+    animate lit { duration: Kit.ms(root.hit ? 0ms : 800ms); easing: ease-out; }
+    changed hit => {
+        if self.hit {
+            KitFind.reveal(self.absolute-position.y, self.height);
+        }
+    }
+    height: under ? 10px + txt.preferred-height + 8px + ctl.preferred-height + 10px : max(48px, max(txt.preferred-height, ctl.preferred-height) + 20px);
+    if root.lit > 0: Rectangle {
+        background: Kit.accent.with-alpha(0.24 * root.lit);
+    }
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Kit.line;
+    }
+    if root.icon != "": Text {
+        x: 14px;
+        y: txt.y + (txt.height - self.preferred-height) / 2;
+        width: 20px;
+        horizontal-alignment: center;
+        text: root.icon;
+        font-family: Kit.icon-font;
+        font-size: 16px;
+        color: Kit.text2;
+        opacity: root.ink;
+    }
+    txt := VerticalLayout {
+        x: root.x0;
+        y: root.under ? 10px : (root.height - self.preferred-height) / 2;
+        width: root.tw;
+        height: self.preferred-height;
+        spacing: 2px;
+        Text {
+            text: root.label;
+            font-size: Kit.body;
+            color: Kit.text;
+            opacity: root.ink;
+            wrap: word-wrap;
+        }
+        if root.hint != "": Text {
+            text: (root.alert ? "⚠ " : "") + root.hint;
+            font-size: Kit.small;
+            color: root.alert ? Kit.warn : Kit.text2;
+            wrap: word-wrap;
+        }
+    }
+    ctl := HorizontalLayout {
+        x: root.under ? root.x0 : root.width - 16px - root.cw;
+        y: root.under ? 10px + txt.preferred-height + 8px : (root.height - self.preferred-height) / 2;
+        width: root.cw;
+        height: self.preferred-height;
+        spacing: 8px;
+        opacity: root.ink;
+        alignment: root.wide ? LayoutAlignment.stretch : LayoutAlignment.start;
+        @children
+    }
+    // Disabled: seen, not touched.
+    if !root.enabled: TouchArea { }
+}
+
+// A group: an optional title, then a rounded box of rows. The box hides the rule on top of
+// its first row (rows draw the rule above themselves).
+export component KitGroup inherits VerticalLayout {
+    in property <string> title;
+    spacing: 8px;
+    if root.title != "": head := Rectangle {
+        property <bool> hit: KitFind.label != "" && KitFind.label == root.title;
+        property <float> lit: hit ? 1 : 0;
+        animate lit { duration: Kit.ms(self.hit ? 0ms : 800ms); easing: ease-out; }
+        changed hit => {
+            if self.hit {
+                KitFind.reveal(self.absolute-position.y, self.height);
+            }
+        }
+        height: tt.preferred-height + 4px;
+        border-radius: 6px;
+        background: Kit.accent.with-alpha(0.24 * self.lit);
+        tt := Text {
+            x: 4px;
+            text: root.title;
+            font-size: Kit.small;
+            font-weight: 600;
+            color: Kit.text2;
+        }
+    }
+    Rectangle {
+        height: rows.preferred-height + 1px;
+        border-radius: 12px;
+        background: Kit.surface;
+        border-width: 1px;
+        border-color: Kit.line;
+        drop-shadow-blur: 2px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #0000001f;
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            border-radius: 11px;
+            clip: true;
+            rows := VerticalLayout {
+                y: -1px;
+                width: parent.width;
+                height: self.preferred-height;
+                @children
+            }
+        }
+    }
+}
+
+// A grid of cards in a group (setups, templates, styles...), as many
+// columns of at least `min` as fit the width, `gap` between them and 12 px around; each card
+// `tall`. Put the cards inside, each at `x: grid.cx(i); y: grid.cy(i); width: grid.cw;` (they can
+// animate x and y: a card moving to another place slides there). A rule on top, like a row's.
+// `tags`: some card has tags under its name (none: no room for them).
+export component KitCards inherits Rectangle {
+    in property <int> count;
+    in property <length> min: 130px;
+    in property <bool> tags: true;
+    // A KitCard's height by default.
+    in property <length> tall: 6px + 58px + 8px + 17px + (root.tags ? 8px + 16px + 8px : 10px);
+    in property <length> gap: 10px;
+    property <length> pad: 12px;
+    out property <int> cols: max(1, floor((root.width - 2 * root.pad + root.gap) / (root.min + root.gap)));
+    out property <length> cw: (root.width - 2 * root.pad - (root.cols - 1) * root.gap) / root.cols;
+    property <int> rows: ceil(root.count / root.cols);
+    // Not animated: it's measured before it has a width (one column) the moment a page opens.
+    height: root.count == 0 ? 0px : 2 * root.pad + root.rows * root.tall + (root.rows - 1) * root.gap;
+    public pure function cx(i: int) -> length {
+        root.pad + mod(i, root.cols) * (root.cw + root.gap)
+    }
+    public pure function cy(i: int) -> length {
+        root.pad + floor(i / root.cols) * (root.tall + root.gap)
+    }
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Kit.line;
+    }
+    @children
+}
+
+// A picker card, in a KitCards (its `tall` is this card's height): a small wallpaper
+// to draw on (put the drawing inside: it's the wallpaper's child, clipped to it), the name (with a
+// check on the one picked) and tags under it. Picked: an accent ring. It lifts a pixel under the
+// pointer.
+export component KitCard inherits Rectangle {
+    in property <string> name;
+    in property <bool> on;
+    in property <[string]> tags;
+    in property <bool> enabled: true;
+    callback clicked();
+    property <bool> hot: ta.has-hover && root.enabled;
+    // Found by the search (by its name): lit, then fading.
+    property <bool> hit: KitFind.label != "" && KitFind.label == root.name;
+    property <float> lit: hit ? 1 : 0;
+    animate lit { duration: Kit.ms(root.hit ? 0ms : 800ms); easing: ease-out; }
+    changed hit => {
+        if self.hit {
+            KitFind.reveal(self.absolute-position.y, self.height);
+        }
+    }
+    opacity: root.enabled ? 1 : 0.55;
+    // The ring outside the border (box-shadow 0 0 0 1px).
+    if root.on: Rectangle {
+        x: -1px;
+        y: box.y - 1px;
+        width: parent.width + 2px;
+        height: parent.height + 2px;
+        border-radius: 13px;
+        border-width: 1px;
+        border-color: Kit.accent;
+    }
+    box := Rectangle {
+        y: root.hot ? -1px : 0px;
+        animate y { duration: Kit.ms(200ms); easing: ease-out; }
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: root.on ? Kit.accent : Kit.line;
+        background: root.lit > 0 ? Kit.accent.with-alpha(0.24 * root.lit) : root.hot ? #ffffff12 : #ffffff08;
+        animate background, border-color { duration: Kit.ms(150ms); easing: ease-out; }
+        ta := TouchArea {
+            enabled: root.enabled;
+            clicked => {
+                root.clicked();
+            }
+        }
+        KitFocus {
+            enabled: root.enabled;
+            radius: 12px;
+            press => {
+                root.clicked();
+            }
+        }
+        // A tiny wallpaper.
+        Rectangle {
+            x: 6px;
+            y: 6px;
+            width: parent.width - 12px;
+            height: 58px;
+            border-radius: 8px;
+            clip: true;
+            background: Kit.wall;
+            @children
+        }
+        HorizontalLayout {
+            y: 6px + 58px + 8px;
+            height: 17px;
+            alignment: center;
+            spacing: 4px;
+            Text {
+                vertical-alignment: center;
+                text: root.name;
+                font-size: Kit.control;
+                color: Kit.text;
+                overflow: elide;
+            }
+            if root.on: Path {
+                y: (parent.height - 14px) / 2;
+                width: 14px;
+                height: 14px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                commands: "M5 12.5l4.5 4.5L19 7";
+                stroke: Kit.accent;
+                stroke-width: 2.4px * 14 / 24;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+            }
+        }
+        HorizontalLayout {
+            y: 6px + 58px + 8px + 17px + 8px;
+            height: 16px;
+            alignment: center;
+            spacing: 4px;
+            for t in root.tags: Rectangle {
+                width: tag.preferred-width + 14px;
+                border-radius: 8px;
+                background: #ffffff14;
+                tag := Text {
+                    text: t;
+                    font-size: 10.5px;
+                    color: Kit.text2;
+                }
+            }
+        }
+    }
+}
+
+// A small title over part of a group (cards, a list), with a rule over it.
+export component KitSub inherits Rectangle {
+    in property <string> text;
+    property <bool> hit: KitFind.label != "" && KitFind.label == root.text;
+    property <float> lit: hit ? 1 : 0;
+    animate lit { duration: Kit.ms(root.hit ? 0ms : 800ms); easing: ease-out; }
+    changed hit => {
+        if self.hit {
+            KitFind.reveal(self.absolute-position.y, self.height);
+        }
+    }
+    height: 12px + label.preferred-height + 8px;
+    background: Kit.accent.with-alpha(0.24 * root.lit);
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Kit.line;
+    }
+    label := Text {
+        x: 16px;
+        y: 12px;
+        text: root.text;
+        font-size: Kit.small;
+        font-weight: 600;
+        color: Kit.text2;
+    }
+}
+
+// Rows shown only while `shown` (an option that means something in one mode): they unfold and
+// fold away.
+export component KitFold inherits Rectangle {
+    in property <bool> shown;
+    out property <float> k: root.shown ? 1 : 0;
+    animate k { duration: Kit.ms(200ms); easing: ease-out; }
+    height: body.preferred-height * root.k;
+    clip: true;
+    visible: root.k > 0;
+    body := VerticalLayout {
+        y: 0;
+        width: parent.width;
+        height: self.preferred-height;
+        @children
+    }
+}
+
+// A preview over the settings it shows, that "Hide preview" folds away, fading.
+export component KitPreview inherits KitFold {
+    opacity: self.k;
+}
+
+// Content that eases in where it appears (a page, or a view of it such as an editor): it fades in
+// from `from-x`, `from-y` away. Going into a view comes from the right, back to its list from the
+// left, as Windows' Settings drill in and out.
+export component KitIn inherits Rectangle {
+    in property <length> from-x;
+    in property <length> from-y;
+    property <float> k;
+    init => {
+        self.k = 1;
+    }
+    animate k { duration: Kit.ms(240ms); easing: cubic-bezier(0.33, 1, 0.68, 1); }
+    min-height: body.min-height;
+    preferred-height: body.preferred-height;
+    opacity: k;
+    body := VerticalLayout {
+        x: (1 - root.k) * root.from-x;
+        y: (1 - root.k) * root.from-y;
+        width: parent.width;
+        height: parent.height;
+        @children
+    }
+}
+
+// A "More options" line at the bottom of a group that unfolds its rows
+// (put them inside); the chevron turns over.
+export component KitMore inherits Rectangle {
+    in property <string> label: Kit.t("More options", "Más opciones");
+    in-out property <bool> open;
+    // A search result folded in it: it opens to show it.
+    property <bool> asked: KitFind.more != "" && KitFind.more == root.label;
+    changed asked => {
+        if self.asked {
+            root.open = true;
+        }
+    }
+    property <length> unfolded: open ? rows.preferred-height : 0px;
+    animate unfolded { duration: Kit.ms(220ms); easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    height: 44px + unfolded;
+    clip: true;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Kit.line;
+    }
+    head := TouchArea {
+        y: 0;
+        height: 44px;
+        clicked => {
+            root.open = !root.open;
+        }
+        Text {
+            x: 16px;
+            width: parent.width - 52px;
+            height: parent.height;
+            vertical-alignment: center;
+            text: root.label;
+            font-size: Kit.body;
+            color: head.has-hover ? Kit.text : Kit.text2;
+            animate color { duration: Kit.ms(150ms); easing: ease-out; }
+        }
+        Path {
+            x: parent.width - 16px - 16px;
+            y: (parent.height - 16px) / 2;
+            width: 16px;
+            height: 16px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            // Up while open (drawn so: no rotation on the software renderer).
+            commands: root.open ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6";
+            stroke: head.has-hover ? Kit.text : Kit.text2;
+            stroke-width: 2px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+    }
+    KitFocus {
+        y: 0;
+        height: 44px;
+        press => {
+            root.open = !root.open;
+        }
+    }
+    rows := VerticalLayout {
+        y: 44px;
+        width: parent.width;
+        height: self.preferred-height;
+        @children
+    }
+}
+
+export enum KitNoteAt { top, bottom, free, under, lead }
+
+// A short paragraph of help; at the `top` of a group (a rule under it), its `bottom`
+// (a rule over it), `under` a grid of cards or a KitSub (no rule, close to it), the `lead` of a
+// group whose KitSub or cards follow (no rule: they draw one), or `free` outside
+// any group. `warn`: amber, with ⚠ in front.
+export component KitNote inherits Rectangle {
+    in property <string> text;
+    in property <bool> warn;
+    in property <KitNoteAt> at: KitNoteAt.top;
+    property <length> pad-x: at == KitNoteAt.free ? 4px : 16px;
+    property <length> pad-y: at == KitNoteAt.free ? 0px : 12px;
+    property <length> pad-top: at == KitNoteAt.under ? 0px : pad-y;
+    height: body.preferred-height + pad-top + pad-y;
+    if root.at == KitNoteAt.bottom: Rectangle {
+        y: 0;
+        height: 1px;
+        background: Kit.line;
+    }
+    if root.at == KitNoteAt.top: Rectangle {
+        y: root.height - 1px;
+        height: 1px;
+        background: Kit.line;
+    }
+    body := Text {
+        x: root.pad-x;
+        y: root.pad-top;
+        width: root.width - 2 * root.pad-x;
+        height: self.preferred-height;
+        text: (root.warn ? "⚠ " : "") + root.text;
+        font-size: Kit.small;
+        color: root.warn ? Kit.warn : Kit.text2;
+        wrap: word-wrap;
+    }
+}
+
+// The widget editor's tabs: a line under them, the accent underline grows from the middle of the
+// current one.
+export component KitTabs inherits Rectangle {
+    in property <[string]> tabs;
+    in property <int> current;
+    callback picked(int);
+    height: 37px;
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Kit.line;
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        for t[i] in root.tabs: ta := TouchArea {
+            width: label.preferred-width + 24px;
+            clicked => {
+                root.picked(i);
+            }
+            label := Text {
+                x: 12px;
+                y: 8px;
+                text: t;
+                font-size: Kit.body;
+                font-weight: 600;
+                color: i == root.current || ta.has-hover ? Kit.text : Kit.text2;
+                animate color { duration: Kit.ms(150ms); easing: ease-out; }
+            }
+            Rectangle {
+                property <float> k: i == root.current ? 1 : 0;
+                animate k { duration: Kit.ms(200ms); easing: ease-out; }
+                x: 10px + (parent.width - 20px) * (1 - self.k) / 2;
+                y: parent.height - 2px;
+                width: (parent.width - 20px) * self.k;
+                height: 2px;
+                border-radius: 1px;
+                background: Kit.accent;
+            }
+            KitFocus {
+                press => {
+                    root.picked(i);
+                }
+            }
+        }
+    }
+}
+
+// A scrolling page with Settings' scrollbar: 10 px gutter always kept,
+// a 4 px thumb in it, lighter under the pointer; drag it, or press the gutter to jump there. Put a
+// layout of the content inside; `pad-*` pad it.
+export component KitScroll inherits Rectangle {
+    in property <length> pad-left;
+    in property <length> pad-right;
+    in property <length> pad-top;
+    in property <length> pad-bottom;
+    // The page that scrolls to a search's result (KitFind), centring it.
+    in property <bool> follow;
+    property <length> gutter: 10px;
+    property <length> range: max(0px, fl.content-height - fl.height);
+    public function to-top() {
+        fl.content-y = 0;
+    }
+    property <int> asked: KitFind.asked;
+    changed asked => {
+        if root.follow {
+            fl.content-y = max(-root.range, min(0px, fl.content-y - root.by(KitFind.at - root.absolute-position.y)));
+        }
+    }
+    // How far to scroll for what's `top` down the view (KitFind's).
+    pure function by(top: length) -> length {
+        !KitFind.near ? top + KitFind.tall / 2 - root.height / 2
+            : top < 0 ? top - 8px
+            : top + KitFind.tall > root.height ? top + KitFind.tall - root.height + 8px
+            : 0px
+    }
+    fl := Flickable {
+        width: root.width;
+        height: root.height;
+        interactive: false;
+        content-height: page.preferred-height;
+        page := VerticalLayout {
+            width: fl.width;
+            padding-left: root.pad-left;
+            padding-right: root.pad-right + root.gutter;
+            padding-top: root.pad-top;
+            padding-bottom: root.pad-bottom;
+            @children
+        }
+    }
+    if root.range > 0: bar := TouchArea {
+        property <length> th: max(24px, root.height * root.height / fl.content-height);
+        property <length> ty: (root.height - th) * (-fl.content-y / root.range);
+        property <length> grab;
+        x: root.width - root.gutter;
+        width: root.gutter;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                if self.mouse-y >= self.ty && self.mouse-y <= self.ty + self.th {
+                    self.grab = self.mouse-y - self.ty;
+                } else {
+                    self.grab = self.th / 2;
+                    fl.content-y = -max(0px, min(root.range, (self.mouse-y - self.grab) / max(1px, root.height - self.th) * root.range));
+                }
+            }
+        }
+        moved => {
+            if self.pressed {
+                fl.content-y = -max(0px, min(root.range, (self.mouse-y - self.grab) / max(1px, root.height - self.th) * root.range));
+            }
+        }
+        Rectangle {
+            x: 3px;
+            y: bar.ty + 3px;
+            width: parent.width - 6px;
+            height: bar.th - 6px;
+            border-radius: 2px;
+            background: bar.has-hover || bar.pressed ? #ffffff3d : #ffffff24;
+            animate background { duration: Kit.ms(150ms); }
+        }
+    }
+}
+
+// The keys of a window built on the kit (put the content inside, filling the window): Esc closes
+// what floats, else `escape()`; in an open list the arrows move and Enter picks. It runs before a
+// text field gets the key. A press on nothing in particular takes the focus back from a text field.
+export component KitKeys inherits FocusScope {
+    callback escape();
+    // Any other key, before a text field gets it: true when the window used it.
+    callback keys(KeyEvent) -> bool;
+    capture-key-pressed(e) => {
+        if e.text == Key.Escape {
+            if KitPop.kind != KitPopKind.none {
+                KitPop.close();
+            } else {
+                root.escape();
+            }
+            return accept;
+        }
+        if KitPop.kind == KitPopKind.list {
+            if e.text == Key.DownArrow {
+                KitPop.step(1);
+                return accept;
+            }
+            if e.text == Key.UpArrow {
+                KitPop.step(-1);
+                return accept;
+            }
+            if e.text == Key.Return || (e.text == " " && !KitPop.finds) {
+                KitPop.pick(KitPop.hot);
+                return accept;
+            }
+            // Tab leaves the list, for the control after its opener.
+            if e.text == Key.Tab || e.text == Key.Backtab {
+                KitPop.close();
+            }
+        }
+        if KitPop.kind == KitPopKind.none && root.keys(e) {
+            return accept;
+        }
+        reject
+    }
+    TouchArea {
+        clicked => {
+            root.focus();
+        }
+    }
+    @children
+}

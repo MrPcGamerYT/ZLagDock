@@ -1,0 +1,25 @@
+// A panel poured out of its island (src/popups/pour.rs): the panel and its neck into the bar as one, for
+// Settings' pictures. The real ones are laid over their shape by src/platform/cast.rs.
+export struct PourShape {
+    on: bool, // off: the panel comes as in the other designs
+    bg: color,
+    path: string, // path commands, in the window's coordinates
+    // The panel's own box and its corner, which cuts the content...
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    r: length,
+    reveal: float, // ...how much of that shows
+    rise: length, // and how far under its place it is
+}
+
+export component PourGlass inherits Path {
+    in property <PourShape> p;
+    viewbox-width: self.width / 1px;
+    viewbox-height: self.height / 1px;
+    commands: p.path;
+    fill: p.bg;
+    stroke: #ffffff17; // the panels' (fluent.slint `Fl.edge`)
+    stroke-width: 1px;
+}

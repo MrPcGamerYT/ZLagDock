@@ -1,0 +1,30 @@
+// What a widget's Rust side (widgets/<type>.rs) hands its view. One `WData` per widget
+// instance, in one model shared by every dock (the same row draws on all monitors).
+// `s` / `n` mean whatever the type says (document it at the top of its .slint file).
+export struct WData {
+    kind: string, // set by the registry: picks the view in mod.slint
+    w: length, // content width the card needs; 0 = nothing to show (takes no room, no separator)
+    s: [string],
+    n: [float],
+    img: image,
+    // A picture that changes by itself many times a second (media's waves), in a model of its own:
+    // a new one redraws what shows it, not the whole widget.
+    live: [image],
+}
+
+// Where a widget's content sits in one dock (window x; w = 0 when not shown).
+export struct WPos {
+    x: length,
+    w: length,
+    // Magnifier push: -2 before Start, 0 after the apps, -1 / 1 a
+    // bubble left / right of the bar (`ldx` / `rdx`).
+    mv: int,
+    // How far its bubble is gone: grown into a panel (widgets/grow.rs), or on its way in.
+    up: float,
+}
+
+// A widget taken off the bar, fading where it was.
+export struct Leaving {
+    d: WData,
+    at: WPos,
+}

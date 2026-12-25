@@ -1,0 +1,49 @@
+// One of Windows' tray icons taken out of the tray onto the bar (the sound, network, battery,
+// bluetooth and notifications types: widgets/mod.rs `HOSTED`). Not a widget's own drawing: the icon exactly as the tray row
+// draws it (tray.slint `TrayGlyph`, the picture and text tray.rs made for it), in a slot as wide as
+// its slot there, with the same hover mark (setting trayHover; a Windows 7 button with
+// hoverStyle "button").
+//   s = [its text ("": none)]
+//   n = [0 icon size, 1 aspect (width / height), 2 text on it 0/1, 3 text width beside it,
+//        4 / 5 the text box's left / width on it (fractions of the icon), 6 hover shape (0 soft,
+//        1 square, 2 circle, 3 none)]
+//   img = its picture
+import { WData } from "card.slint";
+import { TrayGlyph } from "../tray.slint";
+import { AeroButton } from "../aero.slint";
+
+export component SysIconView inherits Rectangle {
+    in property <WData> d;
+    in property <color> fg; // dock text colour, as the tray row's
+    in property <color> accent;
+    in property <length> icon;
+    in property <bool> top;
+    in property <bool> hot;
+    in property <bool> button;
+    property <int> shape: root.d.n[6];
+    Rectangle {
+        // As tall as the tray row's slots (tray.rs `TRAY_H`), centred on the bar.
+        y: (root.height - self.height) / 2;
+        width: root.width;
+        height: min(32px, root.height);
+        border-radius: root.shape == 1 ? 0px : root.shape == 2 ? min(self.width, self.height) / 2 : 8px;
+        background: !root.button && root.shape != 3 && root.hot ? root.fg.with-alpha(0.12) : transparent;
+        if root.button: AeroButton {
+            rest: 0;
+            hot: root.hot;
+        }
+        TrayGlyph {
+            width: parent.width;
+            height: parent.height;
+            img: root.d.img;
+            size: root.d.n[0] * 1px;
+            aspect: root.d.n[1];
+            fg: root.fg;
+            label: root.d.s[0];
+            inside: root.d.n[2] > 0.5;
+            label-w: root.d.n[3] * 1px;
+            text-l: root.d.n[4];
+            text-w: root.d.n[5];
+        }
+    }
+}
