@@ -47,6 +47,15 @@ $panelId = '{6F0B7C2E-3A44-4E0B-9C7D-5A1C0E8B2F31}'
 $panelClass = "HKLM:\SOFTWARE\Classes\CLSID\$panelId"
 $panelItem = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ControlPanel\NameSpace\$panelId"
 
+function Copy-WithRetry {
+    param([string]$From, [string]$To)
+    for ($try = 1; $try -le 4; $try++) {
+        try { Copy-Item -LiteralPath $From -Destination $To -Force -ErrorAction Stop; return $true }
+        catch { Start-Sleep -Seconds 1 }
+    }
+    return $false
+}
+
 # Start clean, so unticking an effect on a reinstall removes it.
 Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
 if (Test-Path -LiteralPath $tool) {
@@ -60,7 +69,14 @@ if (Test-Path -LiteralPath $tool) {
 Remove-Item -LiteralPath $toolLink, $undoLink -Force -ErrorAction SilentlyContinue
 # Unregister a previously hosted band (and restart Explorer so its
 # copy of the DLL unloads) before the folder is replaced.
-$wasHosted = (Get-ItemPropertyValue -LiteralPath $bandKey -Name $bandGuid -ErrorAction SilentlyContinue) -ne $null
+# Loader-era hosted installs leave no DeskBand value behind, so also
+# treat the Hosted registry flag / a present host DLL as "was hosted":
+# without the restart the old DLL stays loaded and locked in Explorer
+# while the folder is replaced, corrupting the update (missing logo,
+# settings shortcut pointing at a deleted exe).
+$wasHosted = ((Get-ItemPropertyValue -LiteralPath $bandKey -Name $bandGuid -ErrorAction SilentlyContinue) -ne $null) `
+    -or ([string](Get-ItemPropertyValue -LiteralPath $ZLagKey -Name 'Hosted' -ErrorAction SilentlyContinue) -eq '1') `
+    -or (Test-Path -LiteralPath $hostDll)
 if (Test-Path -LiteralPath $hostDll) { & $regasm /u /nologo $hostDll 2>$null | Out-Null }
 Remove-ItemProperty -LiteralPath $bandKey -Name $bandGuid -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "$ssoKey\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
@@ -72,7 +88,11 @@ if ($wasHosted) {
     Start-Process explorer.exe
     Start-Sleep -Seconds 3
 }
-Remove-Item -LiteralPath $toolDir -Recurse -Force -ErrorAction SilentlyContinue
+for ($try = 1; $try -le 3; $try++) {
+    Remove-Item -LiteralPath $toolDir -Recurse -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Path -LiteralPath $toolDir)) { break }
+    Start-Sleep -Seconds 1
+}
 Remove-Item -LiteralPath $appKey, $panelClass, $panelItem -Recurse -Force -ErrorAction SilentlyContinue
 Remove-ItemProperty -LiteralPath $ZLagKey -Name 'FxInstalled' -ErrorAction SilentlyContinue
 
@@ -87,7 +107,7 @@ if ($toolArguments) {
         New-Item -ItemType Directory -Path $toolDir -Force | Out-Null
         # A release ships the program ready built; from source it is compiled here.
         $prebuilt = Join-Path $PSScriptRoot 'ZLagDock.exe'
-        if (Test-Path -LiteralPath $prebuilt) { Copy-Item -LiteralPath $prebuilt -Destination $tool -Force }
+        if (Test-Path -LiteralPath $prebuilt) { [void](Copy-WithRetry $prebuilt $tool) }
         elseif ($Hosted) { & (Join-Path $PSScriptRoot 'build.ps1') -Output $tool -HostedDll $hostDll }
         else { & (Join-Path $PSScriptRoot 'build.ps1') -Output $tool }
         Copy-Item -LiteralPath (Join-Path $assets 'zlogo.png'), (Join-Path $assets 'folder.ico') -Destination $toolDir -Force
@@ -118,9 +138,9 @@ if ($toolArguments) {
             # The loader injects the dock into the running Explorer;
             # no COM registration (or Explorer restart) is needed.
             $prebuiltDll = Join-Path $PSScriptRoot 'ZLagDockHost.dll'
-            if (Test-Path -LiteralPath $prebuiltDll) { Copy-Item -LiteralPath $prebuiltDll -Destination $hostDll -Force }
+            if (Test-Path -LiteralPath $prebuiltDll) { [void](Copy-WithRetry $prebuiltDll $hostDll) }
             $prebuiltLoader = Join-Path $PSScriptRoot 'ZLagDockLoader.exe'
-            if (Test-Path -LiteralPath $prebuiltLoader) { Copy-Item -LiteralPath $prebuiltLoader -Destination $loaderExe -Force }
+            if (Test-Path -LiteralPath $prebuiltLoader) { [void](Copy-WithRetry $prebuiltLoader $loaderExe) }
             if (-not (Test-Path -LiteralPath $hostDll) -or -not (Test-Path -LiteralPath $loaderExe)) {
                 & (Join-Path $PSScriptRoot 'build.ps1') -Output $tool -HostedDll $hostDll -LoaderExe $loaderExe
             }

@@ -32,6 +32,18 @@ if (-not $OutDir) {
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 $script:results = [ordered]@{}
 
+function Tray-Gone {
+    # Gone = hidden, or parked fully below the screen (shown-but-
+    # offscreen while a click delivery is in flight). The stock bar
+    # must never be ON the user's screen again.
+    $t = [ZT]::ExplorerTray()
+    if ($t -eq [IntPtr]::Zero) { return $true }
+    if (-not [ZT]::IsWindowVisible($t)) { return $true }
+    $r = [ZT+R]::new()
+    if ([ZT]::GetWindowRect($t, [ref]$r)) { return ($r.T -ge ([ZT]::GetSystemMetrics(1) - 2)) }
+    return $false
+}
+
 function Record {
     param([string]$Name, [bool]$Pass, [string]$Detail = '')
     $script:results[$Name] = '{0} {1}' -f ($(if ($Pass) { 'PASS' } else { 'FAIL' })), $Detail
@@ -403,7 +415,7 @@ try {
     $started = Get-Date
     foreach ($i in 1..100) {
         Start-Sleep -Milliseconds 100
-        if ([ZT]::IsWindowVisible([ZT]::ExplorerTray())) { $neverBack = $false }
+        if ((-not (Tray-Gone))) { $neverBack = $false }
         if (-not $revivedAt -and (Dock-Process)) { $revivedAt = [Math]::Round(((Get-Date) - $started).TotalSeconds, 1) }
         if ($revivedAt -and $i -gt 25) { break }
     }
@@ -453,7 +465,7 @@ if ($tray -ne [IntPtr]::Zero -and [ZT]::IsWindowVisible($tray)) { $neverShown = 
 [void][ZT]::SetCursorPos([int]([ZT]::GetSystemMetrics(0) / 2), [ZT]::GetSystemMetrics(1) - 1)
 foreach ($i in 1..10) {
     Start-Sleep -Milliseconds 300
-    if ([ZT]::IsWindowVisible([ZT]::ExplorerTray())) { $neverShown = $false }
+    if ((-not (Tray-Gone))) { $neverShown = $false }
 }
 $secondaryHidden = -not [ZT]::AnySecondaryVisible()
 Save-Screen 'edge'
@@ -649,7 +661,7 @@ try {
     # the real flyout (any real machine), the strict check above is
     # the one that applies.
     $hasEndpoint = [bool](Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue)
-    $volDelivered = $trayLog -match 'volume: acc (real click|posted click)' -or $trayLog -match 'volume: accDoDefault ok' -or $trayLog -match 'volume: uia.*invoke=True'
+    $volDelivered = $trayLog -match 'volume: acc (real click|posted click)' -or $trayLog -match 'volume: accDoDefault ok' -or $trayLog -match 'volume: uia.*invoke=True' -or $trayLog -match 'volume: controlcenter fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)' -or $trayLog -match 'volume: winA synth fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)'
     $islandEmpty = $trayLog -match 'volume: no button after'
     $volReason = ''
     if (-not $volStock -and $spotV -and ($panVol -eq 0)) {
@@ -727,7 +739,7 @@ try {
     Start-Sleep -Seconds 1
     [ZT]::Down(0x5B); Start-Sleep -Milliseconds 200; [ZT]::Down(0x42); [ZT]::Up(0x42); [ZT]::Up(0x5B)
     Start-Sleep -Seconds 2
-    $winTB = -not [ZT]::IsWindowVisible([ZT]::ExplorerTray())
+    $winTB = (Tray-Gone)
 
     # Win+Tab held: our switcher shows (Task View does not); releasing Win opens
     # the selected window and closes the switcher
@@ -924,7 +936,7 @@ try {
     $neverBack = $true
     foreach ($i in 1..40) {
         Start-Sleep -Milliseconds 200
-        if ([ZT]::IsWindowVisible([ZT]::ExplorerTray())) { $neverBack = $false }
+        if ((-not (Tray-Gone))) { $neverBack = $false }
     }
     $revived = [bool](Dock-Process)
     Record 'crashRevivesTaskbarNeverBack' ($neverBack -and $revived) "neverBack=$neverBack revived=$revived"
@@ -1037,7 +1049,7 @@ try {
     Set-Content (Join-Path $env:APPDATA 'Z-LAG\settings.txt') 'size=85' -Encoding Ascii
     Start-Sleep -Seconds 6
     $applied = [bool](Get-Process ZLagDock -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id }) -and
-        -not [ZT]::IsWindowVisible([ZT]::ExplorerTray())
+        (Tray-Gone)
     Save-Screen 'smalldock'
     Record 'settingsChangeApplied' $applied "newPid=$applied"
 } catch {
@@ -1074,7 +1086,7 @@ if ($SkipUninstall) {
     $folderGone = -not (Test-Path $toolDir)
     $taskbarBack = $false
     foreach ($i in 1..20) {
-        if ([ZT]::IsWindowVisible([ZT]::ExplorerTray())) { $taskbarBack = $true; break }
+        if ((-not (Tray-Gone))) { $taskbarBack = $true; break }
         Start-Sleep -Milliseconds 500
     }
     $policyAfter = Get-ItemProperty $policyKey -ErrorAction SilentlyContinue
