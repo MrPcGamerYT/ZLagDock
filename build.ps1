@@ -68,7 +68,7 @@ try {
     $options.GenerateExecutable = $true
     $options.OutputAssembly = $Output
     $options.CompilerOptions = '/target:winexe /optimize /win32icon:"' + (Join-Path $PSScriptRoot 'assets\zlogo.ico') + '"'
-    $sources = [string[]]@((Join-Path $PSScriptRoot 'src\zlag_dock.cs'), (Join-Path $PSScriptRoot 'src\zlag_tray.cs'), (Join-Path $PSScriptRoot 'src\zlag_notify.cs'), (Join-Path $PSScriptRoot 'src\zlag_start.cs'), (Join-Path $PSScriptRoot 'src\zlag_settings.cs'), (Join-Path $PSScriptRoot 'src\zlag_update.cs'), $versionFile)
+    $sources = [string[]]@((Join-Path $PSScriptRoot 'src\zlag_dock.cs'), (Join-Path $PSScriptRoot 'src\zlag_tray.cs'), (Join-Path $PSScriptRoot 'src\zlag_notify.cs'), (Join-Path $PSScriptRoot 'src\\zlag_panels.cs'), (Join-Path $PSScriptRoot 'src\zlag_start.cs'), (Join-Path $PSScriptRoot 'src\zlag_settings.cs'), (Join-Path $PSScriptRoot 'src\zlag_update.cs'), $versionFile)
     $result = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromFile($options, $sources)
     if ($result.Errors.HasErrors) {
         throw (($result.Errors | ForEach-Object { '{0}({1}): {2}' -f ($(if ($_.FileName) { Split-Path -Leaf $_.FileName } else { '<assembly>' })), $_.Line, $_.ErrorText }) -join "`n")
@@ -82,8 +82,12 @@ try {
         }
         $loaderOptions.GenerateExecutable = $true
         $loaderOptions.OutputAssembly = $LoaderExe
-        $loaderOptions.CompilerOptions = '/target:exe /optimize'
-        $loaderResult = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromFile($loaderOptions, (Join-Path $PSScriptRoot 'src\zlag_inject.cs'))
+        # winexe, not exe: the loader runs from a scheduled task at
+        # sign-in and must NEVER show a console window (user report:
+        # "after install a console opens"). The generated version
+        # file rides along so the loader reports the real version too.
+        $loaderOptions.CompilerOptions = '/target:winexe /optimize'
+        $loaderResult = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromFile($loaderOptions, @((Join-Path $PSScriptRoot 'src\zlag_inject.cs'), $versionFile))
         if ($loaderResult.Errors.HasErrors) {
             throw (($loaderResult.Errors | ForEach-Object { '{0}({1}): {2}' -f ($(if ($_.FileName) { Split-Path -Leaf $_.FileName } else { '<assembly>' })), $_.Line, $_.ErrorText }) -join "`n")
         }
