@@ -317,7 +317,8 @@ try {
         # One retry: protocol activation can lag on a loaded runner;
         # a second click after Escape must land the anchored flyout.
         [ZT]::Press(0x1B); Start-Sleep -Seconds 1
-        [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3
+        $spot = Get-Spot 'net'
+        if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
         $fgNet = [ZT]::ForegroundClass()
         $shxNet = Shx-Windows
         $netAnchored = $false; $netBottom = -1; $netCx = -1

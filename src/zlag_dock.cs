@@ -1684,7 +1684,7 @@ namespace ZLag
                 if (host != null) { host.Click(item.Icon, e.Button == MouseButtons.Right, Cursor.Position); }
             }
             else if (item.Kind == "wnet") { SystemTrayClick(item, e.Button == MouseButtons.Right); }
-            else if (item.Kind == "net" || item.Kind == "vol") { SystemTrayClick(item, e.Button == MouseButtons.Right); }
+            else if (item.Kind == "net" || item.Kind == "vol") { try { TrayHost.LogTray(item.Kind + " click right=" + (e.Button == MouseButtons.Right)); } catch (Exception) { } SystemTrayClick(item, e.Button == MouseButtons.Right); }
             else if (e.Button == MouseButtons.Right) { ShowMenu(item); }
             else if (item.Kind == "z") { if (start != null) { start.Toggle(); } else { WinKey(0); } }
             else if (item.Kind == "app")
@@ -1805,7 +1805,7 @@ namespace ZLag
                 // is never shown on-screen for this. Move the flyout
                 // onto our icon the instant it appears: it must never
                 // be seen at the stock bottom-right first.
-                try { Process.Start("ms-availablenetworks:"); AnchorFlyoutBriefly(); return; }
+                try { Process.Start("ms-availablenetworks:"); try { TrayHost.LogTray("network: ms-availablenetworks launched"); } catch (Exception) { } AnchorFlyoutBriefly(); return; }
                 catch (Exception) { }
             }
             if (!right && item.Kind == "vol")
