@@ -2016,9 +2016,9 @@ namespace ZLag
                 int traySpan = trayIcons.Count > 0 ? trayArea + grpGap - smallGap : 0;
                 int mainSpan = tilesSpan + traySpan + (showStatus ? statusWidth + grpGap : 0) + (showClock ? clockWidth + grpGap : 0);
                 mainContentRight = S(10) + pad + reachL + mainSpan - grpGap;
-                sepWidgets = wc > 0 ? 2 * padIn + pillGap + reachR : 0;
+                sepWidgets = wc > 0 ? 2 * padIn + pillGap : 0;
                 firstWidgetX = mainContentRight + sepWidgets;
-                int rightEdge = mainContentRight + (wc > 0 ? sepWidgets + widgetsSpan + padIn : padIn + reachR);
+                int rightEdge = mainContentRight + (wc > 0 ? sepWidgets + widgetsSpan + padIn + reachR : padIn + reachR);
                 dockWidth = rightEdge - S(10);
                 if (dockWidth + S(20) <= screen.Width) { break; }
                 if (widgetWxW > 0) { widgetWxW = 0; continue; }
@@ -2095,9 +2095,9 @@ namespace ZLag
                         // Every bubble: content inset padIn on both
                         // sides, pillGap between bubbles -- the same
                         // particular gap at every start and end.
-                        int mainBubbleRight = mainContentRight + padIn + reachR;
+                        int mainBubbleRight = mainContentRight + magShiftAfter + padIn;   // bubbles follow the magnified slots
                         DrawBubble(g, new RectangleF(S(10), lift, mainBubbleRight - S(10), height - S(2)));
-                        int gx = firstWidgetX;
+                        int gx = firstWidgetX + magShiftAfter;
                         if (mediaGroupW > 0) { DrawBubble(g, new RectangleF(gx - padIn, lift, mediaGroupW + 2 * padIn, height - S(2))); gx += mediaGroupW + 2 * padIn + pillGap; }
                         if (sysGroupW > 0) { DrawBubble(g, new RectangleF(gx - padIn, lift, sysGroupW + 2 * padIn, height - S(2))); gx += sysGroupW + 2 * padIn + pillGap; }
                         if (wxGroupW > 0) { DrawBubble(g, new RectangleF(gx - padIn, lift, wxGroupW + 2 * padIn, height - S(2))); }
