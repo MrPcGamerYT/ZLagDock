@@ -399,12 +399,43 @@ internal static class Injector
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Z LAG\\Dock\\ZLagDockHost.dll");
     }
 
-    // Watchdog: an Explorer restart (crash, shell refresh) kills the
-    // injected dock with the old process; re-inject into the new
-    // shell within a second or two instead of leaving the stock
+    // Loader loop. First a grace check: on shells that honor our
+    // shell service object registration (Windows 10), Explorer has
+    // already loaded the dock itself during startup -- then exit
+    // for good, leaving zero resident helper processes. On shells
+    // that ignore SSOs (Windows 11), inject and keep watching so
+    // an Explorer restart (crash, shell refresh) brings the dock
+    // back within a second or two instead of leaving the stock
     // taskbar up until the next sign-in.
     private static void WatchLoop(string dllPath)
     {
+        try
+        {
+            Process first = null;
+            for (int i = 0; i < 30 && first == null; i++)
+            {
+                Process[] found = Process.GetProcessesByName("explorer");
+                if (found.Length > 0) { first = found[0]; }
+                else { Thread.Sleep(1000); }
+            }
+            if (first != null)
+            {
+                using (first)
+                {
+                    Thread.Sleep(5000);
+                    try
+                    {
+                        if (RemoteModuleBase(first, "ZLagDockHost.dll") != IntPtr.Zero)
+                        {
+                            Log("watch: dock already loaded by Explorer (shell service object); loader exiting");
+                            return;
+                        }
+                    }
+                    catch (Exception) { }
+                }
+            }
+        }
+        catch (Exception e) { Log("watch grace err " + e.Message); }
         int injectedPid = -1;
         while (true)
         {

@@ -261,12 +261,13 @@ try {
     $taskThere = [bool](Get-ScheduledTask -TaskName 'Z-LAG Dock' -ErrorAction SilentlyContinue)
     $ssoVal = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}' -ErrorAction SilentlyContinue
     $ssoThere = ($null -ne $ssoVal) -and ($null -ne $ssoVal.AutoStart)
-    $noLoaderProc = -not (Get-Process ZLagDockLoader -ErrorAction SilentlyContinue)
     $clsidInproc = [string](Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Classes\CLSID\{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}\InprocServer32' -Name '(Default)' -ErrorAction SilentlyContinue)
     $clsidThere = -not [string]::IsNullOrWhiteSpace($clsidInproc)
     $hostModule = $false
     try { $hostModule = [bool]((Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1).Modules | Where-Object { $_.ModuleName -eq 'ZLagDockHost.dll' }) } catch { }
-    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $loaderThere -and (-not $taskThere) -and $ssoThere -and $clsidThere -and $noLoaderProc) "exit $($run.ExitCode) dll=$dllThere loader=$loaderThere taskAbsent=$(-not $taskThere) ssoAutoStart=$ssoThere clsidInproc=[$clsidInproc] hostModuleInExplorer=$hostModule noLoaderProc=$noLoaderProc"
+    # SSO enrolled (best effort where the shell honors it) + the sign-in
+    # loader task present (covers shells that ignore SSO AutoStart).
+    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $loaderThere -and $taskThere -and $ssoThere -and $clsidThere) "exit $($run.ExitCode) dll=$dllThere loader=$loaderThere task=$taskThere ssoAutoStart=$ssoThere clsidInproc=[$clsidInproc] hostModuleInExplorer=$hostModule"
     Start-Sleep -Seconds 5
 
     Set-Content $layout ''
@@ -549,8 +550,9 @@ try {
         Record 'hostedWinRStillWorks' ($runDialog -ne [IntPtr]::Zero) "foreground=$([ZT]::ForegroundClass())"
     } catch { Record 'hostedWinRStillWorks' $false "ERROR: $_" }
 
-    # Explorer restart: Explorer recreates the shell service object
-    # in the new shell; the dock and hidden taskbar must come back.
+    # Explorer restart: the dock must come back in the new shell --
+    # via the shell service object where honored, else the loader
+    # watchdog re-injects. The hidden taskbar must stay hidden.
     try {
         $oldList = @(Get-Process explorer -ErrorAction SilentlyContinue)
         $oldPid = if ($oldList.Count -gt 0) { $oldList[0].Id } else { 0 }
