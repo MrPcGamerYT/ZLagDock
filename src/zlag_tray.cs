@@ -269,7 +269,7 @@ namespace ZLag
                 Native.Rect r;
                 var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
                 if (!Native.GetWindowRect(tray, out r)) { return false; }
-                return r.Top >= bounds.Bottom;
+                return r.Top >= bounds.Bottom - 2 && r.Top < bounds.Bottom;
             }
             catch (Exception) { return false; }
         }

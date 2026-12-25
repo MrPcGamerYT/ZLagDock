@@ -220,7 +220,7 @@ function Tray-Gone {
     if ($t -eq [IntPtr]::Zero) { return $true }
     if (-not [ZT]::IsWindowVisible($t)) { return $true }
     $r = [ZT+R]::new()
-    if ([ZT]::GetWindowRect($t, [ref]$r)) { return ($r.T -ge [ZT]::GetSystemMetrics(1)) }
+    if ([ZT]::GetWindowRect($t, [ref]$r)) { return ($r.T -ge ([ZT]::GetSystemMetrics(1) - 2)) }
     return $false
 }
 

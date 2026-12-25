@@ -170,7 +170,13 @@ namespace ZLag
                 Native.Rect r;
                 if (!Native.GetWindowRect(w, out r)) { return false; }
                 int h = r.Bottom - r.Top; if (h <= 0) { h = 48; }
-                int parkY = bounds.Bottom + 4;
+                // Park at the auto-hide sliver position (2px on the
+                // edge) like lumbak's tuck: fully off-screen made
+                // Explorer unload its tray UI (enumeration died in
+                // CI), while the sliver is a state Explorer itself
+                // keeps realized. Hidden, it is invisible; shown for
+                // delivery it is a 2px hairline at the very edge.
+                int parkY = bounds.Bottom - 2;
                 if (r.Top < parkY)
                 {
                     var parkRect = new Rectangle(r.Left, parkY, r.Right - r.Left, h);
