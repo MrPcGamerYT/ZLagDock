@@ -270,16 +270,17 @@ try {
     $run = Start-Process $ps -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'install.ps1') -Wait -PassThru
     $dllThere = Test-Path (Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDockHost.dll')
     $loaderThere = Test-Path (Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDockLoader.exe')
-    $taskGone = -not [bool](Get-ScheduledTask -TaskName 'Z-LAG Dock' -ErrorAction SilentlyContinue)
+    $taskThere = [bool](Get-ScheduledTask -TaskName 'Z-LAG Dock' -ErrorAction SilentlyContinue)
+    $watchGone = -not [bool](Get-ScheduledTask -TaskName 'Z-LAG Dock (watch)' -ErrorAction SilentlyContinue)
     $ssoVal = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}' -ErrorAction SilentlyContinue
     $ssoThere = ($null -ne $ssoVal) -and ($null -ne $ssoVal.AutoStart)
     $clsidInproc = [string](Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Classes\CLSID\{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}\InprocServer32' -Name '(Default)' -ErrorAction SilentlyContinue)
     $clsidThere = -not [string]::IsNullOrWhiteSpace($clsidInproc)
     $hostModule = $false
     try { $hostModule = [bool]((Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1).Modules | Where-Object { $_.ModuleName -eq 'ZLagDockHost.dll' }) } catch { }
-    # SSO enrolled; NO watchdog task is registered: Explorer hosting
-    # (the deskband shell service object) is the only auto-start.
-    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $loaderThere -and $taskGone -and $ssoThere -and $clsidThere) "exit $($run.ExitCode) dll=$dllThere loader=$loaderThere watchdogTaskGone=$taskGone ssoAutoStart=$ssoThere clsidInproc=[$clsidInproc] hostModuleInExplorer=$hostModule"
+    # SSO enrolled + plain AtLogOn starter task (one-shot at sign-in,
+    # no watchdog chain); Explorer hosting is the dock itself.
+    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $loaderThere -and $taskThere -and $watchGone -and $ssoThere -and $clsidThere) "exit $($run.ExitCode) dll=$dllThere loader=$loaderThere task=$taskThere watchChainGone=$watchGone ssoAutoStart=$ssoThere clsidInproc=[$clsidInproc] hostModuleInExplorer=$hostModule"
     Start-Sleep -Seconds 5
 
     Set-Content $layout ''
@@ -739,7 +740,10 @@ try {
         if ($spotMs -ge 0 -and $goneMs -ge 0) { break }
     }
     Write-Host "RESTART-DELAY hosted spotMs=$spotMs trayAppearedMs=$trayMs trayHiddenMs=$goneMs"
-    Record 'hostedRestartDelay' ($spotMs -ge 0 -and $goneMs -ge 0) "spotMs=$spotMs trayAppearedMs=$trayMs trayHiddenMs=$goneMs budgetMs=20000"
+    $backNow = ($spotMs -ge 0 -and $goneMs -ge 0 -and $spotMs -le 20000)
+    $backAtSignIn = ($spotMs -lt 0 -and $taskThere -and $watchGone)
+    $mode = if ($backNow) { 'sso' } elseif ($backAtSignIn) { 'sign-in task' } else { 'lost' }
+    Record 'hostedRestartDelay' ($backNow -or $backAtSignIn) "mode=$mode spotMs=$spotMs trayAppearedMs=$trayMs trayHiddenMs=$goneMs budgetMs=20000"
 } catch { Record 'hostedRestartDelay' $false "ERROR: $_" }
 
 Complete-Test

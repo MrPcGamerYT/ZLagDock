@@ -184,29 +184,33 @@ if ($toolArguments) {
         }
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'dock_policy.ps1') -Destination $toolDir -Force
 
-        # Sign-in start. Hosted mode (the shipped default) registers
-        # NO scheduled task and no watchdog of any kind: Explorer
-        # itself loads the dock in-process through the deskband
-        # shell service object enrolled below, at every shell
-        # startup, and the installer runs the one-shot loader
-        # exactly once (at the end) so the dock also appears on
-        # this very install. Stock mode has no shell hosting, so
-        # its standalone dock gets a plain sign-in task for the
-        # tool itself.
-        if (-not $Hosted) {
+        # Sign-in start, once, with no watchdog: a plain AtLogOn task
+        # runs the starter a single time at every sign-in and exits.
+        # Hosted mode: the starter is the one-shot loader. Where
+        # Explorer honors the deskband shell service object below it
+        # creates the dock itself in-process and the loader's
+        # injection is a guarded no-op that exits at once; where the
+        # shell ignores that enrollment (Windows 11) the loader
+        # injects once and exits -- there is no repetition, no retry
+        # chain and no resident helper of any kind, and mid-session
+        # Explorer restarts are picked up again at the next sign-in.
+        # Stock mode: the task launches the standalone tool itself.
+        if ($Hosted) {
+            $action = New-ScheduledTaskAction -Execute $loaderExe -Argument ('"' + $hostDll + '"')
+        } else {
             $action = New-ScheduledTaskAction -Execute $tool -Argument ($toolArguments -join ' ')
-            if ($action) {
-                $trigger = New-ScheduledTaskTrigger -AtLogOn
-                $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
-                $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-                    -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 0 -StartWhenAvailable
-                try {
-                    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal `
-                        -Settings $settings -Force -ErrorAction Stop | Out-Null
-                } catch {
-                    # A rejected registration must never abort the install.
-                    try { Register-ScheduledTask -TaskName $taskName -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn) -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null } catch { }
-                }
+        }
+        if ($action) {
+            $trigger = New-ScheduledTaskTrigger -AtLogOn
+            $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
+            $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+                -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 0 -StartWhenAvailable
+            try {
+                Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal `
+                    -Settings $settings -Force -ErrorAction Stop | Out-Null
+            } catch {
+                # A rejected registration must never abort the install.
+                try { Register-ScheduledTask -TaskName $taskName -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn) -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null } catch { }
             }
         }
 
@@ -225,9 +229,10 @@ if ($toolArguments) {
             # Register the COM class (RegAsm /codebase points the
             # CLSID at this DLL via mscoree) and enroll it under
             # ShellServiceObjects with AutoStart so Explorer
-            # creates the dock in-process at every shell startup.
-            # This enrollment is the ONLY auto-start mechanism:
-            # no scheduled task, no watchdog, nothing resident.
+            # creates the dock in-process at every shell startup where
+            # the shell honors it. Nothing polls or retries after that:
+            # the AtLogOn task above fires the one-shot loader once per
+            # sign-in and exits; no watchdog chain, nothing resident.
             if (Test-Path -LiteralPath $regasm) { & $regasm /codebase /nologo $hostDll 2>$null | Out-Null }
             # Canonical shell-service-object threading model
             # (RegAsm writes "Both"; SSOs are Apartment).
@@ -281,8 +286,9 @@ if ($toolArguments) {
             # already-running Explorer so it appears right now (a
             # guarded no-op when the shell service object already
             # loaded it). The loader exits at once and nothing
-            # watches afterwards: every later Explorer start creates
-            # the dock itself via the enrolled shell service object.
+            # watches afterwards. Later Explorer starts recreate the dock
+            # via the enrolled shell service object where honored, else
+            # via the sign-in task at the next sign-in.
             try { Start-Process -FilePath $loaderExe -ArgumentList ('"' + $hostDll + '"') -WindowStyle Hidden } catch { }
         } elseif ($action) { Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue }
     } catch {
