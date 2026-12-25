@@ -1,10 +1,15 @@
 # Installs Z LAG Dock. Run as the signed-in user, elevated.
-#   .\install.ps1              dock and neon File Explorer
-#   .\install.ps1 -NoExplorer  dock only
-#   .\install.ps1 -Hosted      dock hosted inside explorer.exe (deskband, no dock process)
+#   .\install.ps1              dock HOSTED INSIDE explorer.exe + neon File Explorer (default:
+#                              the dock runs in-process in File Explorer via the loader/watchdog)
+#   .\install.ps1 -NoHosted    dock as a standalone ZLagDock.exe process instead
+#   .\install.ps1 -NoExplorer  hosted dock only
+#   .\install.ps1 -Hosted      (accepted, already the default) dock inside explorer.exe
 #   .\install.ps1 -NoDock      neon File Explorer only
 #Requires -RunAsAdministrator
-param([switch]$NoDock, [switch]$NoExplorer, [switch]$Hosted)
+param([switch]$NoDock, [switch]$NoExplorer, [switch]$Hosted, [switch]$NoHosted)
+# The shipped experience is the dock living inside File Explorer: hosted
+# unless explicitly opted out with -NoHosted.
+$Hosted = $Hosted -or (-not $NoHosted)
 $ErrorActionPreference = 'Continue'
 
 function Set-ThemeValue {
