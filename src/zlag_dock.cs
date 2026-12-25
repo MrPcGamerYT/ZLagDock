@@ -2102,6 +2102,27 @@ namespace ZLag
             File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "zlagdock.log"), e.ToString());
         }
 
+        // The hosted loader is one-shot: once the dock exists its
+        // job is done. End any ZLagDockLoader process still hanging
+        // around (a straggler from an older watch-mode install that
+        // a file-only update never restarted, a hung one-shot, a
+        // manual re-run) so Task Manager never shows a separate
+        // loader process. Best effort; never throws.
+        internal static void KillStaleLoaders()
+        {
+            try
+            {
+                foreach (Process stale in Process.GetProcessesByName("ZLagDockLoader"))
+                {
+                    using (stale)
+                    {
+                        try { stale.Kill(); } catch (Exception) { }
+                    }
+                }
+            }
+            catch (Exception) { }
+        }
+
         [STAThread]
         private static void Main(string[] args)
         {
@@ -2195,7 +2216,7 @@ namespace ZLag
             }
             using (EventWaitHandle stop = new EventWaitHandle(false, EventResetMode.ManualReset, "Local\\ZLagDockStop"))
             {
-                if (options.Contains("--stop")) { stop.Set(); return; }
+                if (options.Contains("--stop")) { KillStaleLoaders(); stop.Set(); return; }
                 if (!options.Contains("--child")) { Supervise(args, stop); return; }
                 bool first;
                 using (new Mutex(true, "Local\\ZLagDock", out first))
@@ -2204,6 +2225,7 @@ namespace ZLag
                     // Hide the stock taskbar and its banners before any
                     // window or timer work (the supervisor watcher normally
                     // beats us to it; this covers a directly started child).
+                    KillStaleLoaders();
                     if (options.Contains("--dock")) { Taskbar.Hide(); Banners.SuppressGlobal(); }
                     Native.SetProcessDPIAware();
                     Application.EnableVisualStyles();
