@@ -927,6 +927,9 @@ namespace ZLag
         public string Key, Path, Title;
         public bool Pinned, Active;
         public List<IntPtr> Windows = new List<IntPtr>();
+        public List<App> Members;        // folder only: apps inside, as shown
+        public List<string> MemberKeys;  // folder only: every member key
+        public string FolderSig;         // folder only: icon cache signature
     }
 
     internal sealed class Item
@@ -1044,9 +1047,12 @@ namespace ZLag
         // Icon drag-to-rearrange: press an app tile, drag sideways,
         // release to drop. The order persists in dock-order.txt.
         private string dragKey;
+        private string dragFolderKey;   // tile under the drag pointer (drop = folder), else null
         private int dragStartX, dragCurX, dragTarget = -1;
         private bool dragMoved;
         private readonly string orderFile = System.IO.Path.Combine(Settings.Folder, "dock-order.txt");
+        private readonly Dictionary<string, List<string>> folders = new Dictionary<string, List<string>>();
+        private readonly string foldersFile = System.IO.Path.Combine(Settings.Folder, "dock-folders.txt");
         private bool hasSavedOrder;
         private bool hidden, covered, menuOpen;
         private bool restored;   // in-process restore escape consumed: this dock is done
@@ -1122,6 +1128,7 @@ namespace ZLag
         // ---- pins ------------------------------------------------------------
         private void LoadPins()
         {
+        LoadFolders();
             if (File.Exists(pinFile)) { pins.AddRange(File.ReadAllLines(pinFile)); }
             else { pins.Add(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")); }
             // A saved icon drag order seeds the running order and from
@@ -1141,6 +1148,46 @@ namespace ZLag
             catch (Exception) { }
         }
 
+        private void LoadFolders()
+        {
+            folders.Clear();
+            try
+            {
+                if (!File.Exists(foldersFile)) { return; }
+                foreach (string line in File.ReadAllLines(foldersFile))
+                {
+                    string[] cells = line.Split('\t');
+                    if (cells.Length < 3) { continue; }
+                    string key = cells[0].Trim();
+                    if (!key.StartsWith("folder:")) { continue; }
+                    List<string> members = new List<string>();
+                    for (int i = 1; i < cells.Length; i++)
+                    {
+                        string m = cells[i].Trim();
+                        if (m.Length > 0 && !members.Contains(m)) { members.Add(m); }
+                    }
+                    if (members.Count >= 2 && !folders.ContainsKey(key)) { folders[key] = members; }
+                }
+            }
+            catch (Exception) { }
+        }
+        
+        private void SaveFolders()
+        {
+            try
+            {
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(foldersFile));
+                List<string> lines = new List<string>();
+                foreach (KeyValuePair<string, List<string>> kv in folders)
+                {
+                    if (kv.Value.Count < 2) { continue; }
+                    lines.Add(kv.Key + "\t" + string.Join("\t", kv.Value.ToArray()));
+                }
+                File.WriteAllLines(foldersFile, lines.ToArray());
+            }
+            catch (Exception) { }
+        }
+        
         private void SavePins()
         {
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(pinFile));
@@ -1240,9 +1287,10 @@ namespace ZLag
             }, IntPtr.Zero);
             // Keep running apps in the order they first appeared.
             foreach (App app in running) { if (!order.Contains(app.Key)) { order.Add(app.Key); } }
-            order.RemoveAll(delegate(string key) { return !byKey.ContainsKey(key); });
+            order.RemoveAll(delegate(string key) { return !byKey.ContainsKey(key) && !folders.ContainsKey(key); });
             running.Sort(delegate(App a, App b) { return order.IndexOf(a.Key).CompareTo(order.IndexOf(b.Key)); });
             apps.AddRange(running);
+            CollapseFolders(apps, byKey);
             // After a drag, the saved order rules across the
             // pinned/running boundary too (stable for unsaved apps).
             if (hasSavedOrder && order.Count > 0)
@@ -1259,10 +1307,95 @@ namespace ZLag
             }
         }
 
+        // Folders: member apps collapse into one folder tile at the
+        // first member's place. A folder with no member present is not
+        // shown (its order key survives via the prune exception above).
+        private void CollapseFolders(List<App> list, Dictionary<string, App> byKey)
+        {
+            if (folders.Count == 0) { return; }
+            Dictionary<string, App> pseudo = new Dictionary<string, App>();
+            HashSet<string> claimed = new HashSet<string>();
+            foreach (KeyValuePair<string, List<string>> kv in folders)
+            {
+                List<App> present = new List<App>();
+                foreach (string mk in kv.Value)
+                {
+                    App member;
+                    if (byKey.TryGetValue(mk, out member) && !claimed.Contains(mk)) { present.Add(member); }
+                }
+                if (present.Count == 0) { continue; }
+                foreach (App m in present) { claimed.Add(m.Key); }
+                App folder = new App();
+                folder.Key = kv.Key;
+                folder.Path = "";
+                folder.Title = "Folder (" + present.Count + (present.Count == 1 ? " app)" : " apps)");
+                folder.Members = present;
+                folder.MemberKeys = new List<string>(kv.Value);
+                folder.FolderSig = string.Join(",", present.ConvertAll(delegate(App a) { return a.Key; }).ToArray());
+                pseudo[kv.Key] = folder;
+            }
+            if (pseudo.Count == 0) { return; }
+            Dictionary<string, string> memberToFolder = new Dictionary<string, string>();
+            foreach (KeyValuePair<string, App> kv in pseudo)
+            {
+                foreach (App m in kv.Value.Members) { memberToFolder[m.Key] = kv.Key; }
+            }
+            List<App> rebuilt = new List<App>();
+            HashSet<string> placed = new HashSet<string>();
+            foreach (App a in list)
+            {
+                string fk;
+                if (memberToFolder.TryGetValue(a.Key, out fk))
+                {
+                    if (placed.Add(fk)) { rebuilt.Add(pseudo[fk]); }
+                    continue;
+                }
+                rebuilt.Add(a);
+            }
+            list.Clear();
+            list.AddRange(rebuilt);
+        }
+        
+        // A folder's tile: its first apps' icons in a centred 2-wide
+        // grid on a soft glass rounded square (cached by membership).
+        private Bitmap FolderIconFor(App app)
+        {
+            string cacheKey = app.Key + "|" + (app.FolderSig ?? "");
+            Bitmap cached;
+            if (icons.TryGetValue(cacheKey, out cached)) { return cached; }
+            Bitmap bmp = new Bitmap(128, 128, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                using (GraphicsPath bg = Rounded(new RectangleF(4, 4, 120, 120), 26f))
+                using (SolidBrush fill = new SolidBrush(Color.FromArgb(56, 230, 238, 255)))
+                using (Pen edge = new Pen(Color.FromArgb(120, 255, 255, 255), 2f))
+                {
+                    g.FillPath(fill, bg);
+                    g.DrawPath(edge, bg);
+                }
+                int n = Math.Min(4, app.Members.Count);
+                int cell = 52, gap8 = 8;
+                int cols = Math.Min(2, n), rows = (n + 1) / 2;
+                int totalW = cols * cell + (cols - 1) * gap8;
+                int totalH = rows * cell + (rows - 1) * gap8;
+                int x0 = (128 - totalW) / 2, y0 = (128 - totalH) / 2;
+                for (int i = 0; i < n; i++)
+                {
+                    Rectangle dst = new Rectangle(x0 + (i % cols) * (cell + gap8), y0 + (i / cols) * (cell + gap8), cell, cell);
+                    try { g.DrawImage(IconFor(app.Members[i]), dst); } catch (Exception) { }
+                }
+            }
+            icons[cacheKey] = bmp;
+            return bmp;
+        }
+        
         private Bitmap IconFor(App app)
         {
             Bitmap image;
             if (icons.TryGetValue(app.Key, out image)) { return image; }
+            if (app.Members != null) { return FolderIconFor(app); }
             IntPtr handle = IntPtr.Zero;
             bool owned = false;
             if (app.Path.Length > 0 && !app.Key.StartsWith("title:"))
@@ -1524,7 +1657,7 @@ namespace ZLag
                     Item[] prevSlots = dragMoved ? slots.ToArray() : null;
                     slots.Clear();
                     int x = S(10) + pad + reachL, top = lift + S(9);
-                    if (prevSlots != null)
+                    if (prevSlots != null && dragFolderKey == null)
                     {
                         // Drop-position bar between the other tiles.
                         List<Rectangle> tileAreas = new List<Rectangle>();
@@ -1584,6 +1717,15 @@ namespace ZLag
                             App app = apps[i - 1];
                             item.App = app;
                             g.DrawImage(IconFor(app), draw);
+                            if (dragMoved && dragFolderKey != null && app.Key == dragFolderKey)
+                            {
+                                Rectangle ring = Rectangle.Inflate(draw, S(4), S(4));
+                                using (Pen pen = new Pen(Color.FromArgb(0, 200, 255), Math.Max(2f, 2.5f * scale)))
+                                using (GraphicsPath rp = Rounded(ring, S(10)))
+                                {
+                                    g.DrawPath(pen, rp);
+                                }
+                            }
                             if (app.Windows.Count > 0)
                             {
                                 // Floating glass templates (previews): a dot
@@ -2473,10 +2615,10 @@ namespace ZLag
             Capture = true;
         }
 
-        private void DragMove(int x)
+        private void DragMove(Point p)
         {
-            dragCurX = x;
-            if (!dragMoved && Math.Abs(x - dragStartX) > S(6))
+            dragCurX = p.X;
+            if (!dragMoved && Math.Abs(p.X - dragStartX) > S(6))
             {
                 dragMoved = true;
                 hover = -1;
@@ -2485,7 +2627,15 @@ namespace ZLag
             }
             if (dragMoved)
             {
-                dragTarget = DragTargetIndex(x);
+                // Over another tile = folder drop (ringed there); between
+                // tiles = reorder (drop bar). See Draw.
+                int slot = SlotAtDraw(p);
+                dragFolderKey = null;
+                if (slot >= 0 && slots[slot].Kind == "app" && slots[slot].App != null && slots[slot].App.Key != dragKey)
+                {
+                    dragFolderKey = slots[slot].App.Key;
+                }
+                if (dragFolderKey == null) { dragTarget = DragTargetIndex(p.X); }
                 Draw();
             }
         }
@@ -2503,6 +2653,98 @@ namespace ZLag
             return target;
         }
 
+        private List<string> MemberKeysOf(string key)
+        {
+            List<string> members;
+            if (key != null && folders.TryGetValue(key, out members)) { return new List<string>(members); }
+            return new List<string>(new string[] { key });
+        }
+        
+        private string NextFolderKey()
+        {
+            int n = 1;
+            while (folders.ContainsKey("folder:" + n)) { n++; }
+            return "folder:" + n;
+        }
+        
+        // Drop one tile onto another: both (or their folders' whole
+        // contents) merge into a single folder tile where the target
+        // stood. The order persists like a drag reorder does.
+        private void CreateFolder(string draggedKey, string targetKey)
+        {
+            if (draggedKey == null || targetKey == null || draggedKey == targetKey) { return; }
+            List<string> dm = MemberKeysOf(draggedKey);
+            List<string> tm = MemberKeysOf(targetKey);
+            string folderKey;
+            List<string> members = new List<string>(tm);
+            foreach (string m in dm) { if (!members.Contains(m)) { members.Add(m); } }
+            if (folders.ContainsKey(targetKey)) { folderKey = targetKey; }
+            else if (folders.ContainsKey(draggedKey)) { folderKey = draggedKey; }
+            else { folderKey = NextFolderKey(); }
+            if (folderKey != draggedKey && folders.ContainsKey(draggedKey)) { folders.Remove(draggedKey); }
+            folders[folderKey] = members;
+            SaveFolders();
+            List<string> seq = new List<string>();
+            bool placed = false;
+            foreach (App a in apps)
+            {
+                if (a.Key == folderKey || members.Contains(a.Key) || a.Key == draggedKey || a.Key == targetKey)
+                {
+                    if (!placed) { seq.Add(folderKey); placed = true; }
+                    continue;
+                }
+                seq.Add(a.Key);
+            }
+            if (!placed) { seq.Add(folderKey); }
+            order.Clear();
+            order.AddRange(seq);
+            hasSavedOrder = true;
+            SaveOrder();
+            signature = "";
+        }
+        
+        private void UngroupFolder(string folderKey)
+        {
+            List<string> members;
+            if (folderKey == null || !folders.TryGetValue(folderKey, out members)) { return; }
+            folders.Remove(folderKey);
+            SaveFolders();
+            int at = order.IndexOf(folderKey);
+            order.Remove(folderKey);
+            if (at < 0) { at = order.Count; }
+            order.InsertRange(at, members);
+            hasSavedOrder = true;
+            SaveOrder();
+            signature = "";
+            Draw();
+        }
+        
+        private void RemoveFolderMember(string folderKey, string memberKey)
+        {
+            List<string> members;
+            if (folderKey == null || !folders.TryGetValue(folderKey, out members)) { return; }
+            members.Remove(memberKey);
+            if (members.Count >= 2)
+            {
+                folders[folderKey] = members;
+                SaveFolders();
+            }
+            else
+            {
+                // Down to one: the folder dissolves and its last app
+                // takes the folder's place on the dock.
+                folders.Remove(folderKey);
+                SaveFolders();
+                int at = order.IndexOf(folderKey);
+                order.Remove(folderKey);
+                if (members.Count == 1) { if (at < 0) { at = order.Count; } order.Insert(at, members[0]); }
+                hasSavedOrder = true;
+                SaveOrder();
+            }
+            signature = "";
+            Draw();
+        }
+        
         private void DropDraggedApp(string key, int target)
         {
             int from = -1;
@@ -2522,7 +2764,7 @@ namespace ZLag
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            if (dragKey != null) { DragMove(e.X); return; }
+            if (dragKey != null) { DragMove(e.Location); return; }
             int slot = SlotAtDraw(e.Location);
             if (slot != hover)
             {
@@ -2743,16 +2985,35 @@ namespace ZLag
             Native.keybd_event(key, 0, 2, IntPtr.Zero);
         }
 
+        private void ActivateApp(App app, Item item)
+        {
+            if (app == null) { return; }
+            if (app.Members != null) { ShowFolderPopup(app, item); return; }
+            if (app.Windows.Count == 0) { if (app.Path.Length > 0) { Start(app.Path); } }
+            else if (app.Active)
+            {
+                if (app.Windows.Count == 1) { Native.ShowWindow(app.Windows[0], 6); }
+                else { Focus(app.Windows[app.Windows.Count - 1]); }
+            }
+            else { Focus(app.Windows[0]); }
+        }
+        
         protected override void OnMouseUp(MouseEventArgs e)
         {
             if (dragKey != null)
             {
                 string key = dragKey;
                 int target = dragTarget;
+                string folderTarget = dragFolderKey;
                 bool wasDrag = dragMoved && e.Button == MouseButtons.Left;
-                dragKey = null; dragMoved = false; dragTarget = -1;
+                dragKey = null; dragMoved = false; dragTarget = -1; dragFolderKey = null;
                 Capture = false;
-                if (wasDrag) { DropDraggedApp(key, target); Draw(); return; }
+                if (wasDrag)
+                {
+                    if (folderTarget != null) { CreateFolder(key, folderTarget); }
+                    else { DropDraggedApp(key, target); }
+                    Draw(); return;
+                }
                 // Plain click: fall through to the usual activation.
             }
             int slot = SlotAt(e.Location);
@@ -2769,13 +3030,8 @@ namespace ZLag
             else if (item.Kind == "app")
             {
                 App app = item.App;
-                if (app.Windows.Count == 0 || e.Button == MouseButtons.Middle) { Start(app.Path); }
-                else if (app.Active)
-                {
-                    if (app.Windows.Count == 1) { Native.ShowWindow(app.Windows[0], 6); }
-                    else { Focus(app.Windows[app.Windows.Count - 1]); }
-                }
-                else { Focus(app.Windows[0]); }
+                if (e.Button == MouseButtons.Middle && app.Path.Length > 0) { Start(app.Path); }
+                else { ActivateApp(app, item); }
             }
             else if (item.Kind == "wsys") { try { TrayHost.LogTray("widget sys click"); } catch (Exception) { } Start("taskmgr.exe"); }
             else if (item.Kind == "wbat") { Start("ms-settings:power"); }
@@ -2956,6 +3212,112 @@ namespace ZLag
         // with no bar show and no cursor movement. Drag the
         // slider, click the speaker to mute; Esc or a click
         // elsewhere closes it.
+        private FolderPopup folderPopup;
+        
+        private void ShowFolderPopup(App folder, Item item)
+        {
+            if (folderPopup != null) { try { folderPopup.Dispose(); } catch (Exception) { } folderPopup = null; }
+            folderPopup = new FolderPopup(this, folder);
+            Point anchor = item != null ? TileAnchor(item) : PointToScreen(new Point(Width / 2, 0));
+            Size size = folderPopup.PreferredSize2;
+            Rectangle area = Screen.PrimaryScreen.WorkingArea;
+            int x = Math.Max(area.Left, Math.Min(anchor.X - size.Width / 2, Math.Max(area.Left, area.Right - size.Width)));
+            int y = Math.Max(area.Top, anchor.Y - size.Height - S(10));
+            folderPopup.Location = new Point(x, y);
+            folderPopup.Size = size;
+            using (GraphicsPath path = Rounded(new RectangleF(0, 0, size.Width, size.Height), S(14))) { folderPopup.Region = new Region(path); }
+            folderPopup.Show();
+        }
+        
+        // A folder's contents: its apps as an icon grid above the dock.
+        // Click launches/focuses (like a tile), right-click an app takes
+        // it back out of the folder. Loses focus = closes, like Start.
+        private sealed class FolderPopup : Form
+        {
+            private readonly Dock dock;
+            private readonly App folder;
+            private readonly List<Rectangle> cells = new List<Rectangle>();
+            private int hot = -1;
+            public Size PreferredSize2;
+        
+            public FolderPopup(Dock dock, App folder)
+            {
+                this.dock = dock;
+                this.folder = folder;
+                FormBorderStyle = FormBorderStyle.None;
+                ShowInTaskbar = false;
+                TopMost = true;
+                StartPosition = FormStartPosition.Manual;
+                DoubleBuffered = true;
+                BackColor = Color.FromArgb(30, 21, 52);
+                int n = folder.Members.Count;
+                int cols = Math.Min(4, Math.Max(1, n));
+                int rows = (n + cols - 1) / cols;
+                PreferredSize2 = new Size(dock.S(16) + cols * dock.S(84), dock.S(16) + rows * dock.S(100));
+                for (int i = 0; i < n; i++)
+                {
+                    cells.Add(new Rectangle(dock.S(8) + (i % cols) * dock.S(84), dock.S(8) + (i / cols) * dock.S(100), dock.S(84), dock.S(100)));
+                }
+            }
+        
+            protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); Close(); }
+        
+            protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+            {
+                if (keyData == Keys.Escape) { Close(); return true; }
+                return base.ProcessCmdKey(ref msg, keyData);
+            }
+        
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                using (Pen edge = new Pen(Color.FromArgb(60, 255, 255, 255), dock.scale)) { g.DrawRectangle(edge, 0, 0, Width - 1, Height - 1); }
+                using (Font text = new Font("Segoe UI", 8.5f * dock.scale))
+                using (StringFormat center = new StringFormat())
+                {
+                    center.Alignment = StringAlignment.Center;
+                    center.Trimming = StringTrimming.EllipsisCharacter;
+                    for (int i = 0; i < cells.Count; i++)
+                    {
+                        Rectangle cell = cells[i];
+                        if (i == hot)
+                        {
+                            using (GraphicsPath hp = Dock.Rounded(new RectangleF(cell), dock.S(8)))
+                            using (SolidBrush hb = new SolidBrush(Color.FromArgb(28, 255, 255, 255))) { g.FillPath(hb, hp); }
+                        }
+                        Rectangle icon = new Rectangle(cell.X + (cell.Width - dock.S(40)) / 2, cell.Y + dock.S(4), dock.S(40), dock.S(40));
+                        try { g.DrawImage(dock.IconFor(folder.Members[i]), icon); } catch (Exception) { }
+                        g.DrawString(folder.Members[i].Title, text, Brushes.White, new RectangleF(cell.X + dock.S(2), cell.Y + dock.S(48), cell.Width - dock.S(4), dock.S(28)), center);
+                    }
+                }
+            }
+        
+            private int CellAt(Point p)
+            {
+                for (int i = 0; i < cells.Count; i++) { if (cells[i].Contains(p)) { return i; } }
+                return -1;
+            }
+        
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                int h = CellAt(e.Location);
+                if (h != hot) { hot = h; Invalidate(); }
+            }
+        
+            protected override void OnMouseUp(MouseEventArgs e)
+            {
+                int idx = CellAt(e.Location);
+                if (idx < 0) { return; }
+                App member = folder.Members[idx];
+                string fk = folder.Key, mk = member.Key;
+                Close();
+                if (e.Button == MouseButtons.Right) { dock.RemoveFolderMember(fk, mk); }
+                else { dock.ActivateApp(member, null); }
+            }
+        }
+        
         private sealed class VolumeFlyout : Form
         {
             private const float VW = 320f;
@@ -3587,6 +3949,11 @@ namespace ZLag
             else if (item.Kind == "app")
             {
                 App app = item.App;
+                if (app.Members != null)
+                {
+                    menu.Items.Add("Open folder", null, delegate { ShowFolderPopup(app, item); });
+                    menu.Items.Add("Ungroup folder", null, delegate { UngroupFolder(app.Key); });
+                }
                 if (!app.Key.StartsWith("title:") && app.Path.Length > 0)
                 {
                     menu.Items.Add("Open new window", null, delegate { Start(app.Path); });
