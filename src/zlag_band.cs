@@ -99,7 +99,9 @@ namespace ZLag
     [Guid("7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F")]
     [ClassInterface(ClassInterfaceType.None)]
     [ProgId("ZLagDock.DeskBand")]
-    [ThreadingModel("Apartment")]
+    // No [ThreadingModel] here: .NET has no such attribute and RegAsm
+    // registers managed classes as "Both", which is fine -- Explorer
+    // creates shell service objects on its main (STA) thread anyway.
     public sealed class DeskBand : IDeskBandZ, IPersistStreamZ, IObjectWithSiteZ, IOleCommandTargetZ
     {
         private const int S_OK = 0;
