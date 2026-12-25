@@ -536,7 +536,7 @@ namespace ZLag
                         foreach (string hit in Directory.GetFiles(folder, pat)) { candidates.Add(hit); }
                     }
                 }
-                string pub = Path.Combine(Path.GetPathRoot(Environment.SystemFolder), "Users\\Public\\AccountPictures");
+                string pub = Path.Combine(Path.GetPathRoot(Environment.SystemDirectory), "Users\\Public\\AccountPictures");
                 if (Directory.Exists(pub))
                 {
                     List<FileInfo> files = new List<FileInfo>();
