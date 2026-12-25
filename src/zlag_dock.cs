@@ -1683,12 +1683,12 @@ namespace ZLag
                     if (widgetNetW > 0) { DrawWidget(g, "wnet", x, top, widgetNetW, "DOWN \u00B7 UP", NetSpeedText(), WidgetFactor(x + widgetNetW / 2, left, magUnit, magAmount, icon + gap)); x += widgetNetW + S(10); }
                     if (widgetBatW > 0) { DrawWidget(g, "wbat", x, top, widgetBatW, "BATTERY", BatteryText(), WidgetFactor(x + widgetBatW / 2, left, magUnit, magAmount, icon + gap)); x += widgetBatW + S(10); }
                     if (widgetWxW > 0) { DrawWidget(g, "wwx", x, top, widgetWxW, "WEATHER", WeatherText(), WidgetFactor(x + widgetWxW / 2, left, magUnit, magAmount, icon + gap)); x += widgetWxW + S(10); }
+                    rowEndX = left + x;   // screenspace row end (PointerOverRow)
                 }
                 // While the magnifier is active only the pixels move: skipping
                 // the layout write and the topmost re-assert per frame
                 // keeps the frames on schedule (they run again on the
                 // final frame, when zoomAnimating goes false).
-                rowEndX = left + x;
                 if (!zoomAnimating && !dragMoved) { WriteLayout(left, windowTop); }
                 Push(canvas, left, windowTop);
                 if (!zoomAnimating) { RaiseDock(); }

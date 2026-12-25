@@ -485,7 +485,7 @@ namespace ZLag
                     }
                     using (GraphicsPath bp = Rounded(box, Px(10f)))
                     {
-                        using (SolidBrush bf = new LinearGradientBrush(box, Color.FromArgb(250, 52, 40, 84), Color.FromArgb(250, 26, 20, 48), LinearGradientMode.Vertical)) { g.FillPath(bf, bp); }
+                        using (LinearGradientBrush bf = new LinearGradientBrush(box, Color.FromArgb(250, 52, 40, 84), Color.FromArgb(250, 26, 20, 48), LinearGradientMode.Vertical)) { g.FillPath(bf, bp); }
                         using (Pen pen = new Pen(Color.FromArgb(46, 255, 255, 255), Math.Max(1f, Px(1f)))) { g.DrawPath(pen, bp); }
                     }
                     Bitmap icon = null;
