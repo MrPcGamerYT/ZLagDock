@@ -50,6 +50,9 @@ namespace ZLag
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
 
+        public delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThreadId, uint dwmsEventTime);
+        [DllImport("user32.dll")] public static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmod, WinEventDelegate lpfn, uint idProcess, uint idThread, uint dwFlags);
+
         [StructLayout(LayoutKind.Sequential)] public struct MemoryStatus { public uint Length; public uint MemoryLoad; public ulong TotalPhys; public ulong AvailPhys; public ulong TotalPageFile; public ulong AvailPageFile; public ulong TotalVirtual; public ulong AvailVirtual; public ulong AvailExtendedVirtual; }
         [DllImport("kernel32.dll")] public static extern bool GlobalMemoryStatusEx(ref MemoryStatus s);
         [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] public static extern int GetWindowLong(IntPtr w, int index);
@@ -524,6 +527,37 @@ namespace ZLag
         private int dockScreenLeft, dockScreenTop;   // where the dock was last drawn
         private int flyoutAnchorX, flyoutAnchorY;    // top-center of the last pressed status icon
         private bool flyoutAnchored;
+        private VolPopup volPopup;
+        private NetPopup netPopup;
+        private DateTime volPopupClosed = DateTime.MinValue, netPopupClosed = DateTime.MinValue;
+
+        // The stock taskbar must never be seen, not even for the
+        // frames Explorer shows it on hover/appbar changes. This
+        // hook (the tray window belongs to Explorer; in hosted mode
+        // we ARE Explorer, in exe mode the watcher thread races it
+        // at 25 ms) re-parks it the instant Explorer shows it:
+        // parked-visible during a delivery hold, parked+hidden
+        // otherwise.
+        private static Native.WinEventDelegate trayShowHookProc;
+        private static IntPtr trayShowHook;
+
+        private void InstallTrayShowHook()
+        {
+            if (trayShowHook != IntPtr.Zero) { return; }
+            trayShowHookProc = delegate(IntPtr h, uint ev, IntPtr hwnd, int idObject, int idChild, uint tid, uint ms)
+            {
+                try
+                {
+                    if (idObject != 0 || hwnd == IntPtr.Zero) { return; }
+                    string cls = Native.ClassOf(hwnd);
+                    if (cls != "Shell_TrayWnd" && cls != "Shell_SecondaryTrayWnd") { return; }
+                    if (Taskbar.HeldActive) { Taskbar.ParkBelow(hwnd, false); }
+                    else { Taskbar.Hide(); }
+                }
+                catch (Exception) { }
+            };
+            trayShowHook = Native.SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, trayShowHookProc, 0, 0, 2);   // EVENT_OBJECT_SHOW, OUTOFCONTEXT
+        }
         private Notifications notifications;
         private StartMenu start;         // Windows 10 only
         private WinKeyHook winKey;
@@ -563,6 +597,7 @@ namespace ZLag
             string logoPath = System.IO.Path.Combine(Application.StartupPath, "zlogo.png");
             if (File.Exists(logoPath)) { logo = new Bitmap(logoPath); }
             LoadPins();
+            InstallTrayShowHook();
             zoomTimer.Interval = 16;
             zoomTimer.Tick += ZoomTick;
         }
@@ -1166,7 +1201,7 @@ namespace ZLag
         // changes are logged for diagnosis/tests.
         private static volatile string netStateField = "none";
 
-        private static string NetState()
+        internal static string NetState()
         {
             StartSampler();
             return netStateField;
@@ -1767,7 +1802,7 @@ namespace ZLag
                 // topmost stock bar covering the dock's own glyphs.
                 // Right-clicks show our own menu and never touch the
                 // stock bar at all, so no hold bookkeeping for them.
-                if (!right && !holdSawFlyout)
+                if (!right && !holdSawFlyout && holdTaskbarSince != DateTime.MinValue)
                 {
                     holdTaskbarUntil = DateTime.Now.AddSeconds(2);
                     Taskbar.HoldFor(TimeSpan.FromSeconds(2));
@@ -1775,7 +1810,46 @@ namespace ZLag
             }
         }
 
+        // Left-click on globe/speaker opens OUR panel (zlag_panels.cs),
+        // placed above the icon before it ever shows -- no stock bar,
+        // no protocol roulette, no anchoring race. The stock delivery
+        // chain below remains as the panels' "Windows controls"
+        // fallback. Right-click keeps our own menu.
         private void SystemTrayClickInner(Item item, bool right)
+        {
+            if (right) { ShowTrayMenu(item); return; }
+            flyoutAnchorX = dockScreenLeft + item.Area.X + item.Area.Width / 2;
+            flyoutAnchorY = dockScreenTop + item.Area.Y;
+            flyoutAnchored = true;
+            if (item.Kind == "vol") { ShowVolumePopup(item); }
+            else { ShowNetworkPopup(item); }
+        }
+
+        private void ShowVolumePopup(Item item)
+        {
+            if (volPopup != null) { volPopup.Close(); return; }
+            if (DateTime.Now < volPopupClosed.AddMilliseconds(400)) { return; }
+            Item captured = item;
+            volPopup = new VolPopup(scale, flyoutAnchorX, flyoutAnchorY, delegate { StockTrayClickInner(captured, false); });
+            volPopup.FormClosed += delegate { volPopup = null; volPopupClosed = DateTime.Now; };
+            volPopup.Show();
+            volPopup.Activate();
+            try { TrayHost.LogTray("volume: custom popup"); } catch (Exception) { }
+        }
+
+        private void ShowNetworkPopup(Item item)
+        {
+            if (netPopup != null) { netPopup.Close(); return; }
+            if (DateTime.Now < netPopupClosed.AddMilliseconds(400)) { return; }
+            Item captured = item;
+            netPopup = new NetPopup(scale, flyoutAnchorX, flyoutAnchorY, delegate { StockTrayClickInner(captured, false); });
+            netPopup.FormClosed += delegate { netPopup = null; netPopupClosed = DateTime.Now; };
+            netPopup.Show();
+            netPopup.Activate();
+            try { TrayHost.LogTray("network: custom popup"); } catch (Exception) { }
+        }
+
+        private void StockTrayClickInner(Item item, bool right)
         {
             // Right-click: our own menu, immediately. No stock-bar
             // show, no synthesized clicks at hidden taskbar buttons,
@@ -1809,9 +1883,9 @@ namespace ZLag
                 try { Process.Start("ms-availablenetworks:"); try { TrayHost.LogTray("network: ms-availablenetworks launched"); } catch (Exception) { } AnchorFlyoutBriefly(); return; }
                 catch (Exception) { }
             }
-            if (!right && item.Kind == "vol")
+            if (!right && item.Kind == "vol" && Environment.OSVersion.Version.Build >= 22000)
             {
-                // Windows 11: ms-controlcenter: opens Quick Settings
+                // Windows 11 only: ms-controlcenter: opens Quick Settings
                 // directly (ShellHost) -- the same protocol the stock
                 // volume/network/power icons invoke, with no taskbar
                 // show at all (the open-source lumbak taskbar uses it

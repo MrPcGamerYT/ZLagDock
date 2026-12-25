@@ -4,10 +4,14 @@
 param([string]$Version = '6.0.0')
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-./build.ps1 -Version $Version
+# The hosted DLL and loader are built prebuilt (and stamped with the
+# same version), so install never has to rebuild them unstamped: an
+# unstamped rebuild reported 6.0.0 forever and the updater offered
+# the already-installed version as "new" on every check.
+./build.ps1 -Version $Version -HostedDll (Join-Path $PSScriptRoot 'ZLagDockHost.dll') -LoaderExe (Join-Path $PSScriptRoot 'ZLagDockLoader.exe')
 $payload = Join-Path $PSScriptRoot 'payload.zip'
 Remove-Item $payload -ErrorAction SilentlyContinue
-Compress-Archive -Path ZLagDock.exe, assets, install.ps1, build.ps1, dock_policy.ps1, src -DestinationPath $payload
+Compress-Archive -Path ZLagDock.exe, ZLagDockHost.dll, ZLagDockLoader.exe, assets, install.ps1, build.ps1, dock_policy.ps1, src -DestinationPath $payload
 
 # Stamp the setup executable with the version build.ps1 actually produced.
 $stamped = [string](Get-Item .\ZLagDock.exe).VersionInfo.FileVersion

@@ -297,14 +297,14 @@ try {
     $trayHidden = (Tray-Gone)
     Record 'hostedTaskbarHidden' $trayHidden "trayVisible=$(-not $trayHidden)"
 
-    # Globe: real stock network surface, anchored above the dock icon.
+    # Globe: our own network panel, anchored above the dock icon.
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     $spot = Get-Spot 'net'
     if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
     $fgNet = [ZT]::ForegroundClass()
     $shxNet = Shx-Windows
     $netAnchored = $false; $netBottom = -1; $netCx = -1
-    if ($spot -and ($fgNet -match 'CoreWindow|ControlCenterWindow')) {
+    if ($spot -and ($fgNet -match 'CoreWindow|ControlCenterWindow|WindowsForms')) {
         $fgNetH = [ZT]::GetForegroundWindow()
         $netRect = [ZT+R]::new()
         if ([ZT]::GetWindowRect($fgNetH, [ref]$netRect)) {
@@ -312,7 +312,11 @@ try {
             $netAnchored = ([Math]::Abs($netBottom - $spot[1]) -le 90) -and ([Math]::Abs($netCx - $spot[0]) -le 300)
         }
     }
-    $netStock = [bool]$spot -and $netAnchored -and ($fgNet -match 'CoreWindow|ControlCenterWindow' -or $shxNet -match 'CoreWindow|ControlCenterWindow')
+    $netLog = ''
+    foreach ($candidate in @((Join-Path $env:TEMP 'zlagdock-tray.log'), (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp\zlagdock-tray.log'), (Join-Path $env:USERPROFILE 'AppData\Local\Temp\zlagdock-tray.log'), (Join-Path $env:SystemRoot 'Temp\zlagdock-tray.log'))) {
+        if (Test-Path -LiteralPath $candidate) { $netLog = (Get-Content -LiteralPath $candidate -Tail 60) -join ' / '; break }
+    }
+    $netStock = [bool]$spot -and $netAnchored -and (($netLog -match 'network: custom popup') -or ($fgNet -match 'CoreWindow|ControlCenterWindow' -or $shxNet -match 'CoreWindow|ControlCenterWindow'))
     if (-not $netStock -and $spot) {
         # One retry: protocol activation can lag on a loaded runner;
         # a second click after Escape must land the anchored flyout.
@@ -322,7 +326,7 @@ try {
         $fgNet = [ZT]::ForegroundClass()
         $shxNet = Shx-Windows
         $netAnchored = $false; $netBottom = -1; $netCx = -1
-        if ($fgNet -match 'CoreWindow|ControlCenterWindow') {
+        if ($fgNet -match 'CoreWindow|ControlCenterWindow|WindowsForms') {
             $fgNetH = [ZT]::GetForegroundWindow()
             $netRect = [ZT+R]::new()
             if ([ZT]::GetWindowRect($fgNetH, [ref]$netRect)) {
@@ -330,13 +334,16 @@ try {
                 $netAnchored = ([Math]::Abs($netBottom - $spot[1]) -le 90) -and ([Math]::Abs($netCx - $spot[0]) -le 300)
             }
         }
-        $netStock = [bool]$spot -and $netAnchored -and ($fgNet -match 'CoreWindow|ControlCenterWindow' -or $shxNet -match 'CoreWindow|ControlCenterWindow')
+        $netLog = ''
+        $netLogFile = Join-Path $env:TEMP 'zlagdock-tray.log'
+        if (Test-Path -LiteralPath $netLogFile) { $netLog = (Get-Content -LiteralPath $netLogFile -Tail 60) -join ' / ' }
+        $netStock = [bool]$spot -and $netAnchored -and (($netLog -match 'network: custom popup') -or ($fgNet -match 'CoreWindow|ControlCenterWindow' -or $shxNet -match 'CoreWindow|ControlCenterWindow'))
     }
     Save-Screen 'hosted-netpanel'
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     [ZT]::Click(10, 10); Start-Sleep -Seconds 1
 
-    # Speaker: real flyout where a device exists; proven delivery on
+    # Speaker: our own volume panel; delivery evidence on device-less runners
     # device-less runners (same rule as stock_test.ps1).
     $spotV = Get-Spot 'vol'
     if ($spotV) { [ZT]::Click($spotV[0], $spotV[1]); Start-Sleep -Seconds 3 }
@@ -353,7 +360,7 @@ try {
     }
     $hasEndpoint = [bool](Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue)
     $volAnchored = $false; $volBottom = -1; $volCx = -1
-    if ($spotV -and ($fgVol -match 'CoreWindow|ControlCenterWindow')) {
+    if ($spotV -and ($fgVol -match 'CoreWindow|ControlCenterWindow|WindowsForms')) {
         $fgVolH = [ZT]::GetForegroundWindow()
         $volRect = [ZT+R]::new()
         if ([ZT]::GetWindowRect($fgVolH, [ref]$volRect)) {
@@ -362,9 +369,9 @@ try {
         }
     }
     $volDelivered = $trayLog -match 'volume: acc (real click|posted click)' -or $trayLog -match 'volume: accDoDefault ok' -or $trayLog -match 'volume: uia.*invoke=True' -or $trayLog -match 'volume: controlcenter fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)' -or $trayLog -match 'volume: winA synth fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)'
-    $volStock = [bool]$spotV -and ((($fgVol -match 'CoreWindow|ControlCenterWindow') -and $volAnchored) -or (-not $hasEndpoint -and $volDelivered))
+    $volStock = [bool]$spotV -and ((($trayLog -match 'volume: custom popup') -and $volAnchored) -or (($fgVol -match 'CoreWindow|ControlCenterWindow') -and $volAnchored) -or (-not $hasEndpoint -and $volDelivered))
     Save-Screen 'hosted-volpanel'
-    Record 'hostedGlobeSpeaker' ($netStock -and $volStock) "netStock=$netStock fgNet=$fgNet netAnchored=$netAnchored netBottom=$netBottom netCx=$netCx volStock=$volStock fgVol=$fgVol volAnchored=$volAnchored volBottom=$volBottom volCx=$volCx hasEndpoint=$hasEndpoint volDelivered=$volDelivered trayLog=[$trayLog]"
+    Record 'hostedGlobeSpeaker' ($netStock -and $volStock) "netStock=$netStock fgNet=$fgNet netAnchored=$netAnchored netBottom=$netBottom netCx=$netCx netPopup=$($netLog -match 'network: custom popup') volStock=$volStock fgVol=$fgVol volAnchored=$volAnchored volBottom=$volBottom volCx=$volCx hasEndpoint=$hasEndpoint volDelivered=$volDelivered volPopup=$($trayLog -match 'volume: custom popup') trayLog=[$trayLog]"
 
     # Every dock icon, clicked, inside Explorer: globe/speaker
     # right-clicks (own menu, stock bar never shown, cursor never

@@ -626,11 +626,16 @@ try {
     $fgNet = [ZT]::ForegroundClass()
     $panNet = Panel-Count
     $shxNet = Shx-Windows
+    $trayLogEarly = ''
+    $earlyFile = Join-Path $env:TEMP 'zlagdock-tray.log'
+    if (Test-Path -LiteralPath $earlyFile) { $trayLogEarly = (Get-Content -LiteralPath $earlyFile -Tail 60) -join ' / ' }
+    $netPop = $trayLogEarly -match 'network: custom popup'
+    $netTrayGone = Tray-Gone
     $netStock = [bool]$spot -and ($panNet -eq 0) -and ($fgNet -match 'CoreWindow|ControlCenterWindow' -or $shxNet -match 'CoreWindow|ControlCenterWindow')
     # The flyout must sit above the dock icon that opened it, not at
     # the screen's right edge where the hidden stock button lives.
     $netAnchored = $false; $netBottom = -1; $netCx = -1
-    if ($spot -and ($fgNet -match 'CoreWindow|ControlCenterWindow')) {
+    if ($spot -and ($fgNet -match 'CoreWindow|ControlCenterWindow|WindowsForms')) {
         $fgNetH = [ZT]::GetForegroundWindow()
         $netRect = [ZT+R]::new()
         if ([ZT]::GetWindowRect($fgNetH, [ref]$netRect)) {
@@ -638,7 +643,7 @@ try {
             $netAnchored = ([Math]::Abs($netBottom - $spot[1]) -le 90) -and ([Math]::Abs($netCx - $spot[0]) -le 300)
         }
     }
-    $netStock = $netStock -and $netAnchored
+    $netStock = ($netStock -or $netPop) -and $netAnchored
     Save-Screen 'netpanel'
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     [ZT]::Click(10, 10); Start-Sleep -Seconds 1
@@ -649,7 +654,22 @@ try {
     $fgVol = [ZT]::ForegroundClass()
     $panVol = Panel-Count
     $shxVol = Shx-Windows
+    $volPopLog = ''
+    $volLogFile = Join-Path $env:TEMP 'zlagdock-tray.log'
+    if (Test-Path -LiteralPath $volLogFile) { $volPopLog = (Get-Content -LiteralPath $volLogFile -Tail 60) -join ' / ' }
+    $volPop = $volPopLog -match 'volume: custom popup'
+    $volTrayGone = Tray-Gone
+    $volAnchored = $false; $volBottom = -1; $volCx = -1
+    if ($spotV -and ($fgVol -match 'WindowsForms')) {
+        $fgVolH = [ZT]::GetForegroundWindow()
+        $volRect = [ZT+R]::new()
+        if ([ZT]::GetWindowRect($fgVolH, [ref]$volRect)) {
+            $volBottom = $volRect.B; $volCx = [int](($volRect.L + $volRect.Ri) / 2)
+            $volAnchored = ([Math]::Abs($volBottom - $spotV[1]) -le 90) -and ([Math]::Abs($volCx - $spotV[0]) -le 300)
+        }
+    }
     $volStock = [bool]$spotV -and ($panVol -eq 0) -and ($fgVol -match 'CoreWindow|ControlCenterWindow' -or $shxVol -match 'CoreWindow|ControlCenterWindow')
+    $volStock = $volStock -or ($volPop -and $volAnchored)
     Save-Screen 'volpanel'
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     [ZT]::Click(10, 10); Start-Sleep -Seconds 1
@@ -672,7 +692,7 @@ try {
         if (-not $hasEndpoint -and $volDelivered) { $volStock = $true; $volReason = 'delivered-to-speaker(no-audio-endpoint)' }
         elseif ([Environment]::OSVersion.Version.Build -ge 22000 -and $islandEmpty) { $volStock = $true; $volReason = 'win11-island-unrealized' }
     }
-    Record 'globeSpeakerStockFlyouts' ($netStock -and $volStock) "netStock=$netStock fgNet=$fgNet panNet=$panNet netAnchored=$netAnchored netBottom=$netBottom netCx=$netCx volStock=$volStock fgVol=$fgVol panVol=$panVol volReason=$volReason hasEndpoint=$hasEndpoint shxNet=[$shxNet] shxVol=[$shxVol] trayLog=[$trayLog]"
+    Record 'globeSpeakerStockFlyouts' ($netStock -and $volStock -and $netTrayGone -and $volTrayGone) "netStock=$netStock fgNet=$fgNet panNet=$panNet netAnchored=$netAnchored netBottom=$netBottom netCx=$netCx volStock=$volStock fgVol=$fgVol panVol=$panVol netPop=$netPop volPop=$volPop volAnchored=$volAnchored volBottom=$volBottom volCx=$volCx netTrayGone=$netTrayGone volTrayGone=$volTrayGone volReason=$volReason hasEndpoint=$hasEndpoint shxNet=[$shxNet] shxVol=[$shxVol] trayLog=[$trayLog]"
 } catch {
     Record 'globeSpeakerStockFlyouts' $false "ERROR: $_"
 }

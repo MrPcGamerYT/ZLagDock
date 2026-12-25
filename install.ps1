@@ -107,9 +107,15 @@ if ($toolArguments) {
         New-Item -ItemType Directory -Path $toolDir -Force | Out-Null
         # A release ships the program ready built; from source it is compiled here.
         $prebuilt = Join-Path $PSScriptRoot 'ZLagDock.exe'
+        # The shipped build's real version, stamped into ZLagDock.exe.
+        # Any install-time rebuild must carry it too: an unstamped hosted
+        # DLL reports 6.0.0 forever, so the updater keeps offering the
+        # version that is already installed as if it were new.
+        $installVersion = ''
+        if (Test-Path -LiteralPath $prebuilt) { $installVersion = [string](Get-Item -LiteralPath $prebuilt).VersionInfo.FileVersion }
         if (Test-Path -LiteralPath $prebuilt) { [void](Copy-WithRetry $prebuilt $tool) }
-        elseif ($Hosted) { & (Join-Path $PSScriptRoot 'build.ps1') -Output $tool -HostedDll $hostDll }
-        else { & (Join-Path $PSScriptRoot 'build.ps1') -Output $tool }
+        elseif ($Hosted) { & (Join-Path $PSScriptRoot 'build.ps1') -Output $tool -Version $installVersion -HostedDll $hostDll }
+        else { & (Join-Path $PSScriptRoot 'build.ps1') -Output $tool -Version $installVersion }
         Copy-Item -LiteralPath (Join-Path $assets 'zlogo.png'), (Join-Path $assets 'folder.ico') -Destination $toolDir -Force
         if ($fxExplorer) {
             foreach ($index in '3', '4') { Set-ThemeValue $shellIcons $index (Join-Path $toolDir 'folder.ico') 'String' }
@@ -142,7 +148,7 @@ if ($toolArguments) {
             $prebuiltLoader = Join-Path $PSScriptRoot 'ZLagDockLoader.exe'
             if (Test-Path -LiteralPath $prebuiltLoader) { [void](Copy-WithRetry $prebuiltLoader $loaderExe) }
             if (-not (Test-Path -LiteralPath $hostDll) -or -not (Test-Path -LiteralPath $loaderExe)) {
-                & (Join-Path $PSScriptRoot 'build.ps1') -Output $tool -HostedDll $hostDll -LoaderExe $loaderExe
+                & (Join-Path $PSScriptRoot 'build.ps1') -Output $tool -Version $installVersion -HostedDll $hostDll -LoaderExe $loaderExe
             }
             Set-ThemeValue $ZLagKey 'Hosted' 1
         }
