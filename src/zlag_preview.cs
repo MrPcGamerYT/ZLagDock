@@ -186,7 +186,7 @@ namespace ZLag
 
         private App FindApp(string key)
         {
-            foreach (App a in dock.AppsSnapshot())
+            foreach (App a in dock.AppsSnapshot)
             {
                 if (AppKey(a) == key) { return a; }
             }
@@ -195,7 +195,7 @@ namespace ZLag
 
         private static string AppKey(App app)
         {
-            return app == null ? null : app.Exe + "|" + app.Args;
+            return app == null ? null : app.Key;
         }
 
         private bool ThumbReady(Control c)
@@ -231,7 +231,7 @@ namespace ZLag
 
         private Item FindItem(App app)
         {
-            foreach (Item item in dock.ItemsSnapshot())
+            foreach (Item item in dock.ItemsSnapshot)
             {
                 if (item.Kind == "app" && item.App == app) { return item; }
             }
@@ -316,7 +316,7 @@ namespace ZLag
         private void ClearThumbs()
         {
             if (thumbHomes == null) { return; }
-            Panel bodyWrap = bodyBox != null ? bodyBox.Parent : null;
+            Panel bodyWrap = bodyBox != null ? bodyBox.Parent as Panel : null;
             foreach (Panel home in thumbHomes)
             {
                 for (int i = home.Controls.Count - 1; i >= 0; i--)
@@ -348,10 +348,10 @@ namespace ZLag
             headerPanel.Height = head;
             Bitmap icon = null;
             try { icon = dock.AppIcon(app); } catch (Exception) { }
-            string title = app.Name;
+            string title = app.Title;
             if (app.Windows.Count == 1)
             {
-                try { title = Native.TitleOf(app.Windows[0]); if (string.IsNullOrEmpty(title)) { title = app.Name; } } catch (Exception) { }
+                try { title = Native.TitleOf(app.Windows[0]); if (string.IsNullOrEmpty(title)) { title = app.Title; } } catch (Exception) { }
             }
             titleLabel.Text = "  " + title;
             titleLabel.Font = new Font("Segoe UI", 9f * (float)dock.ScalePx(100) / 96f, FontStyle.Regular);
@@ -372,7 +372,7 @@ namespace ZLag
                 titleLabel.Padding = new Padding(0);
             }
 
-            Panel bodyWrap = bodyBox.Parent;
+            Panel bodyWrap = bodyBox.Parent as Panel;
             if (app.Windows.Count == 1 && bodyWrap != null)
             {
                 IntPtr win = app.Windows[0];
@@ -433,7 +433,7 @@ namespace ZLag
                     lbl.ForeColor = Color.Gainsboro;
                     lbl.TextAlign = ContentAlignment.MiddleLeft;
                     string t = host.Title;
-                    lbl.Text = string.IsNullOrEmpty(t) ? app.Name : t;
+                    lbl.Text = string.IsNullOrEmpty(t) ? app.Title : t;
                     lbl.Font = new Font("Segoe UI", 9f * (float)dock.ScalePx(100) / 96f, FontStyle.Regular);
                     lbl.MouseClick += ThumbClick;
                     lbl.Tag = win;
