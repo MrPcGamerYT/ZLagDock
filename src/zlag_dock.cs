@@ -134,6 +134,9 @@ namespace ZLag
         [DllImport("ntdll.dll")] private static extern int RtlGetVersion(ref OsVersionInfo version);
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr w, int attribute, out int value, int size);
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr w, int attribute, ref int value, int size);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtr")] public static extern IntPtr SetWindowLongPtr(IntPtr w, int index, IntPtr value);
+        [DllImport("user32.dll")] public static extern IntPtr CallWindowProc(IntPtr proc, IntPtr w, uint message, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern IntPtr DefWindowProc(IntPtr w, uint message, IntPtr wParam, IntPtr lParam);
 
         // Live DWM thumbnails for hover previews (zlag_preview.cs).
         [DllImport("dwmapi.dll")] public static extern int DwmRegisterThumbnail(IntPtr dest, IntPtr source, out IntPtr thumb);
@@ -181,6 +184,8 @@ namespace ZLag
         // in-process, so skip the appbar state change there.
         private static readonly bool inExplorer =
             string.Equals(Process.GetCurrentProcess().ProcessName, "explorer", StringComparison.OrdinalIgnoreCase);
+
+        internal static bool InExplorer { get { return inExplorer; } }
 
         // Explorer's taskbar, never a dock's tray window of the same name: only the
         // real one has a notification area inside it. This also holds for a
@@ -344,6 +349,7 @@ namespace ZLag
             try
             {
                 var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                TraySubclass.Reset();
                 ReleaseHold();
                 SetAutoHide(false);
                 IntPtr w = Window;
@@ -366,6 +372,222 @@ namespace ZLag
                 }
             }
             catch (Exception) { }
+        }
+    }
+
+    // In-process taskbar suppression (hosted mode): subclass the
+    // real Shell_TrayWnd / Shell_SecondaryTrayWnd windows and clamp
+    // every WM_WINDOWPOSCHANGING rect to the park sliver inside
+    // Explorer's own message handling. The stock bar can therefore
+    // never reach the screen -- no polling watcher, no re-park race,
+    // no flash frame -- while the parked rect (the same 2px sliver
+    // Taskbar.ParkBelow uses) keeps Explorer's work-area accounting
+    // and tray-button realization exactly as before. Standalone
+    // mode cannot subclass another process's window and keeps the
+    // park + watcher + WinEventHook machinery; any failure here
+    // falls back to that machinery untouched.
+    internal static class TraySubclass
+    {
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+        private sealed class Entry
+        {
+            public IntPtr Hwnd;
+            public IntPtr Original;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WindowPos
+        {
+            public IntPtr Hwnd;
+            public IntPtr InsertAfter;
+            public int X, Y, Cx, Cy;
+            public uint Flags;
+        }
+
+        private const int GwlpWndProc = -4;
+        private const uint WmWindowPosChanging = 0x0046;
+        private const uint WmWindowPosChanged = 0x0047;
+        private const uint SwpNoSize = 0x0001;
+        private const uint SwpNoMove = 0x0002;
+        private const uint SwpHideWindow = 0x0080;
+
+        private static readonly object gate = new object();
+        private static readonly List<Entry> entries = new List<Entry>();
+        private static WndProcDelegate proc;    // rooted while installed
+        private static Rectangle[] otherBounds = new Rectangle[0];
+        private static bool primaryActive;      // primary bar subclassed (last Ensure)
+
+        // True while the primary taskbar is subclassed: the watcher
+        // thread's show/hide race is unnecessary then.
+        internal static bool Active
+        {
+            get { lock (gate) { return primaryActive; } }
+        }
+
+        private static bool ParkStripBlocked(Rectangle parkRect)
+        {
+            foreach (Rectangle b in otherBounds)
+            {
+                if (b.IntersectsWith(parkRect)) { return true; }
+            }
+            return false;
+        }
+
+        private static void RefreshBounds()
+        {
+            try
+            {
+                List<Rectangle> others = new List<Rectangle>();
+                foreach (System.Windows.Forms.Screen s in System.Windows.Forms.Screen.AllScreens)
+                {
+                    if (!s.Primary) { others.Add(s.Bounds); }
+                }
+                lock (gate) { otherBounds = others.ToArray(); }
+            }
+            catch (Exception) { }
+        }
+
+        private static IntPtr SetProc(IntPtr hWnd)
+        {
+            IntPtr p = Marshal.GetFunctionPointerForDelegate(proc);
+            if (IntPtr.Size == 8) { return Native.SetWindowLongPtr(hWnd, GwlpWndProc, p); }
+            return new IntPtr(Native.SetWindowLong(hWnd, GwlpWndProc, unchecked((int)p.ToInt64())));
+        }
+
+        private static bool HasEntry(IntPtr hWnd)
+        {
+            foreach (Entry e in entries) { if (e.Hwnd == hWnd) { return true; } }
+            return false;
+        }
+
+        // Subclass every real taskbar window not already subclassed.
+        // Idempotent; the hosted 500 ms timer calls it so a bar
+        // recreated by Explorer (shell restart, display change) is
+        // picked up within half a second. True when the primary
+        // bar is subclassed.
+        internal static bool Ensure()
+        {
+            try
+            {
+                if (!Taskbar.InExplorer) { return false; }
+                RefreshBounds();
+                IntPtr primary = Taskbar.Window;
+                List<IntPtr> bars = new List<IntPtr>();
+                if (primary != IntPtr.Zero) { bars.Add(primary); }
+                IntPtr s = IntPtr.Zero;
+                while ((s = Native.FindWindowEx(IntPtr.Zero, s, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+                {
+                    Native.Rect r;
+                    if (Native.GetWindowRect(s, out r) && r.Right > r.Left && r.Bottom > r.Top) { bars.Add(s); }
+                }
+                bool ok = false;
+                lock (gate)
+                {
+                    if (proc == null) { proc = Proc; }
+                    for (int i = entries.Count - 1; i >= 0; i--)
+                    {
+                        if (!Native.IsWindow(entries[i].Hwnd)) { entries.RemoveAt(i); }
+                    }
+                    foreach (IntPtr h in bars)
+                    {
+                        if (!HasEntry(h))
+                        {
+                            IntPtr orig = SetProc(h);
+                            if (orig != IntPtr.Zero) { entries.Add(new Entry { Hwnd = h, Original = orig }); }
+                        }
+                    }
+                    ok = primary != IntPtr.Zero && HasEntry(primary);
+                    primaryActive = ok;
+                }
+                return ok;
+            }
+            catch (Exception) { return false; }
+        }
+
+        // Put Explorer's original window procedures back. Called
+        // at the top of the genuine restore, before the bars are
+        // put back on screen, so the clamp can never fight it.
+        internal static void Reset()
+        {
+            lock (gate)
+            {
+                foreach (Entry e in entries)
+                {
+                    try
+                    {
+                        if (Native.IsWindow(e.Hwnd))
+                        {
+                            if (IntPtr.Size == 8) { Native.SetWindowLongPtr(e.Hwnd, GwlpWndProc, e.Original); }
+                            else { Native.SetWindowLong(e.Hwnd, GwlpWndProc, unchecked((int)e.Original.ToInt64())); }
+                        }
+                    }
+                    catch (Exception) { }
+                }
+                entries.Clear();
+                primaryActive = false;
+                proc = null;
+            }
+        }
+
+        private static IntPtr OriginalFor(IntPtr hWnd)
+        {
+            lock (gate)
+            {
+                foreach (Entry e in entries) { if (e.Hwnd == hWnd) { return e.Original; } }
+            }
+            return IntPtr.Zero;
+        }
+
+        private static IntPtr Proc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+        {
+            IntPtr orig = OriginalFor(hWnd);
+            try
+            {
+                if (msg == WmWindowPosChanging) { ClampChanging(hWnd, lParam); }
+                else if (msg == WmWindowPosChanged) { ParkIfOnScreen(hWnd); }
+            }
+            catch (Exception) { }
+            if (orig == IntPtr.Zero) { return Native.DefWindowProc(hWnd, msg, wParam, lParam); }
+            return Native.CallWindowProc(orig, hWnd, msg, wParam, lParam);
+        }
+
+        private static void ParkIfOnScreen(IntPtr hWnd)
+        {
+            Native.Rect r;
+            if (!Native.GetWindowRect(hWnd, out r)) { return; }
+            int parkY = System.Windows.Forms.Screen.PrimaryScreen.Bounds.Bottom - 2;
+            if (r.Top < parkY)
+            {
+                Native.SetWindowPos(hWnd, new IntPtr(-1), r.Left, parkY, 0, 0, 0x11u);
+            }
+        }
+
+        private static void ClampChanging(IntPtr hWnd, IntPtr lParam)
+        {
+            if (lParam == IntPtr.Zero) { return; }
+            WindowPos wp = (WindowPos)Marshal.PtrToStructure(lParam, typeof(WindowPos));
+            if ((wp.Flags & SwpNoMove) != 0) { return; }
+            int parkY = System.Windows.Forms.Screen.PrimaryScreen.Bounds.Bottom - 2;
+            if (wp.Y >= parkY) { return; }
+            int h = wp.Cy;
+            if ((wp.Flags & SwpNoSize) != 0 || h <= 0)
+            {
+                Native.Rect r;
+                h = Native.GetWindowRect(hWnd, out r) && r.Bottom > r.Top ? r.Bottom - r.Top : 48;
+            }
+            Rectangle parkRect = new Rectangle(wp.X, parkY, wp.Cx > 0 ? wp.Cx : 1, h);
+            if (ParkStripBlocked(parkRect))
+            {
+                // Another monitor owns the park strip (ParkBelow
+                // refuses too): hide in place instead of moving.
+                wp.Flags |= SwpHideWindow;
+                Marshal.StructureToPtr(wp, lParam, false);
+                return;
+            }
+            wp.Y = parkY;
+            Marshal.StructureToPtr(wp, lParam, false);
         }
     }
 
@@ -675,7 +897,12 @@ namespace ZLag
             string logoPath = System.IO.Path.Combine(Application.StartupPath, "zlogo.png");
             if (File.Exists(logoPath)) { logo = new Bitmap(logoPath); }
             LoadPins();
-            InstallTrayShowHook();
+            // Hosted mode subclasses the real taskbar in-process
+            // and clamps every move synchronously -- no re-park
+            // race left. The WinEventHook re-park stays for
+            // standalone mode (and as fallback if subclassing
+            // ever failed).
+            if (!TraySubclass.Ensure()) { InstallTrayShowHook(); }
             zoomTimer.Interval = 16;
             zoomTimer.Tick += ZoomTick;
             previews = new PreviewController(this);
