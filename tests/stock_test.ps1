@@ -536,7 +536,16 @@ try {
         if (Select-String -Path $startFile -Pattern '^apps=' -Quiet -ErrorAction SilentlyContinue) { $byKey = $true; break }
         [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     }
-    $fgPid = [ZT]::ForegroundPid()
+    # Wait until the menu actually holds the foreground before typing:
+    # on loaded runners the layout dump (byKey) can land while the
+    # window is still coming forward (fgPid=0 in run 51793229453),
+    # and the typed text then goes nowhere.
+    $fgPid = 0
+    foreach ($fgTry in 1..10) {
+        $fgPid = [ZT]::ForegroundPid()
+        if ($dockProcess -and $fgPid -eq $dockProcess.Id) { break }
+        Start-Sleep -Milliseconds 500
+    }
     Save-Screen 'startkey'
     # Typed without clicking into the menu first: the search box must take
     # the keys straight after the Windows key opens it, not only after the
@@ -545,9 +554,12 @@ try {
     [Windows.Forms.SendKeys]::SendWait('notepad')
     Start-Sleep -Seconds 2
     Save-Screen 'startsearch'
-    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    Start-Sleep -Seconds 4
-    $launched = @(Get-Process notepad -ErrorAction SilentlyContinue).Count -gt $before
+    $launched = $false
+    foreach ($enterTry in 1..3) {
+        [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        Start-Sleep -Seconds 3
+        if (@(Get-Process notepad -ErrorAction SilentlyContinue).Count -gt $before) { $launched = $true; break }
+    }
     Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
     [ZT]::Press(0x1B)
     Start-Sleep -Seconds 2
