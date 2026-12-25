@@ -305,6 +305,16 @@ try {
     $trayHidden = (Tray-Gone)
     Record 'hostedTaskbarHidden' $trayHidden "trayVisible=$(-not $trayHidden)"
 
+    # The sign-in loader is one-shot: it must have exited by now,
+    # leaving the dock running only inside explorer.exe (no
+    # separate ZLagDockLoader process in Task Manager).
+    $loaderGone = $false
+    foreach ($i in 1..10) {
+        if (-not (Get-Process ZLagDockLoader -ErrorAction SilentlyContinue)) { $loaderGone = $true; break }
+        Start-Sleep -Seconds 1
+    }
+    Record 'hostedNoLoaderProcess' $loaderGone "loaderStillRunning=$(-not $loaderGone)"
+
     # Globe: our own network panel, anchored above the dock icon.
     [ZT]::Press(0x1B); Start-Sleep -Seconds 1
     $spot = Get-Spot 'net'
@@ -550,9 +560,13 @@ try {
         Record 'hostedWinRStillWorks' ($runDialog -ne [IntPtr]::Zero) "foreground=$([ZT]::ForegroundClass())"
     } catch { Record 'hostedWinRStillWorks' $false "ERROR: $_" }
 
-    # Explorer restart: the dock must come back in the new shell --
-    # via the shell service object where honored, else the loader
-    # watchdog re-injects. The hidden taskbar must stay hidden.
+    # Explorer restart: the dock must come back in the new shell.
+    # The sign-in task is a one-shot loader (no resident watcher):
+    # running it here stands in for the next sign-in on shells
+    # that ignore the shell service object; where the SSO is
+    # honored the shell recreates the dock itself and the loader
+    # is a no-op. Either way no loader process may linger, and
+    # the hidden taskbar must stay hidden.
     try {
         $oldList = @(Get-Process explorer -ErrorAction SilentlyContinue)
         $oldPid = if ($oldList.Count -gt 0) { $oldList[0].Id } else { 0 }
@@ -565,6 +579,10 @@ try {
             if ($exList.Count -eq 0) { Start-Process explorer.exe -ErrorAction SilentlyContinue }
         }
         foreach ($candidate in $layoutCandidates) { if (Test-Path -LiteralPath $candidate) { Set-Content -LiteralPath $candidate '' } }
+        # Stand in for sign-in: run the one-shot loader task so it
+        # injects into the new Explorer (a no-op where the shell
+        # service object already recreated the dock).
+        Start-Process schtasks.exe -ArgumentList '/run /tn "Z-LAG Dock"' -Wait -WindowStyle Hidden -ErrorAction SilentlyContinue
         $back = $false
         foreach ($i in 1..25) {
             if (Get-Spot 'net') { $back = $true; break }
@@ -572,8 +590,13 @@ try {
         }
         Start-Sleep -Seconds 3
         $trayHidden2 = (Tray-Gone)
+        $loaderGone2 = $false
+        foreach ($i in 1..10) {
+            if (-not (Get-Process ZLagDockLoader -ErrorAction SilentlyContinue)) { $loaderGone2 = $true; break }
+            Start-Sleep -Seconds 1
+        }
         Save-Screen 'hosted-after-restart'
-        Record 'hostedExplorerRestart' ($back -and $trayHidden2) "oldPid=$oldPid newPid=$newPid dockBack=$back trayHidden=$trayHidden2"
+        Record 'hostedExplorerRestart' ($back -and $trayHidden2 -and $loaderGone2) "oldPid=$oldPid newPid=$newPid dockBack=$back trayHidden=$trayHidden2 loaderGone=$loaderGone2"
     } catch { Record 'hostedExplorerRestart' $false "ERROR: $_" }
 
 } catch {

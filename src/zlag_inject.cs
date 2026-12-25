@@ -6,9 +6,12 @@
 // directly (no CLRCreateInstance: that returns E_NOINTERFACE when a
 // CLR is already loaded in the target, which Explorer may have).
 // RunHost spins the dock up on its own
-// STA thread inside Explorer; this loader exits immediately after.
-// The scheduled task runs it at every sign-in (Explorer restart
-// therefore needs a sign-out/in, like most shell replacements).
+// STA thread inside Explorer. This loader then exits: it is a
+// one-shot started by the sign-in scheduled task, so after
+// sign-in the only ZLagDock code running is the dock inside
+// explorer.exe -- no resident helper process. An Explorer
+// restart mid-session is answered by re-running that task
+// (or simply the next sign-in).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -369,16 +372,16 @@ internal static class Injector
 
     private static int Main(string[] args)
     {
-        bool watch = args.Length > 0 && args[0] == "--watch";
-        string dllPath = watch
-            ? (args.Length > 1 ? args[1] : DefaultDllPath())
-            : (args.Length > 0 ? args[0] : DefaultDllPath());
-        Log("loader start" + (watch ? " (watch)" : "") + " dll=" + dllPath);
-        if (watch)
+        // One-shot loader: inject once, confirm, exit. A legacy
+        // "--watch" argument (an older scheduled task) is simply
+        // ignored; the DLL path is the first non-flag argument.
+        string dllPath = null;
+        foreach (string arg in args)
         {
-            WatchLoop(dllPath);
-            return 0;
+            if (arg != "--watch") { dllPath = arg; break; }
         }
+        if (string.IsNullOrEmpty(dllPath)) { dllPath = DefaultDllPath(); }
+        Log("loader start dll=" + dllPath);
         try
         {
             Process explorer = null;
@@ -389,7 +392,27 @@ internal static class Injector
                 else { Thread.Sleep(1000); }
             }
             if (explorer == null) { Log("no explorer process"); return 2; }
-            return InjectOnce(dllPath, explorer);
+            using (explorer)
+            {
+                // At sign-in Explorer may still be settling;
+                // retry a failed injection before giving up.
+                int rc = 1;
+                for (int attempt = 0; attempt < 3 && rc != 0; attempt++)
+                {
+                    if (attempt > 0) { Thread.Sleep(2000); }
+                    rc = InjectOnce(dllPath, explorer);
+                }
+                if (rc != 0) { return rc; }
+                // Confirm the module is really inside Explorer
+                // before exiting, so this process never leaves
+                // before the dock is up.
+                for (int i = 0; i < 40 && RemoteModuleBase(explorer, "ZLagDockHost.dll") == IntPtr.Zero; i++)
+                {
+                    Thread.Sleep(250);
+                }
+                Log("loader done; dock inside explorer pid " + explorer.Id);
+                return 0;
+            }
         }
         catch (Exception e) { Log("ERR " + e); return 1; }
     }
@@ -397,69 +420,6 @@ internal static class Injector
     private static string DefaultDllPath()
     {
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Z LAG\\Dock\\ZLagDockHost.dll");
-    }
-
-    // Loader loop. First a grace check: on shells that honor our
-    // shell service object registration (Windows 10), Explorer has
-    // already loaded the dock itself during startup -- then exit
-    // for good, leaving zero resident helper processes. On shells
-    // that ignore SSOs (Windows 11), inject and keep watching so
-    // an Explorer restart (crash, shell refresh) brings the dock
-    // back within a second or two instead of leaving the stock
-    // taskbar up until the next sign-in.
-    private static void WatchLoop(string dllPath)
-    {
-        try
-        {
-            Process first = null;
-            for (int i = 0; i < 30 && first == null; i++)
-            {
-                Process[] found = Process.GetProcessesByName("explorer");
-                if (found.Length > 0) { first = found[0]; }
-                else { Thread.Sleep(1000); }
-            }
-            if (first != null)
-            {
-                using (first)
-                {
-                    Thread.Sleep(5000);
-                    try
-                    {
-                        if (RemoteModuleBase(first, "ZLagDockHost.dll") != IntPtr.Zero)
-                        {
-                            Log("watch: dock already loaded by Explorer (shell service object); loader exiting");
-                            return;
-                        }
-                    }
-                    catch (Exception) { }
-                }
-            }
-        }
-        catch (Exception e) { Log("watch grace err " + e.Message); }
-        int injectedPid = -1;
-        while (true)
-        {
-            try
-            {
-                Process target = null;
-                foreach (Process p in Process.GetProcessesByName("explorer"))
-                {
-                    if (target == null && p.Id != injectedPid) { target = p; }
-                    else { p.Dispose(); }
-                }
-                if (target == null) { Thread.Sleep(1000); continue; }
-                Log("watch: injecting into explorer pid " + target.Id);
-                int rc = InjectOnce(dllPath, target);
-                if (rc == 0) { injectedPid = target.Id; }
-                else { Thread.Sleep(2000); }
-                target.Dispose();
-            }
-            catch (Exception e)
-            {
-                Log("watch err " + e.Message);
-                Thread.Sleep(2000);
-            }
-        }
     }
 
     private static int InjectOnce(string dllPath, Process explorer)
