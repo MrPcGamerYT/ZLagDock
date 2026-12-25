@@ -1009,6 +1009,14 @@ try {
     }
     $nestedLaunched = $false
     foreach ($tryLaunch in 1..5) {
+        # The menu re-lays-out while the search settles; re-read the
+        # row position before every attempt (stale coordinates from
+        # the first layout dump were clicked repeatedly in run
+        # 51782971531: shown=True but the clicks never launched).
+        foreach ($line in Get-Content $startFile -ErrorAction SilentlyContinue) {
+            $parts = $line -split '\|'
+            if ($parts.Count -ge 4 -and $parts[3] -eq 'ZLagTestNested') { $nestedRow = @([int]$parts[1], [int]$parts[2]); break }
+        }
         if ($nestedRow) { [ZT]::Click($nestedRow[0], $nestedRow[1]) } else { [Windows.Forms.SendKeys]::SendWait('{ENTER}') }
         Start-Sleep -Seconds 3
         if (Get-Process notepad -ErrorAction SilentlyContinue) { $nestedLaunched = $true; break }
