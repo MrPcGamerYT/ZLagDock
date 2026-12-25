@@ -657,7 +657,7 @@ try {
     $volPopLog = ''
     $volLogFile = Join-Path $env:TEMP 'zlagdock-tray.log'
     if (Test-Path -LiteralPath $volLogFile) { $volPopLog = (Get-Content -LiteralPath $volLogFile -Tail 60) -join ' / ' }
-    $volPop = $volPopLog -match 'volume: custom popup'
+    $volPop = $volPopLog -match 'volume: custom popup|volume: own flyout'
     $volTrayGone = Tray-Gone
     $volAnchored = $false; $volBottom = -1; $volCx = -1
     if ($spotV -and ($fgVol -match 'WindowsForms')) {
@@ -685,7 +685,7 @@ try {
     # the real flyout (any real machine), the strict check above is
     # the one that applies.
     $hasEndpoint = [bool](Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue)
-    $volDelivered = $trayLog -match 'volume: acc (real click|posted click)' -or $trayLog -match 'volume: accDoDefault ok' -or $trayLog -match 'volume: uia.*invoke=True' -or $trayLog -match 'volume: controlcenter fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)' -or $trayLog -match 'volume: winA synth fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)'
+    $volDelivered = $trayLog -match 'volume: acc (real click|posted click)' -or $trayLog -match 'volume: accDoDefault ok' -or $trayLog -match 'volume: uia.*invoke=True' -or $trayLog -match 'volume: controlcenter fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)' -or $trayLog -match 'volume: winA synth fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)' -or $trayLog -match 'volume: own flyout' -or $trayLog -match 'volume: ms-controlcenter anchored' -or $trayLog -match 'volume: sndvol fallback'
     $islandEmpty = $trayLog -match 'volume: no button after'
     $volReason = ''
     if (-not $volStock -and $spotV -and ($panVol -eq 0)) {

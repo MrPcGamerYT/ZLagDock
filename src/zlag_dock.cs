@@ -138,6 +138,7 @@ namespace ZLag
         [DllImport("user32.dll")] public static extern IntPtr CallWindowProc(IntPtr proc, IntPtr w, uint message, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] public static extern IntPtr DefWindowProc(IntPtr w, uint message, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr hook);
+        [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
         [DllImport("user32.dll", SetLastError = true)] public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref Point pptDst, ref Sz psize, IntPtr hdcSrc, ref Sz pptSrc, int crKey, ref Blend pblend, int dwFlags);
 
         [StructLayout(LayoutKind.Sequential)]
@@ -1829,6 +1830,7 @@ namespace ZLag
         {
             zoomTimer.Stop();
             if (previews != null) { previews.Dispose(); previews = null; }
+            if (volumeFlyout != null) { try { volumeFlyout.Dispose(); } catch (Exception) { } volumeFlyout = null; }
             if (uninstalling) { Taskbar.RestoreOnScreen(); }
             if (host != null) { host.Dispose(); host = null; }
             if (notifications != null) { notifications.Dispose(); notifications = null; }
@@ -1843,6 +1845,7 @@ namespace ZLag
             try { edge.Stop(); } catch (Exception) { }
             try { zoomTimer.Stop(); } catch (Exception) { }
             if (previews != null) { previews.Dispose(); previews = null; }
+            if (volumeFlyout != null) { try { volumeFlyout.Dispose(); } catch (Exception) { } volumeFlyout = null; }
             try { Hide(); } catch (Exception) { }
             try { tip.Dispose(); } catch (Exception) { }
             try { Dispose(); } catch (Exception) { }
@@ -1890,7 +1893,7 @@ namespace ZLag
         // Something of ours is open, or the pointer is at the dock's place.
         private bool Wanted()
         {
-            if (menuOpen || (start != null && start.Visible) || (notifications != null && notifications.PanelOpen)) { return true; }
+            if (menuOpen || (start != null && start.Visible) || (notifications != null && notifications.PanelOpen) || (volumeFlyout != null && volumeFlyout.Visible)) { return true; }
             Rectangle screen = Screen.PrimaryScreen.Bounds;
             Point pointer = Cursor.Position;
             if (Math.Abs(pointer.X - (screen.Left + screen.Width / 2)) > dockWidth / 2 + S(60)) { return false; }
@@ -1950,11 +1953,12 @@ namespace ZLag
             if (winKey != null && notifications != null) { winKey.PanelShown = notifications.PanelOpen; }
             if (DateTime.Now >= holdTaskbarUntil) { Taskbar.Hide(); }
             covered = false;
-            if (FullScreenApp()) { SetHidden(true); return; }
+            if (FullScreenApp()) { SetHidden(true); if (volumeFlyout != null && volumeFlyout.Visible) { volumeFlyout.CloseFlyout(); } return; }
             // No screen space is reserved: a maximized app gets the whole screen and
             // the dock waits below it until the pointer reaches the bottom edge.
             covered = (alwaysHide || MaximizedApp()) && !Wanted();
             SetHidden(covered);
+            if (hidden && volumeFlyout != null && volumeFlyout.Visible) { volumeFlyout.CloseFlyout(); }
             if (covered) { return; }
             RaiseDock();
             if (IsHandleCreated)
@@ -2510,6 +2514,61 @@ namespace ZLag
             return found;
         }
 
+        // Patient anchor poll for the volume protocol path:
+        // Quick Settings can cold-start far slower than the
+        // ~400 ms the brief anchor allows, and giving up early
+        // there used to drop the press into the bar-show
+        // cascade. Poll the full window; break the instant
+        // the flyout shows.
+        private bool AnchorFlyoutWithin(int ms)
+        {
+            int steps = Math.Max(1, ms / 4);
+            for (int i = 0; i < steps; i++)
+            {
+                IntPtr fh = Native.GetForegroundWindow();
+                if (IsFlyoutClass(Native.ClassOf(fh))) { flyoutHwnd = fh; RepositionFlyout(fh); return true; }
+                fh = FindFlyout();
+                if (fh != IntPtr.Zero) { flyoutHwnd = fh; RepositionFlyout(fh); return true; }
+                Thread.Sleep(4);
+            }
+            return false;
+        }
+
+        private VolumeFlyout volumeFlyout;
+
+        // Our own volume surface: Windows 10 has no protocol for
+        // the stock flyout, and on Windows 11 a Quick Settings
+        // that never appears must not fall back to showing the
+        // parked stock bar. Pressing the speaker while the
+        // flyout is open (or just closed by the click itself)
+        // toggles it shut instead of reopening it.
+        private void ShowVolumeFlyout(Item item)
+        {
+            if (volumeFlyout != null)
+            {
+                if (volumeFlyout.Visible) { volumeFlyout.CloseFlyout(); return; }
+                if (Environment.TickCount - volumeFlyout.LastCloseTick < 700) { return; }
+            }
+            try
+            {
+                if (volumeFlyout == null) { volumeFlyout = new VolumeFlyout(this); }
+                if (volumeFlyout.ShowAt(ScreenRectOf(item)))
+                {
+                    try { TrayHost.LogTray("volume: own flyout"); } catch (Exception) { }
+                    return;
+                }
+            }
+            catch (Exception) { }
+            // Last resort: the stock mixer window still never shows the bar.
+            try { Process.Start("sndvol.exe"); TrayHost.LogTray("volume: sndvol fallback"); } catch (Exception) { }
+        }
+
+        private void AfterVolumeFlyoutClosed()
+        {
+            signature = "";
+            try { Draw(); } catch (Exception) { }
+        }
+
         private void AnchorFlyoutBriefly()
         {
             // Poll for the flyout, but do not sit on the UI thread
@@ -2517,9 +2576,10 @@ namespace ZLag
             // endpoint, unregistered protocol): once the foreground
             // has been completely stable for ~400 ms and no flyout
             // window exists, give up -- the edge watcher still
-            // anchors the flyout if it shows up later, and the
-            // volume path re-checks FindFlyout before its Win+A
-            // fallback so a slow flyout is never toggled shut.
+            // anchors the flyout if it shows up later. (The
+            // volume protocol path uses the patient
+            // AnchorFlyoutWithin instead, and never falls back
+            // to the bar-show cascade.)
             IntPtr lastFg = Native.GetForegroundWindow();
             int stable = 0;
             for (int i = 0; i < 300; i++)
@@ -2531,6 +2591,497 @@ namespace ZLag
                 if (fgNow == lastFg) { stable++; if (stable >= 100) { return; } }
                 else { lastFg = fgNow; stable = 0; }
                 Thread.Sleep(4);
+            }
+        }
+
+        // Our own volume surface: a small CoreAudio flyout above
+        // the speaker icon. Windows 10 has no protocol for the
+        // stock flyout, and on Windows 11 a Quick Settings that
+        // never appears must not fall back to showing the parked
+        // stock bar -- either way the press opens this instantly,
+        // with no bar show and no cursor movement. Drag the
+        // slider, click the speaker to mute; Esc or a click
+        // elsewhere closes it.
+        private sealed class VolumeFlyout : Form
+        {
+            private const float VW = 320f;
+            private const float VH = 96f;
+            private const float VM = 10f;
+
+            private readonly Dock dock;
+            private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+            private IAudioEndpointVolume endpoint;
+            private string deviceName = "Volume";
+            private float level;
+            private bool muted;
+            private bool dragging;
+            private bool escDown;
+            private bool lmbDown;
+            private int lastInteract;
+            private int lastCloseTick = -100000;
+            private RectangleF panelRect, iconRect, nameRect, trackRect, pctRect;
+            private float knobR;
+
+            internal int LastCloseTick { get { return lastCloseTick; } }
+
+            [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+            private class MMDeviceEnumeratorComObject { }
+
+            [ComImport, Guid("A95664D2-9614-4F35-A746-550BD0BAAA38"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+            private interface IMMDeviceEnumerator
+            {
+                [PreserveSig] int EnumAudioEndpoints(int dataFlow, int stateMask, IntPtr devices);
+                [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
+                [PreserveSig] int GetDevice(string id, out IMMDevice device);
+                [PreserveSig] int RegisterEndpointNotificationCallback(IntPtr client);
+                [PreserveSig] int UnregisterEndpointNotificationCallback(IntPtr client);
+            }
+
+            [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807B0F8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+            private interface IMMDevice
+            {
+                [PreserveSig] int Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
+                [PreserveSig] int OpenPropertyStore(int access, out IntPtr store);
+            }
+
+            [ComImport, Guid("5CDF2C82-841E-4546-9722-0CE8F7A74E34"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+            private interface IAudioEndpointVolume
+            {
+                [PreserveSig] int RegisterControlChangeNotify(IntPtr notify);
+                [PreserveSig] int UnregisterControlChangeNotify(IntPtr notify);
+                [PreserveSig] int GetChannelCount(out uint count);
+                [PreserveSig] int SetMasterVolumeLevel(float levelDB, ref Guid eventContext);
+                [PreserveSig] int SetMasterVolumeLevelScalar(float level, ref Guid eventContext);
+                [PreserveSig] int GetMasterVolumeLevel(out float levelDB);
+                [PreserveSig] int GetMasterVolumeLevelScalar(out float level);
+                [PreserveSig] int SetChannelVolumeLevel(uint channel, float levelDB, ref Guid eventContext);
+                [PreserveSig] int SetChannelVolumeLevelScalar(uint channel, float level, ref Guid eventContext);
+                [PreserveSig] int GetChannelVolumeLevel(uint channel, out float levelDB);
+                [PreserveSig] int GetChannelVolumeLevelScalar(uint channel, out float level);
+                [PreserveSig] int SetMute(int mute, ref Guid eventContext);
+                [PreserveSig] int GetMute(out int mute);
+            }
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct PropertyKey { public Guid fmtid; public uint pid; }
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct PropVariant
+            {
+                public ushort vt;
+                public ushort wReserved1;
+                public ushort wReserved2;
+                public ushort wReserved3;
+                public IntPtr p;
+            }
+
+            [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDB166199B8F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+            private interface IPropertyStore
+            {
+                [PreserveSig] int GetValue(ref PropertyKey key, out PropVariant value);
+                [PreserveSig] int SetValue(ref PropertyKey key, ref PropVariant value);
+                [PreserveSig] int Commit();
+            }
+
+            [DllImport("ole32.dll")]
+            private static extern int PropVariantClear(ref PropVariant variant);
+
+            public VolumeFlyout(Dock dock)
+            {
+                this.dock = dock;
+                FormBorderStyle = FormBorderStyle.None;
+                ShowInTaskbar = false;
+                TopMost = true;
+                StartPosition = FormStartPosition.Manual;
+                BackColor = Color.FromArgb(30, 21, 52);
+                timer.Interval = 50;
+                timer.Tick += TimerTick;
+                MouseDown += FlyoutMouseDown;
+                MouseMove += FlyoutMouseMove;
+                MouseUp += FlyoutMouseUp;
+            }
+
+            protected override bool ShowWithoutActivation { get { return true; } }
+
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    CreateParams p = base.CreateParams;
+                    p.ExStyle |= 0x00080000 | 0x08000000 | 0x00000080;
+                    return p;
+                }
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                try { timer.Stop(); timer.Dispose(); } catch (Exception) { }
+                ReleaseEndpoint();
+                base.Dispose(disposing);
+            }
+
+            private void ReleaseEndpoint()
+            {
+                if (endpoint != null)
+                {
+                    try { Marshal.ReleaseComObject(endpoint); } catch (Exception) { }
+                    endpoint = null;
+                }
+            }
+
+            private bool InitAudio()
+            {
+                ReleaseEndpoint();
+                deviceName = "Volume";
+                try
+                {
+                    object enumObj = Activator.CreateInstance(typeof(MMDeviceEnumeratorComObject));
+                    IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)enumObj;
+                    IMMDevice device = null;
+                    int hr = enumerator.GetDefaultAudioEndpoint(0, 1, out device);
+                    if (hr != 0 || device == null) { Marshal.ReleaseComObject(enumObj); return false; }
+                    Guid iid = new Guid("5CDF2C82-841E-4546-9722-0CE8F7A74E34");
+                    object iface = null;
+                    hr = device.Activate(ref iid, 1, IntPtr.Zero, out iface);
+                    if (hr != 0 || iface == null)
+                    {
+                        Marshal.ReleaseComObject(device);
+                        Marshal.ReleaseComObject(enumObj);
+                        return false;
+                    }
+                    endpoint = (IAudioEndpointVolume)iface;
+                    try
+                    {
+                        string nm = FriendlyName(device);
+                        if (!string.IsNullOrEmpty(nm)) { deviceName = nm; }
+                    }
+                    catch (Exception) { }
+                    Marshal.ReleaseComObject(device);
+                    Marshal.ReleaseComObject(enumObj);
+                    return true;
+                }
+                catch (Exception) { return false; }
+            }
+
+            private static string FriendlyName(IMMDevice device)
+            {
+                IntPtr storePtr = IntPtr.Zero;
+                if (device.OpenPropertyStore(0, out storePtr) != 0 || storePtr == IntPtr.Zero) { return null; }
+                IPropertyStore store = null;
+                string name = null;
+                try
+                {
+                    store = (IPropertyStore)Marshal.GetTypedObjectForIUnknown(storePtr, typeof(IPropertyStore));
+                    PropertyKey key = new PropertyKey();
+                    key.fmtid = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0");
+                    key.pid = 14;
+                    PropVariant pv = new PropVariant();
+                    if (store.GetValue(ref key, out pv) == 0 && pv.vt == 31 && pv.p != IntPtr.Zero)
+                    {
+                        name = Marshal.PtrToStringUni(pv.p);
+                        PropVariantClear(ref pv);
+                    }
+                }
+                catch (Exception) { }
+                try { if (store != null) { Marshal.ReleaseComObject(store); } } catch (Exception) { }
+                try { Marshal.Release(storePtr); } catch (Exception) { }
+                return name;
+            }
+
+            private void RefreshState()
+            {
+                try
+                {
+                    if (endpoint != null)
+                    {
+                        float l;
+                        if (endpoint.GetMasterVolumeLevelScalar(out l) == 0) { level = Math.Max(0f, Math.Min(1f, l)); }
+                        int m;
+                        muted = endpoint.GetMute(out m) == 0 && m != 0;
+                    }
+                }
+                catch (Exception) { }
+            }
+
+            internal bool ShowAt(Rectangle anchor)
+            {
+                if (!InitAudio()) { return false; }
+                RefreshState();
+                float k = dock.UiScale > 0f ? dock.UiScale : 1f;
+                int w = Math.Max(1, (int)Math.Round(VW * k));
+                int h = Math.Max(1, (int)Math.Round(VH * k));
+                Layout(k, w, h);
+                Rectangle mon;
+                try { mon = Screen.FromPoint(new Point(anchor.X + anchor.Width / 2, anchor.Y)).Bounds; }
+                catch (Exception) { mon = Screen.PrimaryScreen.Bounds; }
+                int x = anchor.X + anchor.Width / 2 - w / 2;
+                int y = anchor.Y - h - (int)Math.Round(8f * k);
+                x = Math.Max(mon.Left, Math.Min(x, Math.Max(mon.Left, mon.Right - w)));
+                y = Math.Max(mon.Top, Math.Min(y, Math.Max(mon.Top, mon.Bottom - h)));
+                Size = new Size(w, h);
+                Location = new Point(x, y);
+                lastInteract = Environment.TickCount;
+                dragging = false;
+                escDown = false;
+                lmbDown = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0;
+                if (!Visible) { Show(); }
+                Render();
+                timer.Start();
+                return true;
+            }
+
+            private void Layout(float k, int w, int h)
+            {
+                float m = VM * k;
+                panelRect = new RectangleF(m, m, w - 2f * m, h - 2f * m);
+                float ix = panelRect.X + 14f * k;
+                float iy = panelRect.Y + 10f * k;
+                float iw = 44f * k;
+                float ih = panelRect.Height - 20f * k;
+                iconRect = new RectangleF(ix, iy, iw, ih);
+                float textX = ix + iw + 8f * k;
+                nameRect = new RectangleF(textX, panelRect.Y + 10f * k, Math.Max(10f, panelRect.Right - textX - 12f * k), 18f * k);
+                float trackY = panelRect.Bottom - 30f * k;
+                float pctW = 46f * k;
+                pctRect = new RectangleF(panelRect.Right - 12f * k - pctW, trackY - 11f * k, pctW, 22f * k);
+                float tx0 = textX + 4f * k;
+                float tx1 = pctRect.X - 12f * k;
+                trackRect = new RectangleF(tx0, trackY - 2f * k, Math.Max(10f, tx1 - tx0), 4f * k);
+                knobR = 7f * k;
+            }
+
+            private float KnobX() { return trackRect.X + trackRect.Width * Math.Max(0f, Math.Min(1f, level)); }
+
+            private static GraphicsPath Rounded(RectangleF r, float rad)
+            {
+                float d = Math.Max(0f, Math.Min(rad * 2f, Math.Min(r.Width, r.Height)));
+                GraphicsPath p = new GraphicsPath();
+                if (d <= 0f) { p.AddRectangle(r); return p; }
+                p.AddArc(r.X, r.Y, d, d, 180f, 90f);
+                p.AddArc(r.Right - d, r.Y, d, d, 270f, 90f);
+                p.AddArc(r.Right - d, r.Bottom - d, d, d, 0f, 90f);
+                p.AddArc(r.X, r.Bottom - d, d, d, 90f, 90f);
+                p.CloseFigure();
+                return p;
+            }
+
+            private void PushLayered(Bitmap bmp)
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    IntPtr hdc = g.GetHdc();
+                    try
+                    {
+                        Native.Sz size = new Native.Sz(bmp.Width, bmp.Height);
+                        Native.Sz src = new Native.Sz(0, 0);
+                        Point dst = Location;
+                        Native.Blend blend = new Native.Blend();
+                        blend.Op = 0;
+                        blend.Flags = 0;
+                        blend.Alpha = 255;
+                        blend.Format = 1;
+                        Native.UpdateLayeredWindow(Handle, IntPtr.Zero, ref dst, ref size, hdc, ref src, 0, ref blend, 2);
+                    }
+                    finally { g.ReleaseHdc(hdc); }
+                }
+            }
+
+            private void DrawSpeaker(Graphics g, float k)
+            {
+                float cx = iconRect.X + iconRect.Width / 2f;
+                float cy = iconRect.Y + iconRect.Height / 2f;
+                float u = k;
+                PointF[] pts = new PointF[]
+                {
+                    new PointF(cx - 16f * u, cy - 4f * u),
+                    new PointF(cx - 10f * u, cy - 4f * u),
+                    new PointF(cx - 2f * u, cy - 12f * u),
+                    new PointF(cx - 2f * u, cy + 12f * u),
+                    new PointF(cx - 10f * u, cy + 4f * u),
+                    new PointF(cx - 16f * u, cy + 4f * u)
+                };
+                Color col = muted ? Color.FromArgb(255, 170, 175, 190) : Color.FromArgb(255, 240, 241, 248);
+                using (SolidBrush b = new SolidBrush(col)) { g.FillPolygon(b, pts); }
+                using (Pen p = new Pen(col, Math.Max(1f, 1.8f * u)))
+                {
+                    p.StartCap = LineCap.Round;
+                    p.EndCap = LineCap.Round;
+                    if (muted || level <= 0.001f)
+                    {
+                        float x0 = cx + 4f * u, y0 = cy - 7f * u, x1 = cx + 15f * u, y1 = cy + 7f * u;
+                        g.DrawLine(p, x0, y0, x1, y1);
+                        g.DrawLine(p, x1, y0, x0, y1);
+                    }
+                    else
+                    {
+                        int waves = level < 0.35f ? 1 : (level < 0.75f ? 2 : 3);
+                        for (int i = 1; i <= waves; i++)
+                        {
+                            float r = (5f + i * 5f) * u;
+                            float bx = cx + 1f * u;
+                            g.DrawArc(p, bx, cy - r, r * 2f, r * 2f, -55f, 110f);
+                        }
+                    }
+                }
+            }
+
+            private void Render()
+            {
+                int w = Math.Max(1, ClientSize.Width);
+                int h = Math.Max(1, ClientSize.Height);
+                if (w <= 1 || h <= 1) { return; }
+                float k = dock.UiScale > 0f ? dock.UiScale : 1f;
+                using (Bitmap bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    for (int s = 3; s >= 1; s--)
+                    {
+                        float grow = s * k;
+                        RectangleF sr = new RectangleF(panelRect.X - grow, panelRect.Y - grow + 2f * k, panelRect.Width + 2f * grow, panelRect.Height + 2f * grow);
+                        using (GraphicsPath sp = Rounded(sr, 10f * k + grow))
+                        using (SolidBrush sb = new SolidBrush(Color.FromArgb(14, 0, 0, 0))) { g.FillPath(sb, sp); }
+                    }
+                    using (GraphicsPath bp = Rounded(panelRect, 10f * k))
+                    {
+                        using (LinearGradientBrush bf = new LinearGradientBrush(panelRect, Color.FromArgb(248, 34, 24, 58), Color.FromArgb(248, 20, 14, 40), LinearGradientMode.Vertical)) { g.FillPath(bf, bp); }
+                        using (Pen pen = new Pen(Color.FromArgb(30, 255, 255, 255), Math.Max(1f, k))) { g.DrawPath(pen, bp); }
+                    }
+                    DrawSpeaker(g, k);
+                    using (Font nameFont = new Font("Segoe UI", 9f * k, FontStyle.Regular, GraphicsUnit.Point))
+                    using (SolidBrush nb = new SolidBrush(Color.FromArgb(205, 205, 215, 235)))
+                    using (StringFormat fmt = new StringFormat())
+                    {
+                        fmt.Trimming = StringTrimming.EllipsisCharacter;
+                        fmt.FormatFlags = StringFormatFlags.NoWrap;
+                        fmt.LineAlignment = StringAlignment.Center;
+                        g.DrawString(deviceName ?? "Volume", nameFont, nb, nameRect, fmt);
+                    }
+                    using (GraphicsPath tp = Rounded(trackRect, trackRect.Height / 2f))
+                    using (SolidBrush tb = new SolidBrush(Color.FromArgb(255, 82, 82, 104))) { g.FillPath(tb, tp); }
+                    float kx = KnobX();
+                    if (kx > trackRect.X + 1f)
+                    {
+                        RectangleF fill = new RectangleF(trackRect.X, trackRect.Y, kx - trackRect.X, trackRect.Height);
+                        using (GraphicsPath fp = Rounded(fill, trackRect.Height / 2f))
+                        using (LinearGradientBrush fb = new LinearGradientBrush(fill, Color.FromArgb(0, 183, 255), Color.FromArgb(160, 80, 255), LinearGradientMode.Horizontal)) { g.FillPath(fp, fb); }
+                    }
+                    float cy = trackRect.Y + trackRect.Height / 2f;
+                    using (SolidBrush sh = new SolidBrush(Color.FromArgb(70, 0, 0, 0))) { g.FillEllipse(sh, kx - knobR, cy - knobR + 1.5f * k, knobR * 2f, knobR * 2f); }
+                    using (SolidBrush kb = new SolidBrush(Color.White)) { g.FillEllipse(kb, kx - knobR, cy - knobR, knobR * 2f, knobR * 2f); }
+                    using (Font pctFont = new Font("Segoe UI", 10f * k, FontStyle.Bold, GraphicsUnit.Point))
+                    using (StringFormat pf = new StringFormat())
+                    {
+                        pf.Alignment = StringAlignment.Far;
+                        pf.LineAlignment = StringAlignment.Center;
+                        pf.FormatFlags = StringFormatFlags.NoWrap;
+                        int pct = (int)Math.Round(level * 100f);
+                        g.DrawString(pct + "%", pctFont, Brushes.White, pctRect, pf);
+                    }
+                }
+                PushLayered(bmp);
+            }
+
+            private static bool InRect(RectangleF r, float x, float y)
+            {
+                return x >= r.X && x <= r.Right && y >= r.Y && y <= r.Bottom;
+            }
+
+            private float LevelFromX(float x)
+            {
+                if (trackRect.Width <= 0f) { return 0f; }
+                float v = (x - trackRect.X) / trackRect.Width;
+                if (v < 0f) { v = 0f; }
+                if (v > 1f) { v = 1f; }
+                return v;
+            }
+
+            private void SetLevelFromUser(float v)
+            {
+                try
+                {
+                    Guid g0 = Guid.Empty;
+                    if (endpoint != null)
+                    {
+                        endpoint.SetMasterVolumeLevelScalar(v, ref g0);
+                        if (v > 0f) { endpoint.SetMute(0, ref g0); }
+                    }
+                }
+                catch (Exception) { }
+                RefreshState();
+                Render();
+            }
+
+            private void FlyoutMouseDown(object sender, MouseEventArgs e)
+            {
+                lastInteract = Environment.TickCount;
+                if (e.Button != MouseButtons.Left) { return; }
+                if (InRect(iconRect, e.X, e.Y))
+                {
+                    try
+                    {
+                        Guid g0 = Guid.Empty;
+                        if (endpoint != null) { endpoint.SetMute(muted ? 0 : 1, ref g0); }
+                    }
+                    catch (Exception) { }
+                    RefreshState();
+                    Render();
+                    return;
+                }
+                float k = dock.UiScale > 0f ? dock.UiScale : 1f;
+                float cy = trackRect.Y + trackRect.Height / 2f;
+                float pad = 14f * k;
+                if (e.X >= trackRect.X - pad && e.X <= trackRect.Right + pad && e.Y >= cy - pad && e.Y <= cy + pad)
+                {
+                    dragging = true;
+                    SetLevelFromUser(LevelFromX(e.X));
+                    return;
+                }
+                CloseFlyout();
+            }
+
+            private void FlyoutMouseMove(object sender, MouseEventArgs e)
+            {
+                if (!dragging) { return; }
+                lastInteract = Environment.TickCount;
+                SetLevelFromUser(LevelFromX(e.X));
+            }
+
+            private void FlyoutMouseUp(object sender, MouseEventArgs e)
+            {
+                dragging = false;
+                lastInteract = Environment.TickCount;
+            }
+
+            private void TimerTick(object sender, EventArgs e)
+            {
+                try
+                {
+                    if (!Visible) { timer.Stop(); return; }
+                    bool esc = (Native.GetAsyncKeyState(0x1B) & 0x8000) != 0;
+                    if (esc && !escDown) { CloseFlyout(); return; }
+                    escDown = esc;
+                    bool lmb = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0;
+                    if (lmb && !lmbDown)
+                    {
+                        Point cur = PointToClient(Cursor.Position);
+                        if (!ClientRectangle.Contains(cur)) { CloseFlyout(); return; }
+                        lastInteract = Environment.TickCount;
+                    }
+                    lmbDown = lmb;
+                    if (!dragging && Environment.TickCount - lastInteract > 20000) { CloseFlyout(); }
+                }
+                catch (Exception) { }
+            }
+
+            internal void CloseFlyout()
+            {
+                lastCloseTick = Environment.TickCount;
+                dragging = false;
+                try { timer.Stop(); } catch (Exception) { }
+                try { if (Visible) { Hide(); } } catch (Exception) { }
+                try { dock.AfterVolumeFlyoutClosed(); } catch (Exception) { }
             }
         }
 
@@ -2586,8 +3137,8 @@ namespace ZLag
             // The anchoring window runs for the whole attempt, but
             // the stock bar itself is only held up (shown parked at
             // the edge) for the button-click fallbacks below: the
-            // protocol paths (ms-availablenetworks:, ms-controlcenter:,
-            // synthesized Win+A) never touch the bar, so holding it
+            // protocol paths (ms-availablenetworks:, ms-controlcenter:)
+            // never touch the bar, so holding it
             // there only flashed it on screen for a second. The edge
             // watcher releases everything once the flyout has been
             // seen and dismissed again.
@@ -2605,49 +3156,36 @@ namespace ZLag
                 try { Process.Start("ms-availablenetworks:"); try { TrayHost.LogTray("network: ms-availablenetworks launched"); } catch (Exception) { } AnchorFlyoutBriefly(); return; }
                 catch (Exception) { }
             }
-            if (!right && item.Kind == "vol" && Native.OsBuild() >= 22000)
+            if (!right && item.Kind == "vol")
             {
-                // Windows 11 only: ms-controlcenter: opens Quick Settings
-                // directly (ShellHost) -- the same protocol the stock
-                // volume/network/power icons invoke, with no taskbar
-                // show and no cursor movement, exactly like the
-                // globe's ms-availablenetworks: above. Trust the launch
-                // instead of gating on the foreground class: that check
-                // raced the flyout's opening animation and fell
-                // through to the bar-show fallbacks on slower
-                // machines. AnchorFlyoutBriefly glues the flyout
-                // onto our icon whenever it appears (and the edge
-                // watcher keeps it glued for 8 s).
-                try { Process.Start("ms-controlcenter:"); AnchorFlyoutBriefly(); if (flyoutHwnd != IntPtr.Zero) { return; } }
-                catch (Exception) { }
-            }
-            if (!right && item.Kind == "vol" && Native.OsBuild() >= 22000)
-            {
-                // Windows 11's volume surface is Quick Settings, which
-                // Win+A opens natively -- no taskbar involvement at all.
-                // Synthesize it marked as ours so our own Win+A
-                // interception (dock panel) leaves it alone -- the hook
-                // ignores marked events. Pace the chord (an
-                // instantaneous down/up can be missed by the shell
-                // hotkey) and verify before claiming success.
-                // The protocol launch above may still be opening
-                // (AnchorFlyoutBriefly gave up early on a stable
-                // foreground): never let Win+A toggle that flyout
-                // shut -- take it if it exists by now.
-                IntPtr pendingFlyout = FindFlyout();
-                if (pendingFlyout != IntPtr.Zero) { flyoutHwnd = pendingFlyout; RepositionFlyout(pendingFlyout); return; }
-                IntPtr ours = WinKeyHook.Ours;
-                Native.keybd_event(0x5B, 0, 1, ours);
-                Thread.Sleep(60);
-                Native.keybd_event(0x41, 0, 0, IntPtr.Zero);
-                Thread.Sleep(60);
-                Native.keybd_event(0x41, 0, 2, IntPtr.Zero);
-                Thread.Sleep(60);
-                Native.keybd_event(0x5B, 0, 2 | 1, ours);
-                AnchorFlyoutBriefly();
-                string fgWinA = Native.ClassOf(Native.GetForegroundWindow());
-                try { TrayHost.LogTray("volume: winA synth fg=" + fgWinA + " flyout=" + (flyoutHwnd != IntPtr.Zero)); } catch (Exception) { }
-                if (flyoutHwnd != IntPtr.Zero || fgWinA == "Windows.UI.Core.CoreWindow" || fgWinA == "ControlCenterWindow") { return; }
+                // Volume never touches the stock bar: no hold, no
+                // synthesized clicks at hidden buttons, no cursor
+                // movement. Windows 11 gets Quick Settings via
+                // ms-controlcenter: (the globe protocol twin) with
+                // a patient anchor poll; a press while it is
+                // already up toggles it shut. If it never appears
+                // -- slow cold start, missing protocol -- or on
+                // Windows 10 (no protocol for the classic flyout),
+                // our own CoreAudio flyout opens above this icon
+                // instead of the bar-show cascade below.
+                if (Native.OsBuild() >= 22000)
+                {
+                    try
+                    {
+                        IntPtr existing = FindFlyout();
+                        bool wasOpen = existing != IntPtr.Zero && IsFlyoutClass(Native.ClassOf(existing));
+                        Process.Start("ms-controlcenter:");
+                        if (wasOpen) { return; }
+                        if (AnchorFlyoutWithin(1500))
+                        {
+                            try { TrayHost.LogTray("volume: ms-controlcenter anchored"); } catch (Exception) { }
+                            return;
+                        }
+                    }
+                    catch (Exception) { }
+                }
+                ShowVolumeFlyout(item);
+                return;
             }
             // Fallbacks against the parked (off-screen) bar: realized
             // for delivery, never visible. Every success anchors the
