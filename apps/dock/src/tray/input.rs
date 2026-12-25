@@ -3,7 +3,7 @@ use super::*;
 use std::sync::Mutex;
 use windows::Win32::Foundation::{BOOL, CloseHandle, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST};
-use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST, IsWindow, IsWindowVisible, PostMessageW, SetWindowPos,
     SWP_NOACTIVATE, SWP_NOSIZE, WM_CLOSE,
@@ -644,7 +644,7 @@ fn exe_name(pid: u32) -> Option<String> {
     let p = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, BOOL(0), pid) }.ok()?;
     let mut buf = [0u16; 260];
     let mut n = buf.len() as u32;
-    let ok = unsafe { QueryFullProcessImageNameW(p, PROCESS_NAME_FORMAT(0), windows::PWSTR(buf.as_mut_ptr()), &mut n) }.is_ok();
+    let ok = unsafe { QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n) }.is_ok();
     unsafe { _ = CloseHandle(p); }
     if !ok {
         return None;
@@ -680,5 +680,5 @@ fn anchor_volume_flyout(h: HWND, a: RECT) {
         y = a.bottom + 8;
     }
     let y = y.clamp(work.top, (work.bottom - ht).max(work.top));
-    unsafe { _ = SetWindowPos(h, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE); }
+    unsafe { _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE); }
 }

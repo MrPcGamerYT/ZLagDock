@@ -29,11 +29,8 @@ pub fn windows_build() -> u32 {
             dwOSVersionInfoSize: std::mem::size_of::<windows::Win32::System::SystemInformation::RTL_OSVERSIONINFOW>() as u32,
             ..Default::default()
         };
-        if windows::Win32::System::SystemInformation::RtlGetVersion(&mut v).is_ok() {
-            v.dwBuildNumber
-        } else {
-            0
-        }
+        let _ = windows::Win32::System::SystemInformation::RtlGetVersion(&mut v);
+        v.dwBuildNumber
     })
 }
 

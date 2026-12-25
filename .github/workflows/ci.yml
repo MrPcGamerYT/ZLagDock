@@ -23,16 +23,18 @@ jobs:
       - name: Test
         shell: bash
         run: |
+          set +e
           cargo test -p zlagdock-core -p zlagdock-dock 2>&1 | tee cargo-test.log
           rc=${PIPESTATUS[0]}
           if [ "$rc" -ne 0 ]; then
-            grep -E '^error|FAILED|failures:' cargo-test.log | head -40 | while IFS= read -r line; do echo "::error title=cargo-test::$line"; done
+            grep -E '^error|FAILED|failures:|panicked' cargo-test.log | head -40 | while IFS= read -r line; do echo "::error title=cargo-test::$line"; done
           fi
           exit $rc
 
       - name: Build ZLagDock.exe
         shell: bash
         run: |
+          set +e
           cargo build --release -p zlagdock-dock 2>&1 | tee cargo-build.log
           rc=${PIPESTATUS[0]}
           if [ "$rc" -ne 0 ]; then
@@ -142,13 +144,22 @@ jobs:
             [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
             [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
             [DllImport("user32.dll")] public static extern int GetSystemMetrics(int n);
+            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
             public static IntPtr FindVolumeControl() {
               IntPtr found = IntPtr.Zero;
               EnumWindows((h, l) => {
                 if (!IsWindowVisible(h)) { return true; }
                 var sb = new StringBuilder(64);
                 GetClassName(h, sb, 64);
-                if (sb.ToString().Equals("VolumeControl", StringComparison.OrdinalIgnoreCase)) { found = h; return false; }
+                string cls = sb.ToString();
+                bool flyout = cls.Equals("VolumeControl", StringComparison.OrdinalIgnoreCase);
+                if (!flyout && cls != "#32770") {
+                  uint pid; GetWindowThreadProcessId(h, out pid);
+                  try { string pn = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName;
+                    flyout = pn.Equals("SndVol", StringComparison.OrdinalIgnoreCase) || pn.Equals("SndVolSSO", StringComparison.OrdinalIgnoreCase);
+                  } catch { }
+                }
+                if (flyout) { found = h; return false; }
                 return true;
               }, IntPtr.Zero);
               return found;
