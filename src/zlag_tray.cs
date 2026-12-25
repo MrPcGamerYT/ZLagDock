@@ -844,28 +844,7 @@ namespace ZLag
             }
         }
 
-        [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, IntPtr extraInfo);
 
-        // Last-resort LEFT click only: an instantaneous teleport-click-
-        // restore with no dwell and no glide (the old version eased
-        // the pointer across the screen with sleeps, which read as a
-        // possessed mouse). Right-clicks never come here any more --
-        // the dock shows its own menus for those. Primary delivery is
-        // the shell protocol / UIA invoke, which moves nothing.
-        private static bool RealClick(int x, int y, bool right)
-        {
-            if (right) { return false; }
-            try
-            {
-                System.Drawing.Point cursor = System.Windows.Forms.Cursor.Position;
-                if (!SetCursorPos(x, y)) { return false; }
-                mouse_event(0x0002u, 0, 0, 0, IntPtr.Zero);   // LEFTDOWN
-                mouse_event(0x0004u, 0, 0, 0, IntPtr.Zero);   // LEFTUP
-                SetCursorPos(cursor.X, cursor.Y);
-                return true;
-            }
-            catch (Exception) { return false; }
-        }
 
         private static bool PostButtonClick(IntPtr fallbackWindow, int cx, int cy, bool right)
         {
@@ -970,11 +949,7 @@ namespace ZLag
                             LogTray(which + ": acc right-click posted name='" + hit.Name + "' fg=" + FlyoutForeground());
                             if (MenuVisible()) { return true; }
                         }
-                        if (hit.HasRect && RealClick(hit.X + hit.W / 2, hit.Y + hit.H / 2, true))
-                        {
-                            LogTray(which + ": acc right-click real name='" + hit.Name + "' fg=" + FlyoutForeground());
-                            if (MenuVisible()) { return true; }
-                        }
+                        // (Cursor click removed: the posted click above is the delivery.)
                         continue;
                     }
                     string hitInfo = which + ": acc hit trayvis=" + Native.IsWindowVisible(trayWnd) + " trayrect=" + TrayRectText(trayWnd) + " rect=" + (hit.HasRect ? (hit.W + "x" + hit.H + "@" + hit.X + "," + hit.Y) : "none")
@@ -991,11 +966,9 @@ namespace ZLag
                     // chain (the GUID callback further down still gets
                     // its chance), and a verified flyout must not be
                     // toggled shut by a second delivery.
-                    if (hit.Var is int && hit.HasRect && RealClick(hit.X + hit.W / 2, hit.Y + hit.H / 2, false))
-                    {
-                        LogTray(which + ": acc real click name='" + hit.Name + "' fg=" + FlyoutForeground());
-                        if (FlyoutVisible()) { return true; }
-                    }
+                    // No synthesized cursor click: the user's pointer is
+                    // never moved for a delivery. accDoDefaultAction and
+                    // the posted click below are cursor-free.
                     try
                     {
                         hit.Acc.accDoDefaultAction(hit.Var);
@@ -1095,7 +1068,6 @@ namespace ZLag
             }
         }
 
-        [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
         [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr window, ref Point point);
 

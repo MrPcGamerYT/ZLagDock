@@ -525,7 +525,8 @@ namespace ZLag
             stamp = DateTime.MinValue;
             try
             {
-                string zpath = Path.Combine(Application.StartupPath, "zlogo.png");
+                string zpath = Native.LogoPath();
+                if (zpath == null) { return null; }
                 using (FileStream stream = File.OpenRead(zpath))
                 using (Image loaded = Image.FromStream(stream)) { return new Bitmap(loaded); }
             }

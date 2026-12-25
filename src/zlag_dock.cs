@@ -134,11 +134,74 @@ namespace ZLag
         [DllImport("ntdll.dll")] private static extern int RtlGetVersion(ref OsVersionInfo version);
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr w, int attribute, out int value, int size);
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr w, int attribute, ref int value, int size);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern IntPtr SetWindowLongPtr(IntPtr w, int index, IntPtr value);
+        [DllImport("user32.dll")] public static extern IntPtr CallWindowProc(IntPtr proc, IntPtr w, uint message, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern IntPtr DefWindowProc(IntPtr w, uint message, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr hook);
+        [DllImport("user32.dll", SetLastError = true)] public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref Point pptDst, ref Sz psize, IntPtr hdcSrc, ref Sz pptSrc, int crKey, ref Blend pblend, int dwFlags);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct WindowPlacement
+        {
+            public int length;
+            public uint flags;
+            public uint showCmd;
+            public Point ptMinPosition;
+            public Point ptMaxPosition;
+            public Rectangle rcNormalPosition;
+        }
+
+        [DllImport("user32.dll")] public static extern bool GetWindowPlacement(IntPtr w, ref WindowPlacement wp);
+
+        // Where the installed files live. Application.StartupPath is
+        // useless hosted (it is Explorer's own directory), so the
+        // executing assembly's directory comes first -- the same
+        // resolution TrayHost.ToolExe uses.
+        private static string[] InstallDirCandidates()
+        {
+            List<string> dirs = new List<string>();
+            try
+            {
+                string loc = typeof(Native).Assembly.Location;
+                if (!string.IsNullOrEmpty(loc)) { dirs.Add(System.IO.Path.GetDirectoryName(loc)); }
+            }
+            catch (Exception) { }
+            try { dirs.Add(Application.StartupPath); } catch (Exception) { }
+            try { dirs.Add(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Z LAG\\Dock")); } catch (Exception) { }
+            try { dirs.Add(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Z LAG\\Dock")); } catch (Exception) { }
+            return dirs.ToArray();
+        }
+
+        public static string InstallDir
+        {
+            get
+            {
+                foreach (string d in InstallDirCandidates())
+                {
+                    try { if (!string.IsNullOrEmpty(d) && System.IO.Directory.Exists(d)) { return d; } } catch (Exception) { }
+                }
+                return Application.StartupPath;
+            }
+        }
+
+        public static string LogoPath()
+        {
+            foreach (string d in InstallDirCandidates())
+            {
+                try
+                {
+                    string p = System.IO.Path.Combine(d, "zlogo.png");
+                    if (System.IO.File.Exists(p)) { return p; }
+                }
+                catch (Exception) { }
+            }
+            return null;
+        }
 
         // Live DWM thumbnails for hover previews (zlag_preview.cs).
         [DllImport("dwmapi.dll")] public static extern int DwmRegisterThumbnail(IntPtr dest, IntPtr source, out IntPtr thumb);
         [DllImport("dwmapi.dll")] public static extern int DwmUnregisterThumbnail(IntPtr thumb);
-        [DllImport("dwmapi.dll")] public static extern int DwmQueryThumbnailSourceSize(IntPtr thumb, out int width, out int height);
+        [DllImport("dwmapi.dll")] public static extern int DwmQueryThumbnailSourceSize(IntPtr thumb, out Sz size);
         [DllImport("dwmapi.dll")] public static extern int DwmUpdateThumbnailProperties(IntPtr thumb, ref DwmThumbProps props);
 
         [StructLayout(LayoutKind.Sequential)]
@@ -181,6 +244,8 @@ namespace ZLag
         // in-process, so skip the appbar state change there.
         private static readonly bool inExplorer =
             string.Equals(Process.GetCurrentProcess().ProcessName, "explorer", StringComparison.OrdinalIgnoreCase);
+
+        internal static bool InExplorer { get { return inExplorer; } }
 
         // Explorer's taskbar, never a dock's tray window of the same name: only the
         // real one has a notification area inside it. This also holds for a
@@ -344,6 +409,7 @@ namespace ZLag
             try
             {
                 var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                TraySubclass.Reset();
                 ReleaseHold();
                 SetAutoHide(false);
                 IntPtr w = Window;
@@ -366,6 +432,264 @@ namespace ZLag
                 }
             }
             catch (Exception) { }
+        }
+    }
+
+    // In-process taskbar suppression (hosted mode): subclass the
+    // real Shell_TrayWnd / Shell_SecondaryTrayWnd windows and clamp
+    // every WM_WINDOWPOSCHANGING rect to the park sliver inside
+    // Explorer's own message handling. The stock bar can therefore
+    // never reach the screen -- no polling watcher, no re-park race,
+    // no flash frame -- while the parked rect (the same 2px sliver
+    // Taskbar.ParkBelow uses) keeps Explorer's work-area accounting
+    // and tray-button realization exactly as before. Standalone
+    // mode cannot subclass another process's window and keeps the
+    // park + watcher + WinEventHook machinery; any failure here
+    // falls back to that machinery untouched.
+    internal static class TraySubclass
+    {
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+        private sealed class Entry
+        {
+            public IntPtr Hwnd;
+            public IntPtr Original;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WindowPos
+        {
+            public IntPtr Hwnd;
+            public IntPtr InsertAfter;
+            public int X, Y, Cx, Cy;
+            public uint Flags;
+        }
+
+        private const int GwlpWndProc = -4;
+        private const uint WmWindowPosChanging = 0x0046;
+        private const uint WmWindowPosChanged = 0x0047;
+        private const uint SwpNoSize = 0x0001;
+        private const uint SwpNoMove = 0x0002;
+        private const uint SwpHideWindow = 0x0080;
+
+        private static readonly object gate = new object();
+        private static readonly List<Entry> entries = new List<Entry>();
+        private static WndProcDelegate proc;    // rooted while installed
+        private static Rectangle[] otherBounds = new Rectangle[0];
+        private static bool primaryActive;      // primary bar subclassed (last Ensure)
+        private static bool retired;            // genuine restore done: never re-subclass
+        private static EventWaitHandle restoreHandle;
+
+        // True while the primary taskbar is subclassed: the watcher
+        // thread's show/hide race is unnecessary then.
+        internal static bool Active
+        {
+            get { lock (gate) { return primaryActive; } }
+        }
+
+        // True after a genuine restore: the subclass stays off
+        // for this process's lifetime (a recreated dock must not
+        // re-clamp a taskbar the user asked to see again).
+        internal static bool Retired
+        {
+            get { lock (gate) { return retired; } }
+        }
+
+        // In-process restore escape: --restore/--stop run in a
+        // separate process where this static state is empty, so
+        // their RestoreOnScreen would fight the clamp still
+        // running inside Explorer. They signal this named event
+        // (only when it already exists, i.e. a hosted dock is
+        // listening -- no stale signal for the next sign-in) and
+        // the hosted dock un-subclasses + restores from inside.
+        internal static EventWaitHandle RestoreHandle
+        {
+            get
+            {
+                if (restoreHandle == null)
+                {
+                    try { restoreHandle = new EventWaitHandle(false, EventResetMode.AutoReset, "Global\\ZLagDock.Restore"); }
+                    catch (Exception)
+                    {
+                        try { restoreHandle = new EventWaitHandle(false, EventResetMode.AutoReset, "ZLagDock.Restore"); } catch (Exception) { }
+                    }
+                }
+                return restoreHandle;
+            }
+        }
+
+        internal static void SignalRestore()
+        {
+            try { using (EventWaitHandle h = EventWaitHandle.OpenExisting("Global\\ZLagDock.Restore")) { h.Set(); } return; } catch (Exception) { }
+            try { using (EventWaitHandle h = EventWaitHandle.OpenExisting("ZLagDock.Restore")) { h.Set(); } } catch (Exception) { }
+        }
+
+        private static bool ParkStripBlocked(Rectangle parkRect)
+        {
+            foreach (Rectangle b in otherBounds)
+            {
+                if (b.IntersectsWith(parkRect)) { return true; }
+            }
+            return false;
+        }
+
+        private static void RefreshBounds()
+        {
+            try
+            {
+                List<Rectangle> others = new List<Rectangle>();
+                foreach (System.Windows.Forms.Screen s in System.Windows.Forms.Screen.AllScreens)
+                {
+                    if (!s.Primary) { others.Add(s.Bounds); }
+                }
+                lock (gate) { otherBounds = others.ToArray(); }
+            }
+            catch (Exception) { }
+        }
+
+        private static IntPtr SetProc(IntPtr hWnd)
+        {
+            IntPtr p = Marshal.GetFunctionPointerForDelegate(proc);
+            if (IntPtr.Size == 8) { return Native.SetWindowLongPtr(hWnd, GwlpWndProc, p); }
+            return new IntPtr(Native.SetWindowLong(hWnd, GwlpWndProc, unchecked((int)p.ToInt64())));
+        }
+
+        private static bool HasEntry(IntPtr hWnd)
+        {
+            foreach (Entry e in entries) { if (e.Hwnd == hWnd) { return true; } }
+            return false;
+        }
+
+        // Subclass every real taskbar window not already subclassed.
+        // Idempotent; the hosted 500 ms timer calls it so a bar
+        // recreated by Explorer (shell restart, display change) is
+        // picked up within half a second. True when the primary
+        // bar is subclassed.
+        internal static bool Ensure()
+        {
+            try
+            {
+                if (!Taskbar.InExplorer) { return false; }
+                if (Retired) { return false; }
+                EventWaitHandle rh = RestoreHandle;   // create the signal channel up front
+                RefreshBounds();
+                IntPtr primary = Taskbar.Window;
+                List<IntPtr> bars = new List<IntPtr>();
+                if (primary != IntPtr.Zero) { bars.Add(primary); }
+                IntPtr s = IntPtr.Zero;
+                while ((s = Native.FindWindowEx(IntPtr.Zero, s, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+                {
+                    Native.Rect r;
+                    if (Native.GetWindowRect(s, out r) && r.Right > r.Left && r.Bottom > r.Top) { bars.Add(s); }
+                }
+                bool ok = false;
+                lock (gate)
+                {
+                    if (proc == null) { proc = Proc; }
+                    for (int i = entries.Count - 1; i >= 0; i--)
+                    {
+                        if (!Native.IsWindow(entries[i].Hwnd)) { entries.RemoveAt(i); }
+                    }
+                    foreach (IntPtr h in bars)
+                    {
+                        if (!HasEntry(h))
+                        {
+                            IntPtr orig = SetProc(h);
+                            if (orig != IntPtr.Zero) { entries.Add(new Entry { Hwnd = h, Original = orig }); }
+                        }
+                    }
+                    ok = primary != IntPtr.Zero && HasEntry(primary);
+                    primaryActive = ok;
+                }
+                return ok;
+            }
+            catch (Exception) { return false; }
+        }
+
+        // Put Explorer's original window procedures back. Called
+        // at the top of the genuine restore, before the bars are
+        // put back on screen, so the clamp can never fight it.
+        internal static void Reset()
+        {
+            lock (gate)
+            {
+                foreach (Entry e in entries)
+                {
+                    try
+                    {
+                        if (Native.IsWindow(e.Hwnd))
+                        {
+                            if (IntPtr.Size == 8) { Native.SetWindowLongPtr(e.Hwnd, GwlpWndProc, e.Original); }
+                            else { Native.SetWindowLong(e.Hwnd, GwlpWndProc, unchecked((int)e.Original.ToInt64())); }
+                        }
+                    }
+                    catch (Exception) { }
+                }
+                entries.Clear();
+                retired = true;
+                primaryActive = false;
+                proc = null;
+            }
+        }
+
+        private static IntPtr OriginalFor(IntPtr hWnd)
+        {
+            lock (gate)
+            {
+                foreach (Entry e in entries) { if (e.Hwnd == hWnd) { return e.Original; } }
+            }
+            return IntPtr.Zero;
+        }
+
+        private static IntPtr Proc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+        {
+            IntPtr orig = OriginalFor(hWnd);
+            try
+            {
+                if (msg == WmWindowPosChanging) { ClampChanging(hWnd, lParam); }
+                else if (msg == WmWindowPosChanged) { ParkIfOnScreen(hWnd); }
+            }
+            catch (Exception) { }
+            if (orig == IntPtr.Zero) { return Native.DefWindowProc(hWnd, msg, wParam, lParam); }
+            return Native.CallWindowProc(orig, hWnd, msg, wParam, lParam);
+        }
+
+        private static void ParkIfOnScreen(IntPtr hWnd)
+        {
+            Native.Rect r;
+            if (!Native.GetWindowRect(hWnd, out r)) { return; }
+            int parkY = System.Windows.Forms.Screen.PrimaryScreen.Bounds.Bottom - 2;
+            if (r.Top < parkY)
+            {
+                Native.SetWindowPos(hWnd, new IntPtr(-1), r.Left, parkY, 0, 0, 0x11u);
+            }
+        }
+
+        private static void ClampChanging(IntPtr hWnd, IntPtr lParam)
+        {
+            if (lParam == IntPtr.Zero) { return; }
+            WindowPos wp = (WindowPos)Marshal.PtrToStructure(lParam, typeof(WindowPos));
+            if ((wp.Flags & SwpNoMove) != 0) { return; }
+            int parkY = System.Windows.Forms.Screen.PrimaryScreen.Bounds.Bottom - 2;
+            if (wp.Y >= parkY) { return; }
+            int h = wp.Cy;
+            if ((wp.Flags & SwpNoSize) != 0 || h <= 0)
+            {
+                Native.Rect r;
+                h = Native.GetWindowRect(hWnd, out r) && r.Bottom > r.Top ? r.Bottom - r.Top : 48;
+            }
+            Rectangle parkRect = new Rectangle(wp.X, parkY, wp.Cx > 0 ? wp.Cx : 1, h);
+            if (ParkStripBlocked(parkRect))
+            {
+                // Another monitor owns the park strip (ParkBelow
+                // refuses too): hide in place instead of moving.
+                wp.Flags |= SwpHideWindow;
+                Marshal.StructureToPtr(wp, lParam, false);
+                return;
+            }
+            wp.Y = parkY;
+            Marshal.StructureToPtr(wp, lParam, false);
         }
     }
 
@@ -599,7 +923,7 @@ namespace ZLag
         private static Native.WinEventDelegate trayShowHookProc;
         private static IntPtr trayShowHook;
 
-        private IntPtr trayLocHook;
+        private static IntPtr trayLocHook;
         private void InstallTrayShowHook()
         {
             if (trayShowHook != IntPtr.Zero) { return; }
@@ -627,6 +951,14 @@ namespace ZLag
             // flashing on screen for a second.
             trayLocHook = Native.SetWinEventHook(0x800B, 0x800B, IntPtr.Zero, trayShowHookProc, 0, 0, 2);
         }
+        // Once the in-process subclass is live the WinEventHook
+        // re-park is redundant; the hosted timer removes it.
+        internal static void RemoveTrayShowHook()
+        {
+            try { if (trayShowHook != IntPtr.Zero) { Native.UnhookWinEvent(trayShowHook); trayShowHook = IntPtr.Zero; } } catch (Exception) { }
+            try { if (trayLocHook != IntPtr.Zero) { Native.UnhookWinEvent(trayLocHook); trayLocHook = IntPtr.Zero; } } catch (Exception) { }
+        }
+
         private Notifications notifications;
         private StartMenu start;         // Windows 10 only
         private WinKeyHook winKey;
@@ -642,6 +974,7 @@ namespace ZLag
         private string signature = "";
         private int hover = -1, dockWidth;
         private bool hidden, covered, menuOpen;
+        private bool restored;   // in-process restore escape consumed: this dock is done
         private readonly bool alwaysHide = Settings.Get("alwayshide", 0) == 1;
         private readonly bool showTray = Settings.Get("showtray", 1) == 1, showStatus = Settings.Get("showstatus", 1) == 1,
                               showClock = Settings.Get("showclock", 1) == 1;
@@ -649,9 +982,12 @@ namespace ZLag
                               showWidgetBat = Settings.Get("widgetbat", 1) == 1, showWidgetWx = Settings.Get("widgetwx", 1) == 1;
         private readonly bool animateZoom = Settings.Get("hoverzoom", 1) == 1;
         private readonly float maxScale = Math.Max(1f, Math.Min(2f, Settings.Get("zoomscale", 160) / 100f));
+        private readonly int dockTemplate = Math.Max(0, Math.Min(3, Settings.Get("docktemplate", 0)));
         private readonly int bgAlpha = Math.Max(60, Math.Min(255, Settings.Get("bgalpha", 165)));
         private readonly System.Windows.Forms.Timer edge = new System.Windows.Forms.Timer();
         private readonly System.Windows.Forms.Timer zoomTimer = new System.Windows.Forms.Timer();
+        // Portions derived from lumbak (https://github.com/Joansitoh/lumbak),
+        // MIT License, Copyright (c) Joansitoh.
         // Magnifier (lumbak-style): amount animates in time (150 ms in,
         // 200 ms out, smoothstepped) while scales follow the pointer
         // directly each frame -- no lag, however fast it moves.
@@ -660,6 +996,8 @@ namespace ZLag
         private int zoomLastTick;               // TickCount of the last magnifier frame
         private bool zoomAnimating;             // true while the magnifier is not at rest
         private int magRowLeft, magRowRight;    // screen px: rest tile row bounds (last draw)
+        private int[] lastMagOffsets;             // last drawn frame's magnifier offsets
+        private float[] lastMagScales;            // last drawn frame's magnifier scales
         private int magReachL, magReachR;       // px of bubble room reserved around the row
         private int magShiftAfter;              // px the content after the tiles is pushed now
         private int magActiveGrow;              // px the tallest tile grows upward now
@@ -672,10 +1010,15 @@ namespace ZLag
             ShowInTaskbar = false;
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
-            string logoPath = System.IO.Path.Combine(Application.StartupPath, "zlogo.png");
-            if (File.Exists(logoPath)) { logo = new Bitmap(logoPath); }
+            string logoPath = Native.LogoPath();
+            if (logoPath != null) { try { logo = new Bitmap(logoPath); } catch (Exception) { } }
             LoadPins();
-            InstallTrayShowHook();
+            // Hosted mode subclasses the real taskbar in-process
+            // and clamps every move synchronously -- no re-park
+            // race left. The WinEventHook re-park stays for
+            // standalone mode (and as fallback if subclassing
+            // ever failed).
+            if (!TraySubclass.Ensure() && !TraySubclass.Retired) { InstallTrayShowHook(); }
             zoomTimer.Interval = 16;
             zoomTimer.Tick += ZoomTick;
             previews = new PreviewController(this);
@@ -839,6 +1182,56 @@ namespace ZLag
             return path;
         }
 
+        // Dock bubble templates (Settings > Dock template): 0 "Z Neon"
+        // (the brand), 1 "Glass", 2 "Aero", 3 "Minimal" -- paint only;
+        // geometry, layout file and hit areas are identical.
+        private Brush DockFillBrush(RectangleF body)
+        {
+            if (dockTemplate == 1) { return new LinearGradientBrush(body, Color.FromArgb(150, 58, 62, 78), Color.FromArgb(175, 24, 26, 36), LinearGradientMode.Vertical); }
+            if (dockTemplate == 2) { return new LinearGradientBrush(body, Color.FromArgb(205, 96, 150, 205), Color.FromArgb(215, 38, 78, 130), LinearGradientMode.Vertical); }
+            if (dockTemplate == 3) { return new SolidBrush(Color.FromArgb(bgAlpha, 18, 18, 22)); }
+            return new SolidBrush(Color.FromArgb(bgAlpha, 22, 10, 58));
+        }
+
+        private Pen DockEdgePen()
+        {
+            if (dockTemplate == 1) { return new Pen(Color.FromArgb(110, 255, 255, 255), 1.2f * scale); }
+            if (dockTemplate == 2) { return new Pen(Color.FromArgb(140, 190, 220, 255), 1.2f * scale); }
+            return new Pen(Color.FromArgb(35, 255, 255, 255), 1f * scale);
+        }
+
+        private void DrawBubble(Graphics g, RectangleF body)
+        {
+            int corner = dockTemplate == 3 ? S(5) : dockTemplate == 2 ? S(10) : dockTemplate == 1 ? S(22) : S(20);
+            using (GraphicsPath path = Rounded(body, corner))
+            {
+                using (Brush fill = DockFillBrush(body)) { g.FillPath(fill, path); }
+                if (dockTemplate == 1 || dockTemplate == 2)
+                {
+                    int ga = dockTemplate == 2 ? 64 : 28;
+                    using (GraphicsPath clip = (GraphicsPath)path.Clone())
+                    {
+                        g.SetClip(clip);
+                        try
+                        {
+                            using (LinearGradientBrush gloss = new LinearGradientBrush(new RectangleF(body.X, body.Y, body.Width, body.Height / 2), Color.FromArgb(ga, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                            { g.FillRectangle(gloss, body.X, body.Y, body.Width, body.Height / 2); }
+                        }
+                        finally { g.ResetClip(); }
+                    }
+                }
+                if (dockTemplate == 0)
+                {
+                    using (LinearGradientBrush neon = new LinearGradientBrush(body, Color.FromArgb(0, 183, 255), Color.FromArgb(160, 80, 255), 0f))
+                    using (Pen edge = new Pen(neon, 1.6f * scale)) { g.DrawPath(edge, path); }
+                }
+                else
+                {
+                    using (Pen edge = DockEdgePen()) { g.DrawPath(edge, path); }
+                }
+            }
+        }
+
         private void Draw()
         {
             int icon = S(40), gap = S(12), pad = S(12), height = S(62), lift = S(14), clockWidth = showClock ? S(78) : 0;
@@ -938,6 +1331,8 @@ namespace ZLag
                 int lastTile = apps.Count;
                 magShiftAfter = magOffsets[lastTile] + (int)Math.Round(icon * (magScales[lastTile] - 1f) / 2f);
             }
+            lastMagOffsets = magOffsets;
+            lastMagScales = magScales;
 
             using (Bitmap canvas = new Bitmap(width, fullHeight, PixelFormat.Format32bppArgb))
             {
@@ -947,14 +1342,7 @@ namespace ZLag
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                     RectangleF body = new RectangleF(S(10), lift, dockWidth, height - S(2));
-                    using (GraphicsPath path = Rounded(body, S(20)))
-                    using (SolidBrush fill = new SolidBrush(Color.FromArgb(bgAlpha, 22, 10, 58)))
-                    using (LinearGradientBrush neon = new LinearGradientBrush(body, Color.FromArgb(0, 183, 255), Color.FromArgb(160, 80, 255), 0f))
-                    using (Pen edge = new Pen(neon, 1.6f * scale))
-                    {
-                        g.FillPath(fill, path);
-                        g.DrawPath(edge, path);
-                    }
+                    DrawBubble(g, body);
 
                     slots.Clear();
                     int x = S(10) + pad + reachL, top = lift + S(9);
@@ -1532,8 +1920,31 @@ namespace ZLag
             Native.SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13);   // HWND_TOPMOST, NOMOVE|NOSIZE|NOACTIVATE
         }
 
+        // In-process restore escape: --restore/--stop (separate
+        // processes) signal TraySubclass's named event; the hosted
+        // dock un-subclasses and restores from inside Explorer,
+        // where the clamp state actually lives, then gets out of
+        // the way for good (restored: Tick/edge/watcher all stop).
+        private void RestoreFromSignal()
+        {
+            restored = true;
+            try { edge.Stop(); } catch (Exception) { }
+            try { Release(true); } catch (Exception) { }
+            try { Hide(); } catch (Exception) { }
+        }
+
         public void Tick()
         {
+            if (restored) { return; }
+            if (Taskbar.InExplorer)
+            {
+                try
+                {
+                    EventWaitHandle rh = TraySubclass.RestoreHandle;
+                    if (rh != null && rh.WaitOne(0)) { RestoreFromSignal(); return; }
+                }
+                catch (Exception) { }
+            }
             if (host != null) { host.Raise(); }
             if (notifications != null) { notifications.Tick(); }
             if (winKey != null && notifications != null) { winKey.PanelShown = notifications.PanelOpen; }
@@ -1953,9 +2364,26 @@ namespace ZLag
             return new Rectangle(item.Area.X + dockScreenLeft, item.Area.Y + dockScreenTop, item.Area.Width, item.Area.Height);
         }
 
+        // Screen point at the centre-top of a tile as drawn now
+        // (magnification included): where hover previews anchor.
+        internal Point TileAnchor(Item item)
+        {
+            Rectangle rest = ScreenRectOf(item);
+            int idx = item != null ? slots.IndexOf(item) : -1;
+            if (idx < 0 || idx > apps.Count || lastMagOffsets == null || idx >= lastMagOffsets.Length) { return new Point(rest.X + rest.Width / 2, rest.Y); }
+            Rectangle draw = idx == 0 ? Rectangle.Inflate(item.Area, S(4), S(4)) : Rectangle.Inflate(item.Area, -S(2), -S(2));
+            float ts = idx < lastMagScales.Length ? lastMagScales[idx] : 1f;
+            int cx = item.Area.X + item.Area.Width / 2 + lastMagOffsets[idx];
+            int top = item.Area.Y;
+            if (ts > 1f) { int nh = (int)Math.Round(draw.Height * ts); top = draw.Bottom - nh; }
+            else if (idx == 0) { top = draw.Y; }
+            return new Point(cx + dockScreenLeft, top + dockScreenTop);
+        }
+
         internal int DockTop { get { return dockScreenTop; } }
 
         internal int ScalePx(int value) { return S(value); }
+        internal float UiScale { get { return scale; } }
 
         internal Bitmap AppIcon(App app) { return IconFor(app); }
 
@@ -2084,12 +2512,24 @@ namespace ZLag
 
         private void AnchorFlyoutBriefly()
         {
-            for (int i = 0; i < 120; i++)
+            // Poll for the flyout, but do not sit on the UI thread
+            // for the full window when nothing is coming (no audio
+            // endpoint, unregistered protocol): once the foreground
+            // has been completely stable for ~400 ms and no flyout
+            // window exists, give up -- the edge watcher still
+            // anchors the flyout if it shows up later, and the
+            // volume path re-checks FindFlyout before its Win+A
+            // fallback so a slow flyout is never toggled shut.
+            IntPtr lastFg = Native.GetForegroundWindow();
+            int stable = 0;
+            for (int i = 0; i < 300; i++)
             {
-                IntPtr fh = Native.GetForegroundWindow();
-                if (IsFlyoutClass(Native.ClassOf(fh))) { flyoutHwnd = fh; RepositionFlyout(fh); return; }
-                fh = FindFlyout();
+                IntPtr fgNow = Native.GetForegroundWindow();
+                if (IsFlyoutClass(Native.ClassOf(fgNow))) { flyoutHwnd = fgNow; RepositionFlyout(fgNow); return; }
+                IntPtr fh = FindFlyout();
                 if (fh != IntPtr.Zero) { flyoutHwnd = fh; RepositionFlyout(fh); return; }
+                if (fgNow == lastFg) { stable++; if (stable >= 100) { return; } }
+                else { lastFg = fgNow; stable = 0; }
                 Thread.Sleep(4);
             }
         }
@@ -2170,17 +2610,15 @@ namespace ZLag
                 // Windows 11 only: ms-controlcenter: opens Quick Settings
                 // directly (ShellHost) -- the same protocol the stock
                 // volume/network/power icons invoke, with no taskbar
-                // show at all (the open-source lumbak taskbar uses it
-                // the same way). Anchor onto our icon immediately;
-                // verify by foreground before claiming success.
-                try
-                {
-                    Process.Start("ms-controlcenter:");
-                    Thread.Sleep(500);
-                    string fgCc = Native.ClassOf(Native.GetForegroundWindow());
-                    try { TrayHost.LogTray("volume: controlcenter fg=" + fgCc); } catch (Exception) { }
-                    if (fgCc == "Windows.UI.Core.CoreWindow" || fgCc == "ControlCenterWindow") { AnchorFlyoutBriefly(); return; }
-                }
+                // show and no cursor movement, exactly like the
+                // globe's ms-availablenetworks: above. Trust the launch
+                // instead of gating on the foreground class: that check
+                // raced the flyout's opening animation and fell
+                // through to the bar-show fallbacks on slower
+                // machines. AnchorFlyoutBriefly glues the flyout
+                // onto our icon whenever it appears (and the edge
+                // watcher keeps it glued for 8 s).
+                try { Process.Start("ms-controlcenter:"); AnchorFlyoutBriefly(); if (flyoutHwnd != IntPtr.Zero) { return; } }
                 catch (Exception) { }
             }
             if (!right && item.Kind == "vol" && Native.OsBuild() >= 22000)
@@ -2192,6 +2630,12 @@ namespace ZLag
                 // ignores marked events. Pace the chord (an
                 // instantaneous down/up can be missed by the shell
                 // hotkey) and verify before claiming success.
+                // The protocol launch above may still be opening
+                // (AnchorFlyoutBriefly gave up early on a stable
+                // foreground): never let Win+A toggle that flyout
+                // shut -- take it if it exists by now.
+                IntPtr pendingFlyout = FindFlyout();
+                if (pendingFlyout != IntPtr.Zero) { flyoutHwnd = pendingFlyout; RepositionFlyout(pendingFlyout); return; }
                 IntPtr ours = WinKeyHook.Ours;
                 Native.keybd_event(0x5B, 0, 1, ours);
                 Thread.Sleep(60);
@@ -2200,10 +2644,10 @@ namespace ZLag
                 Native.keybd_event(0x41, 0, 2, IntPtr.Zero);
                 Thread.Sleep(60);
                 Native.keybd_event(0x5B, 0, 2 | 1, ours);
-                Thread.Sleep(600);
+                AnchorFlyoutBriefly();
                 string fgWinA = Native.ClassOf(Native.GetForegroundWindow());
-                try { TrayHost.LogTray("volume: winA synth fg=" + fgWinA); } catch (Exception) { }
-                if (fgWinA == "Windows.UI.Core.CoreWindow" || fgWinA == "ControlCenterWindow") { AnchorFlyoutBriefly(); return; }
+                try { TrayHost.LogTray("volume: winA synth fg=" + fgWinA + " flyout=" + (flyoutHwnd != IntPtr.Zero)); } catch (Exception) { }
+                if (flyoutHwnd != IntPtr.Zero || fgWinA == "Windows.UI.Core.CoreWindow" || fgWinA == "ControlCenterWindow") { return; }
             }
             // Fallbacks against the parked (off-screen) bar: realized
             // for delivery, never visible. Every success anchors the
@@ -2533,7 +2977,7 @@ namespace ZLag
         private static void Run(string[] args)
         {
             List<string> options = new List<string>(args);
-            if (options.Contains("--restore")) { Taskbar.RestoreOnScreen(); Banners.Restore(); return; }
+            if (options.Contains("--restore")) { TraySubclass.SignalRestore(); Thread.Sleep(800); Taskbar.RestoreOnScreen(); Banners.Restore(); return; }
             if (options.Contains("--settings"))
             {
                 bool only;
@@ -2548,7 +2992,7 @@ namespace ZLag
             }
             using (EventWaitHandle stop = new EventWaitHandle(false, EventResetMode.ManualReset, "Local\\ZLagDockStop"))
             {
-                if (options.Contains("--stop")) { KillStaleLoaders(); stop.Set(); return; }
+                if (options.Contains("--stop")) { TraySubclass.SignalRestore(); KillStaleLoaders(); stop.Set(); return; }
                 if (!options.Contains("--child")) { Supervise(args, stop); return; }
                 bool first;
                 using (new Mutex(true, "Local\\ZLagDock", out first))

@@ -261,7 +261,7 @@ namespace ZLag
                         catch (ObjectDisposedException) { return; }
                         if (stopped) { return; }
                         watchIterations++;
-                        try { if (Taskbar.HeldActive) { Taskbar.ShowLight(); } else { Taskbar.Hide(); } }
+                        try { if (!TraySubclass.Active && !TraySubclass.Retired) { if (Taskbar.HeldActive) { Taskbar.ShowLight(); } else { Taskbar.Hide(); } } }
                         catch (Exception e)
                         {
                             if (!watchErrLogged) { watchErrLogged = true; Log("watcher err " + e); }
@@ -322,6 +322,8 @@ namespace ZLag
                 {
                     try
                     {
+                        try { TraySubclass.Ensure(); } catch (Exception) { }
+                        try { if (TraySubclass.Active) { Dock.RemoveTrayShowHook(); } } catch (Exception) { }
                         // Settings reload: standalone restarts its child
                         // on a stamp change; hosted must recreate the
                         // dock, whose settings are read once at
@@ -332,14 +334,22 @@ namespace ZLag
                         if (now != DateTime.MinValue && settingsStamp != DateTime.MinValue && now != settingsStamp)
                         {
                             settingsStamp = now;
-                            Dock old = dock;
-                            dock = null;
-                            try { old.Release(false); } catch (Exception) { }
-                            try { old.Retire(); } catch (Exception) { }
-                            dock = new Dock();
-                            dock.Open();
-                            Banners.SuppressGlobal();
-                            Log("hosted dock recreated for settings change");
+                            // After a restore (--stop/--restore) the user
+                            // has their stock taskbar back on purpose:
+                            // recreating the dock here would hide it again
+                            // and re-arm the hook machinery. Stay retired
+                            // (the Tick below still runs and no-ops).
+                            if (!TraySubclass.Retired)
+                            {
+                                Dock old = dock;
+                                dock = null;
+                                try { old.Release(false); } catch (Exception) { }
+                                try { old.Retire(); } catch (Exception) { }
+                                dock = new Dock();
+                                dock.Open();
+                                Banners.SuppressGlobal();
+                                Log("hosted dock recreated for settings change");
+                            }
                         }
                         if (dock != null) { dock.Tick(); }
                     }
