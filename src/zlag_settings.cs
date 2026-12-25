@@ -34,6 +34,7 @@ namespace ZLag
     {
         private readonly ComboBox size, glass, popup, bg;
         private readonly CheckBox alwaysHide, tray, status, clock, hoverZoom, recent, autoUpdate;
+        private readonly CheckBox widgetSys, widgetNet, widgetBat, widgetWx;
         private static readonly int[] Sizes = { 85, 100, 120 };
         private static readonly int[] Alphas = { 255, 240, 226, 205 };
         private static readonly int[] Seconds = { 5, 7, 10, 20 };
@@ -97,6 +98,10 @@ namespace ZLag
             tray = Tick("Show app icons (tray)", Settings.Get("showtray", 1) == 1);
             status = Tick("Show network, volume and battery", Settings.Get("showstatus", 1) == 1);
             clock = Tick("Show clock and date", Settings.Get("showclock", 1) == 1);
+            widgetSys = Tick("Widgets: CPU and memory load", Settings.Get("widgetsys", 1) == 1);
+            widgetNet = Tick("Widgets: network download/upload speed", Settings.Get("widgetnet", 1) == 1);
+            widgetBat = Tick("Widgets: battery level", Settings.Get("widgetbat", 1) == 1);
+            widgetWx = Tick("Widgets: weather", Settings.Get("widgetwx", 1) == 1);
             hoverZoom = Tick("Animate icon zoom on hover", Settings.Get("hoverzoom", 1) == 1);
             row += 8;
             Heading("Start menu");
@@ -291,6 +296,8 @@ namespace ZLag
                 "alwayshide=" + (alwaysHide.Checked ? 1 : 0),
                 "showtray=" + (tray.Checked ? 1 : 0), "showstatus=" + (status.Checked ? 1 : 0),
                 "showclock=" + (clock.Checked ? 1 : 0), "hoverzoom=" + (hoverZoom.Checked ? 1 : 0),
+                "widgetsys=" + (widgetSys.Checked ? 1 : 0), "widgetnet=" + (widgetNet.Checked ? 1 : 0),
+                "widgetbat=" + (widgetBat.Checked ? 1 : 0), "widgetwx=" + (widgetWx.Checked ? 1 : 0),
                 "showrecent=" + (recent.Checked ? 1 : 0),
                 "glass=" + Alphas[glass.SelectedIndex], "popup=" + Seconds[popup.SelectedIndex],
                 "autoupdate=" + (autoUpdate.Checked ? 1 : 0)

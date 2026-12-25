@@ -49,6 +49,9 @@ namespace ZLag
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr w, StringBuilder text, int max);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+
+        [StructLayout(LayoutKind.Sequential)] public struct MemoryStatus { public uint Length; public uint MemoryLoad; public ulong TotalPhys; public ulong AvailPhys; public ulong TotalPageFile; public ulong AvailPageFile; public ulong TotalVirtual; public ulong AvailVirtual; public ulong AvailExtendedVirtual; }
+        [DllImport("kernel32.dll")] public static extern bool GlobalMemoryStatusEx(ref MemoryStatus s);
         [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] public static extern int GetWindowLong(IntPtr w, int index);
         [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] public static extern int SetWindowLong(IntPtr w, int index, int value);
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr w, int command);
@@ -539,6 +542,8 @@ namespace ZLag
         private readonly bool alwaysHide = Settings.Get("alwayshide", 0) == 1;
         private readonly bool showTray = Settings.Get("showtray", 1) == 1, showStatus = Settings.Get("showstatus", 1) == 1,
                               showClock = Settings.Get("showclock", 1) == 1;
+        private readonly bool showWidgetSys = Settings.Get("widgetsys", 1) == 1, showWidgetNet = Settings.Get("widgetnet", 1) == 1,
+                              showWidgetBat = Settings.Get("widgetbat", 1) == 1, showWidgetWx = Settings.Get("widgetwx", 1) == 1;
         private readonly bool animateZoom = Settings.Get("hoverzoom", 1) == 1;
         private readonly int bgAlpha = Math.Max(60, Math.Min(255, Settings.Get("bgalpha", 165)));
         private readonly System.Windows.Forms.Timer edge = new System.Windows.Forms.Timer();
@@ -717,8 +722,13 @@ namespace ZLag
             int small = S(24), smallGap = S(8), statusWidth = showStatus ? S(48) + (HasBatteryGlyph() ? S(16) : 0) : 0;
             List<TrayIcon> trayIcons = host != null && showTray ? host.Visible() : new List<TrayIcon>();
             int trayArea = trayIcons.Count * (small + smallGap);
+            int widgetSysW = showWidgetSys ? S(104) : 0, widgetNetW = showWidgetNet ? S(122) : 0;
+            int widgetBatW = showWidgetBat && HasBatteryGlyph() ? S(50) : 0;
+            int widgetWxW = showWidgetWx && WeatherText() != null ? S(104) : 0;
+            int widgetCount = (widgetSysW > 0 ? 1 : 0) + (widgetNetW > 0 ? 1 : 0) + (widgetBatW > 0 ? 1 : 0) + (widgetWxW > 0 ? 1 : 0);
+            int widgetsWidth = widgetSysW + widgetNetW + widgetBatW + widgetWxW + (widgetCount > 0 ? S(10) * widgetCount : 0);
             dockWidth = pad * 2 + (apps.Count + 1) * (icon + gap) + S(14) + trayArea + statusWidth + smallGap
-                        + (showClock ? gap + clockWidth : 0);
+                        + (showClock ? gap + clockWidth : 0) + widgetsWidth;
             int width = dockWidth + S(20), fullHeight = height + lift;
             Rectangle screen = Screen.PrimaryScreen.Bounds;
             int left = screen.Left + (screen.Width - width) / 2, windowTop = screen.Bottom - fullHeight - S(6);
@@ -848,6 +858,15 @@ namespace ZLag
                             }
                         }
                     }
+
+                    // Widgets in the dock row (the live-info strip the
+                    // lumbak dock popularized): system load, network
+                    // throughput, battery and weather -- each its own
+                    // press target opening its own surface.
+                    if (widgetSysW > 0) { DrawWidget(g, "wsys", x, top, widgetSysW, "CPU \u00B7 RAM", SysLoadText(), shownZoom); x += widgetSysW + S(10); }
+                    if (widgetNetW > 0) { DrawWidget(g, "wnet", x, top, widgetNetW, "DOWN \u00B7 UP", NetSpeedText(), shownZoom); x += widgetNetW + S(10); }
+                    if (widgetBatW > 0) { DrawWidget(g, "wbat", x, top, widgetBatW, "BATTERY", BatteryText(), shownZoom); x += widgetBatW + S(10); }
+                    if (widgetWxW > 0) { DrawWidget(g, "wwx", x, top, widgetWxW, "WEATHER", WeatherText(), shownZoom); x += widgetWxW + S(10); }
                 }
                 // During a zoom animation only the pixels move: skipping
                 // the layout write and the topmost re-assert per frame
@@ -856,6 +875,160 @@ namespace ZLag
                 if (!zoomAnimating) { WriteLayout(left, windowTop); }
                 Push(canvas, left, windowTop);
                 if (!zoomAnimating) { RaiseDock(); }
+            }
+        }
+
+        private void DrawWidget(Graphics g, string kind, int x, int top, int w, string label, string value, float zoomValue)
+        {
+            AddSlot(kind, new Rectangle(x, top, w, S(40)));
+            float zf = slots.Count - 1 == zoomSlot ? zoomValue : 0f;
+            using (StringFormat center = new StringFormat())
+            {
+                center.Alignment = StringAlignment.Center;
+                using (Font small = new Font("Segoe UI", 7.5f * scale))
+                {
+                    g.DrawString(label, small, Brushes.Silver, new RectangleF(x, top + S(1), w, S(13)), center);
+                }
+                using (Font val = new Font("Segoe UI Semibold", (10.5f + 2f * zf) * scale))
+                {
+                    g.DrawString(value ?? "", val, Brushes.White, new RectangleF(x, top + S(15), w, S(22)), center);
+                }
+            }
+        }
+
+        // ---- widget data -------------------------------------------------
+        // Cached providers so painting never blocks on hardware counters
+        // or the network. Weather refreshes on a background thread.
+
+        private static readonly PerformanceCounter cpuCounter = MakeCpuCounter();
+
+        private static PerformanceCounter MakeCpuCounter()
+        {
+            try { PerformanceCounter c = new PerformanceCounter("Processor", "% Processor Time", "_Total"); c.NextValue(); return c; }
+            catch (Exception) { return null; }
+        }
+
+        private static string sysCache, netCache = "0 B/s \u00B7 0 B/s";
+        private static DateTime sysAt = DateTime.MinValue, netAt = DateTime.MinValue;
+        private static long lastRx, lastTx;
+
+        private static string SysLoadText()
+        {
+            DateTime now = DateTime.Now;
+            if (sysCache != null && (now - sysAt).TotalSeconds < 1) { return sysCache; }
+            string cpu = "-", ram = "-";
+            try { if (cpuCounter != null) { cpu = ((int)Math.Round(cpuCounter.NextValue())) + "%"; } } catch (Exception) { }
+            try
+            {
+                Native.MemoryStatus ms = new Native.MemoryStatus();
+                ms.Length = (uint)Marshal.SizeOf(typeof(Native.MemoryStatus));
+                if (Native.GlobalMemoryStatusEx(ref ms)) { ram = ms.MemoryLoad + "%"; }
+            }
+            catch (Exception) { }
+            sysCache = cpu + " \u00B7 " + ram;
+            sysAt = now;
+            return sysCache;
+        }
+
+        private static string FmtRate(double bytesPerSec)
+        {
+            if (bytesPerSec >= 1048576) { return (bytesPerSec / 1048576).ToString("0.0") + " MB/s"; }
+            if (bytesPerSec >= 1024) { return ((int)Math.Round(bytesPerSec / 1024)) + " KB/s"; }
+            return ((long)bytesPerSec) + " B/s";
+        }
+
+        private static string NetSpeedText()
+        {
+            DateTime now = DateTime.Now;
+            if ((now - netAt).TotalSeconds < 1) { return netCache; }
+            long rx = 0, tx = 0;
+            try
+            {
+                foreach (System.Net.NetworkInformation.NetworkInterface ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) { continue; }
+                    if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback) { continue; }
+                    System.Net.NetworkInformation.IPv4InterfaceStatistics st = ni.GetIPv4Statistics();
+                    rx += st.BytesReceived;
+                    tx += st.BytesSent;
+                }
+            }
+            catch (Exception) { }
+            if (netAt != DateTime.MinValue)
+            {
+                double secs = Math.Max(0.2, (now - netAt).TotalSeconds);
+                if (rx >= lastRx && tx >= lastTx)
+                {
+                    netCache = FmtRate((rx - lastRx) / secs) + " \u00B7 " + FmtRate((tx - lastTx) / secs);
+                }
+            }
+            lastRx = rx; lastTx = tx; netAt = now;
+            return netCache;
+        }
+
+        private static string BatteryText()
+        {
+            try
+            {
+                PowerStatus p = SystemInformation.PowerStatus;
+                int pct = (int)Math.Round(p.BatteryLifePercent * 100);
+                bool charging = p.PowerLineStatus == PowerLineStatus.Online && (p.BatteryChargeStatus & BatteryChargeStatus.Charging) != 0;
+                return pct + "%" + (charging ? " +" : "");
+            }
+            catch (Exception) { return "-"; }
+        }
+
+        private static volatile string weatherCache;
+        private static volatile string weatherFull;
+        private static volatile bool weatherStarted;
+
+        private static string WeatherText()
+        {
+            StartWeather();
+            return weatherCache;
+        }
+
+        private static string WeatherDetail()
+        {
+            return weatherFull;
+        }
+
+        private static void StartWeather()
+        {
+            if (weatherStarted) { return; }
+            weatherStarted = true;
+            Thread t = new Thread(delegate()
+            {
+                while (true)
+                {
+                    try { FetchWeather(); } catch (Exception) { }
+                    Thread.Sleep(20 * 60 * 1000);
+                }
+            });
+            t.IsBackground = true;
+            t.Name = "ZLagDockWeather";
+            t.Start();
+        }
+
+        private static void FetchWeather()
+        {
+            try { System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12; } catch (Exception) { }
+            System.Net.HttpWebRequest req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://wttr.in/?format=j1");
+            req.Timeout = 8000;
+            req.UserAgent = "ZLagDock";
+            using (System.Net.HttpWebResponse resp = (System.Net.HttpWebResponse)req.GetResponse())
+            using (StreamReader sr = new StreamReader(resp.GetResponseStream()))
+            {
+                string json = sr.ReadToEnd();
+                System.Text.RegularExpressions.Match mt = System.Text.RegularExpressions.Regex.Match(json, "\"temp_C\"\\s*:\\s*\"(-?\\d+)\"");
+                System.Text.RegularExpressions.Match md = System.Text.RegularExpressions.Regex.Match(json, "\"weatherDesc\"\\s*:\\s*\\[\\s*\\{\\s*\"value\"\\s*:\\s*\"([^\"]+)\"");
+                if (mt.Success)
+                {
+                    string desc = md.Success ? md.Groups[1].Value : "";
+                    if (desc.Length > 14) { desc = desc.Substring(0, 14); }
+                    weatherCache = mt.Groups[1].Value + "\u00B0 " + desc;
+                    weatherFull = weatherCache;
+                }
             }
         }
 
@@ -1279,7 +1452,12 @@ namespace ZLag
                 string text = slot < 0 ? "" : (slots[slot].Icon != null ? slots[slot].Icon.Tip
                               : (slots[slot].App != null ? slots[slot].App.Title
                               : (slots[slot].Kind == "net" ? "Network \u00B7 click for available networks \u00B7 right-click for its menu"
-                              : (slots[slot].Kind == "vol" ? "Volume \u00B7 click for controls \u00B7 right-click for its menu" : (slots[slot].Kind == "clock" ? "Notifications" : "")))));
+                              : (slots[slot].Kind == "vol" ? "Volume \u00B7 click for controls \u00B7 right-click for its menu"
+                              : (slots[slot].Kind == "wsys" ? "CPU and memory \u00B7 click for Task Manager"
+                              : (slots[slot].Kind == "wnet" ? "Download \u00B7 upload \u00B7 click for available networks"
+                              : (slots[slot].Kind == "wbat" ? "Battery \u00B7 click for power settings"
+                              : (slots[slot].Kind == "wwx" ? "Weather \u00B7 click for the forecast"
+                              : (slots[slot].Kind == "clock" ? "Notifications" : "")))))))));
                 Draw();
                 tip.SetToolTip(this, text);
             }
@@ -1452,6 +1630,7 @@ namespace ZLag
             {
                 if (host != null) { host.Click(item.Icon, e.Button == MouseButtons.Right, Cursor.Position); }
             }
+            else if (item.Kind == "wnet") { SystemTrayClick(item, e.Button == MouseButtons.Right); }
             else if (item.Kind == "net" || item.Kind == "vol") { SystemTrayClick(item, e.Button == MouseButtons.Right); }
             else if (e.Button == MouseButtons.Right) { ShowMenu(item); }
             else if (item.Kind == "z") { if (start != null) { start.Toggle(); } else { WinKey(0); } }
@@ -1466,6 +1645,9 @@ namespace ZLag
                 }
                 else { Focus(app.Windows[0]); }
             }
+            else if (item.Kind == "wsys") { Start("taskmgr.exe"); }
+            else if (item.Kind == "wbat") { Start("ms-settings:power"); }
+            else if (item.Kind == "wwx") { try { Process.Start("msnweather:"); } catch (Exception) { Start("https://www.msn.com/en-us/weather"); } }
             else if (notifications != null) { notifications.ShowPanel(); }
         }
 
@@ -1546,7 +1728,7 @@ namespace ZLag
             // no cursor movement -- that delivery path made the dock
             // vanish and the mouse roam to the hidden bar on its own.
             if (right) { ShowTrayMenu(item); return; }
-            Guid guid = item.Kind == "net" ? TrayHost.NetworkGuid : TrayHost.VolumeGuid;
+            Guid guid = (item.Kind == "net" || item.Kind == "wnet") ? TrayHost.NetworkGuid : TrayHost.VolumeGuid;
             // Stock flyouts anchor to the (hidden) taskbar button at
             // the right edge; the user expects them above our icon.
             // Remember this icon's top-center and let the edge watcher
@@ -1562,7 +1744,7 @@ namespace ZLag
             holdTaskbarSince = DateTime.Now;
             holdSawFlyout = false;
             Taskbar.HoldFor(TimeSpan.FromSeconds(8));
-            if (!right && item.Kind == "net")
+            if (!right && (item.Kind == "net" || item.Kind == "wnet"))
             {
                 // Proven on Windows 10 and 11 alike: the shell protocol
                 // opens the real networks surface (flyout / Quick
@@ -1632,7 +1814,7 @@ namespace ZLag
         private void ShowTrayMenu(Item item)
         {
             ContextMenuStrip menu = new ContextMenuStrip();
-            if (item.Kind == "net")
+            if (item.Kind == "net" || item.Kind == "wnet")
             {
                 menu.Items.Add("Available networks", null, delegate { SystemTrayClick(item, false); });
                 menu.Items.Add("Network settings", null, delegate { Start("ms-settings:network"); });
@@ -1694,12 +1876,27 @@ namespace ZLag
                     });
                 }
             }
+            else if (item.Kind == "wsys")
+            {
+                menu.Items.Add("Task Manager", null, delegate { Start("taskmgr.exe"); });
+                menu.Items.Add("Resource Monitor", null, delegate { Start("resmon.exe"); });
+            }
+            else if (item.Kind == "wbat")
+            {
+                menu.Items.Add("Power and battery settings", null, delegate { Start("ms-settings:power"); });
+                menu.Items.Add("Power options", null, delegate { Start("powercfg.cpl"); });
+            }
+            else if (item.Kind == "wwx")
+            {
+                menu.Items.Add("Weather forecast", null, delegate { Start("https://wttr.in"); });
+                menu.Items.Add("Weather app", null, delegate { Start("msnweather:"); });
+            }
             else if (item.Kind == "clock")
             {
                 menu.Items.Add("Date and time settings", null, delegate { Start("ms-settings:dateandtime"); });
                 menu.Items.Add("Notifications", null, delegate { if (notifications != null) { notifications.ShowPanel(); } });
             }
-            else if (item.Kind == "net" || item.Kind == "vol")
+            else if (item.Kind == "net" || item.Kind == "vol" || item.Kind == "wnet")
             {
                 menu.Dispose();
                 ShowTrayMenu(item);

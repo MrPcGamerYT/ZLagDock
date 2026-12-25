@@ -415,6 +415,20 @@ try {
             [ZT]::Press(0x1B); Start-Sleep -Seconds 1
         } else { $detail += " appRight noSlot;" }
 
+        # Widgets: system + network spots live in the dock row, and
+        # the system widget's click opens Task Manager like lumbak's.
+        $spotSys = Get-Spot 'wsys'
+        $spotWNet = Get-Spot 'wnet'
+        $taskmgrOk = $false
+        if ($spotSys) {
+            [ZT]::Click($spotSys[0], $spotSys[1]); Start-Sleep -Seconds 3
+            $taskmgrOk = [bool](Get-Process Taskmgr -ErrorAction SilentlyContinue)
+            Get-Process Taskmgr -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 1
+        }
+        $detail += " widgets sys=$([bool]$spotSys) net=$([bool]$spotWNet) taskmgr=$taskmgrOk;"
+        if (-not ($spotSys -and $spotWNet -and $taskmgrOk)) { $allOk = $false }
+
         # The globe glyph follows the real link state (wifi/ethernet/
         # none) instead of always drawing a globe.
         $trayLog2 = ''
