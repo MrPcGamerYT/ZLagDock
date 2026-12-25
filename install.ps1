@@ -203,11 +203,13 @@ if ($toolArguments) {
         if ($Hosted) {
         # Watchdog: where Explorer ignores the shell service
         # object, a restarted/crashed Explorer gets its dock
-        # back within ~15 seconds (the loader parks the stock bar the instant it fires) instead of at next sign-in.
-        # The loader exits at once (no side effects) when
+        # back within ~15 seconds: the loader re-arms a one-shot retry task on every run,
+        # so the cadence is 15 s without a sub-minute repetition (which
+        # the scheduler rejects); this repeating trigger is only a backstop
+        # if that chain ever breaks. The loader exits at once (no side effects) when
         # the dock is already hosted in this Explorer.
         $repeatTrigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddSeconds(15)) `
-            -RepetitionInterval (New-TimeSpan -Seconds 15) -RepetitionDuration (New-TimeSpan -Days 3650)
+            -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration (New-TimeSpan -Days 3650)
         $trigger = @($trigger, $repeatTrigger)
         }
         $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
@@ -217,8 +219,15 @@ if ($toolArguments) {
         # frame or two instead of lingering for a second.
         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
             -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 0 -StartWhenAvailable
-        Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal `
+        try {
+            Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal `
             -Settings $settings -Force -ErrorAction Stop | Out-Null
+        } catch {
+            # A rejected trigger must never abort the whole install (that
+            # would skip the hosted registration below and leave no dock:
+            # fall back to the plain logon trigger.
+            try { Register-ScheduledTask -TaskName $taskName -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn) -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null } catch { }
+        }
         }
 
         if ($Hosted) {
@@ -253,6 +262,7 @@ if ($toolArguments) {
             '@echo off',
             'fltmc >nul 2>&1 || (powershell -NoProfile -Command "Start-Process -Verb RunAs -FilePath ''%~f0''" & exit /b)',
             ('schtasks /delete /tn "' + $taskName + '" /f >nul 2>&1'),
+            'schtasks /delete /tn "Z-LAG Dock (watch)" /f >nul 2>&1',
             '"%~dp0ZLagDock.exe" --stop',
             'timeout /t 2 /nobreak >nul',
             'taskkill /f /im ZLagDock.exe >nul 2>&1',

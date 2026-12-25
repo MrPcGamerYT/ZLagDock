@@ -486,6 +486,7 @@ internal static class Injector
             if (arg != "--watch") { dllPath = arg; break; }
         }
         if (string.IsNullOrEmpty(dllPath)) { dllPath = DefaultDllPath(); }
+        ScheduleRetry(dllPath);   // re-arm the 15 s one-shot retry chain (see below)
         Log("loader start dll=" + dllPath);
         try
         {
@@ -531,6 +532,29 @@ internal static class Injector
         catch (Exception e) { Log("ERR " + e); RestoreTaskbars(); return 1; }
     }
 
+    // The repeating watchdog trigger runs at most every minute (the
+    // scheduler rejects sub-minute repetition intervals, and a failed
+    // registration must never abort the install), so the loader re-arms
+    // a ONE-SHOT task 15 seconds out on every run: a self-perpetuating
+    // chain at 15 s cadence, still nothing resident -- each firing is a
+    // one-shot process that exits at once when the dock is already up.
+    // If the chain ever breaks, the 1-minute repeating task is the backstop.
+    private static void ScheduleRetry(string dllPath)
+    {
+        try
+        {
+            string loader = Process.GetCurrentProcess().MainModule.FileName;
+            DateTime when = DateTime.Now.AddSeconds(15);
+            string args = "/create /tn \"Z-LAG Dock (watch)\" /tr \"\"" + loader + "\" \"" + dllPath + "\"\" /sc once /sd "
+                + when.ToString("MM/dd/yyyy") + " /st " + when.ToString("HH:mm:ss") + " /f";
+            ProcessStartInfo psi = new ProcessStartInfo("schtasks.exe", args);
+            psi.WindowStyle = ProcessWindowStyle.Hidden;
+            psi.CreateNoWindow = true;
+            using (Process p = Process.Start(psi)) { p.WaitForExit(5000); }
+        }
+        catch (Exception) { }
+    }
+    
     private static string DefaultDllPath()
     {
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Z LAG\\Dock\\ZLagDockHost.dll");
