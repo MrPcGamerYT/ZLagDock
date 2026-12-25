@@ -87,7 +87,7 @@ $taskName = 'Z-LAG Dock'
 $bandGuid = '{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}'
 $bandKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\DeskBands'
 $ssoKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects'
-$ssoDelayKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad'
+$ssoDelayKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad'
 $bhoKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Browser Helper Objects'
 $hostDll = Join-Path $toolDir 'ZLagDockHost.dll'
 $loaderExe = Join-Path $toolDir 'ZLagDockLoader.exe'
@@ -109,6 +109,7 @@ function Copy-WithRetry {
 
 # Start clean, so unticking an effect on a reinstall removes it.
 Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName 'Z-LAG Dock (watch)' -Confirm:$false -ErrorAction SilentlyContinue
 # Any earlier loader (watch-era or hung) ends now, wherever it
 # was started from -- replacing files alone never restarts a
 # running process, and no separate loader may outlive an install.
@@ -136,6 +137,7 @@ if (Test-Path -LiteralPath $hostDll) { & $regasm /u /nologo $hostDll 2>$null | O
 Remove-ItemProperty -LiteralPath $bandKey -Name $bandGuid -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "$ssoKey\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-ItemProperty -LiteralPath $ssoDelayKey -Name 'ZLagDock' -Force -ErrorAction SilentlyContinue
+Remove-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad' -Name 'ZLagDock' -Force -ErrorAction SilentlyContinue   # pre-fix junk key
 Remove-Item -LiteralPath "$bhoKey\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "HKLM:\SOFTWARE\Classes\CLSID\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
 if ($wasHosted) {
@@ -182,42 +184,34 @@ if ($toolArguments) {
         }
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'dock_policy.ps1') -Destination $toolDir -Force
 
-        # Part of Windows from the user's point of view: it starts at every
-        # sign-in for every user, without elevation and with no time limit.
-        # Sign-in start for both modes. Hosted mode also registers a
-        # shell service object below: where Explorer honors it
-        # (Windows 10) the shell creates the dock itself and this
-        # one-shot loader's injection is a guarded no-op that exits
-        # at once. Where it is ignored (Windows 11) the loader
-        # injects once and exits -- no resident helper process.
-        # (On such shells an Explorer restart mid-session brings
-        # the dock back at the next sign-in.)
+        # Sign-in start, once, with no watchdog: a plain AtLogOn task
+        # runs the starter a single time at every sign-in and exits.
+        # Hosted mode: the starter is the one-shot loader. Where
+        # Explorer honors the deskband shell service object below it
+        # creates the dock itself in-process and the loader's
+        # injection is a guarded no-op that exits at once; where the
+        # shell ignores that enrollment (Windows 11) the loader
+        # injects once and exits -- there is no repetition, no retry
+        # chain and no resident helper of any kind, and mid-session
+        # Explorer restarts are picked up again at the next sign-in.
+        # Stock mode: the task launches the standalone tool itself.
         if ($Hosted) {
             $action = New-ScheduledTaskAction -Execute $loaderExe -Argument ('"' + $hostDll + '"')
         } else {
             $action = New-ScheduledTaskAction -Execute $tool -Argument ($toolArguments -join ' ')
         }
         if ($action) {
-        $trigger = New-ScheduledTaskTrigger -AtLogOn
-        if ($Hosted) {
-        # Watchdog: where Explorer ignores the shell service
-        # object, a restarted/crashed Explorer gets its dock
-        # back within a minute instead of at next sign-in.
-        # The loader exits at once (no side effects) when
-        # the dock is already hosted in this Explorer.
-        $repeatTrigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(1)) `
-            -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration (New-TimeSpan -Days 3650)
-        $trigger = @($trigger, $repeatTrigger)
-        }
-        $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
-        # Highest priority and run-as-soon-as-missed: the dock must start
-        # at sign-in ahead of other logon tasks, so the Windows taskbar
-        # Explorer shows as the shell starts is hidden again within a
-        # frame or two instead of lingering for a second.
-        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-            -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 0 -StartWhenAvailable
-        Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal `
-            -Settings $settings -Force -ErrorAction Stop | Out-Null
+            $trigger = New-ScheduledTaskTrigger -AtLogOn
+            $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
+            $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+                -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 0 -StartWhenAvailable
+            try {
+                Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal `
+                    -Settings $settings -Force -ErrorAction Stop | Out-Null
+            } catch {
+                # A rejected registration must never abort the install.
+                try { Register-ScheduledTask -TaskName $taskName -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn) -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null } catch { }
+            }
         }
 
         if ($Hosted) {
@@ -235,9 +229,10 @@ if ($toolArguments) {
             # Register the COM class (RegAsm /codebase points the
             # CLSID at this DLL via mscoree) and enroll it under
             # ShellServiceObjects with AutoStart so Explorer
-            # creates it at every startup where supported. The
-            # scheduled loader above covers shells that ignore it
-            # and starts the dock right away on this install.
+            # creates the dock in-process at every shell startup where
+            # the shell honors it. Nothing polls or retries after that:
+            # the AtLogOn task above fires the one-shot loader once per
+            # sign-in and exits; no watchdog chain, nothing resident.
             if (Test-Path -LiteralPath $regasm) { & $regasm /codebase /nologo $hostDll 2>$null | Out-Null }
             # Canonical shell-service-object threading model
             # (RegAsm writes "Both"; SSOs are Apartment).
@@ -252,6 +247,7 @@ if ($toolArguments) {
             '@echo off',
             'fltmc >nul 2>&1 || (powershell -NoProfile -Command "Start-Process -Verb RunAs -FilePath ''%~f0''" & exit /b)',
             ('schtasks /delete /tn "' + $taskName + '" /f >nul 2>&1'),
+            'schtasks /delete /tn "Z-LAG Dock (watch)" /f >nul 2>&1',
             '"%~dp0ZLagDock.exe" --stop',
             'timeout /t 2 /nobreak >nul',
             'taskkill /f /im ZLagDock.exe >nul 2>&1',
@@ -267,7 +263,7 @@ if ($toolArguments) {
             'start "" /min cmd /c "ping -n 3 127.0.0.1 >nul & rd /s /q "%~dp0.""')
         if ($Hosted) {
             $undoLines += ('reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\' + $bandGuid + '" /f >nul 2>&1')
-            $undoLines += ('reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad" /v ZLagDock /f >nul 2>&1')
+            $undoLines += ('reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" /v ZLagDock /f >nul 2>&1')
             $undoLines += ('reg delete "HKLM\SOFTWARE\Classes\CLSID\' + $bandGuid + '" /f >nul 2>&1')
             $undoLines += 'taskkill /f /im ZLagDockLoader.exe >nul 2>&1'
             $undoLines += 'taskkill /f /im explorer.exe >nul 2>&1'
@@ -285,7 +281,16 @@ if ($toolArguments) {
         Set-ThemeValue $ZLagKey 'FxInstalled' 1
         if ($fxTaskbar) { & (Join-Path $PSScriptRoot 'dock_policy.ps1') }
 
-        if ($action) { Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue }   # hosted: one-shot loader injects now (no-op if the SSO already loaded the dock) and exits
+        if ($Hosted) {
+            # One-shot, at install time only: inject the dock into the
+            # already-running Explorer so it appears right now (a
+            # guarded no-op when the shell service object already
+            # loaded it). The loader exits at once and nothing
+            # watches afterwards. Later Explorer starts recreate the dock
+            # via the enrolled shell service object where honored, else
+            # via the sign-in task at the next sign-in.
+            try { Start-Process -FilePath $loaderExe -ArgumentList ('"' + $hostDll + '"') -WindowStyle Hidden } catch { }
+        } elseif ($action) { Start-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue }
     } catch {
         Write-Output ('[Z-LAG] Z LAG Dock was not installed: ' + $_.Exception.Message)
         exit 1

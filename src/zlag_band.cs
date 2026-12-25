@@ -272,12 +272,6 @@ namespace ZLag
                 Taskbar.Hide();
                 LogTrayState("after first hide");
                 Banners.SuppressGlobal();
-                // Create the dock before the watcher/timer:
-                // if this throws (shell still initializing
-                // when an SSO creates us), a retry starts
-                // clean with nothing leaked.
-                dock = new Dock();
-                dock.Open();
                 ManualResetEvent stop = new ManualResetEvent(false);
                 bool watchErrLogged = false;
                 int watchIterations = 0;
@@ -341,7 +335,6 @@ namespace ZLag
                 watcher.IsBackground = true;
                 watcher.Name = "ZLagDockTaskbarWatch";
                 watcher.Start();
-
                 DateTime settingsStamp = DateTime.MinValue;
                 try { settingsStamp = Settings.Stamp; } catch (Exception) { }
                 System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
@@ -407,7 +400,25 @@ namespace ZLag
                     catch (Exception e) { Log(e); }
                 };
                 timer.Start();
-                Log("hosted dock open");
+                // Create the dock LAST, after the watcher thread and
+                // the self-healing timer above are running: when an
+                // SSO start reaches us while the shell is still
+                // initializing, Dock construction can throw (or the
+                // shell is simply not ready yet). The watcher keeps
+                // the stock bar hidden regardless, and the timer
+                // recreates the dock on its next tick -- a failed
+                // first attempt must never leave nothing running.
+                try
+                {
+                    dock = new Dock();
+                    dock.Open();
+                    Log("hosted dock open");
+                }
+                catch (Exception e)
+                {
+                    Log("dock create failed; timer will retry: " + e);
+                    dock = null;
+                }
             }
             catch (Exception e)
             {

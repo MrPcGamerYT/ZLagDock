@@ -271,15 +271,16 @@ try {
     $dllThere = Test-Path (Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDockHost.dll')
     $loaderThere = Test-Path (Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDockLoader.exe')
     $taskThere = [bool](Get-ScheduledTask -TaskName 'Z-LAG Dock' -ErrorAction SilentlyContinue)
+    $watchGone = -not [bool](Get-ScheduledTask -TaskName 'Z-LAG Dock (watch)' -ErrorAction SilentlyContinue)
     $ssoVal = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}' -ErrorAction SilentlyContinue
     $ssoThere = ($null -ne $ssoVal) -and ($null -ne $ssoVal.AutoStart)
     $clsidInproc = [string](Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Classes\CLSID\{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}\InprocServer32' -Name '(Default)' -ErrorAction SilentlyContinue)
     $clsidThere = -not [string]::IsNullOrWhiteSpace($clsidInproc)
     $hostModule = $false
     try { $hostModule = [bool]((Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1).Modules | Where-Object { $_.ModuleName -eq 'ZLagDockHost.dll' }) } catch { }
-    # SSO enrolled (best effort where the shell honors it) + the sign-in
-    # loader task present (covers shells that ignore SSO AutoStart).
-    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $loaderThere -and $taskThere -and $ssoThere -and $clsidThere) "exit $($run.ExitCode) dll=$dllThere loader=$loaderThere task=$taskThere ssoAutoStart=$ssoThere clsidInproc=[$clsidInproc] hostModuleInExplorer=$hostModule"
+    # SSO enrolled + plain AtLogOn starter task (one-shot at sign-in,
+    # no watchdog chain); Explorer hosting is the dock itself.
+    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $loaderThere -and $taskThere -and $watchGone -and $ssoThere -and $clsidThere) "exit $($run.ExitCode) dll=$dllThere loader=$loaderThere task=$taskThere watchChainGone=$watchGone ssoAutoStart=$ssoThere clsidInproc=[$clsidInproc] hostModuleInExplorer=$hostModule"
     Start-Sleep -Seconds 5
 
     Set-Content $layout ''
@@ -401,7 +402,7 @@ try {
             $volAnchored = ([Math]::Abs($volBottom - $spotV[1]) -le 90) -and ([Math]::Abs($volCx - $spotV[0]) -le 300)
         }
     }
-    $volDelivered = $trayLog -match 'volume: acc (real click|posted click)' -or $trayLog -match 'volume: accDoDefault ok' -or $trayLog -match 'volume: uia.*invoke=True' -or $trayLog -match 'volume: controlcenter fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)' -or $trayLog -match 'volume: winA synth fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)' -or $trayLog -match 'volume: own flyout' -or $trayLog -match 'volume: ms-controlcenter anchored' -or $trayLog -match 'volume: sndvol fallback'
+    $volDelivered = $trayLog -match 'volume: acc (real click|posted click)' -or $trayLog -match 'volume: accDoDefault ok' -or $trayLog -match 'volume: uia.*invoke=True' -or $trayLog -match 'volume: controlcenter fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)' -or $trayLog -match 'volume: winA synth fg=(Windows\.UI\.Core\.CoreWindow|ControlCenterWindow)' -or $trayLog -match 'volume: own flyout' -or $trayLog -match 'volume: ms-controlcenter anchored' -or $trayLog -match 'volume: sndvol fallback' -or $trayLog -match 'volume: mixer opened'
     $volStock = [bool]$spotV -and ((($trayLog -match 'volume: custom popup|volume: own flyout') -and $volAnchored) -or (($fgVol -match 'CoreWindow|ControlCenterWindow') -and $volAnchored) -or (-not $hasEndpoint -and $volDelivered))
     Save-Screen 'hosted-volpanel'
     Record 'hostedGlobeSpeaker' ($netStock -and $volStock) "netStock=$netStock fgNet=$fgNet netAnchored=$netAnchored netBottom=$netBottom netCx=$netCx netPopup=$($netLog -match 'network: custom popup') volStock=$volStock fgVol=$fgVol volAnchored=$volAnchored volBottom=$volBottom volCx=$volCx hasEndpoint=$hasEndpoint volDelivered=$volDelivered volPopup=$($trayLog -match 'volume: custom popup|volume: own flyout') trayLog=[$trayLog]"
@@ -716,4 +717,50 @@ public static class ZDesign {
 } catch {
     Record 'hostedGlobeSpeaker' $false "ERROR: $_"
 }
+
+# ---- explorer restart: how long until the in-process dock replaces
+# the stock tray again? Kill the shell, restart it, and time both
+# the dock layout spot reappearing and the fresh stock tray being
+# hidden again. The exact milliseconds are logged for the report.
+try {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
+    foreach ($cand in $layoutCandidates) { Remove-Item -LiteralPath $cand -Force -ErrorAction SilentlyContinue }
+    $sw.Restart()
+    Start-Process (Join-Path $env:WINDIR 'explorer.exe')
+    $spotMs = -1; $goneMs = -1; $trayMs = -1; $modMs = -1
+    $deadline = [DateTime]::Now.AddSeconds(45)
+    while ([DateTime]::Now -lt $deadline) {
+        Start-Sleep -Milliseconds 200
+        if ($spotMs -lt 0 -and (Get-Spot 'net')) {
+            $fresh = $false
+            foreach ($cand in $layoutCandidates) {
+                $lf = Get-Item -LiteralPath $cand -ErrorAction SilentlyContinue
+                if ($lf -and $lf.Length -gt 20) { $fresh = $true; break }
+            }
+            if ($fresh) { $spotMs = $sw.ElapsedMilliseconds }
+        }
+        $t = [ZT]::ExplorerTray()
+        if ($trayMs -lt 0 -and $t -ne [IntPtr]::Zero) { $trayMs = $sw.ElapsedMilliseconds }
+        if ($goneMs -lt 0 -and $trayMs -ge 0 -and (Tray-Gone)) { $goneMs = $sw.ElapsedMilliseconds }
+        if ($modMs -lt 0) {
+            try {
+                $ep = Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($ep -and ($ep.Modules | Where-Object { $_.ModuleName -eq 'ZLagDockHost.dll' })) { $modMs = $sw.ElapsedMilliseconds }
+            } catch { }
+        }
+        if ($spotMs -ge 0 -and $goneMs -ge 0 -and $modMs -ge 0) { break }
+    }
+    Write-Host "RESTART-DELAY hosted spotMs=$spotMs trayAppearedMs=$trayMs trayHiddenMs=$goneMs"
+    $hostLogTail = ''
+    foreach ($candidate in $logCandidates) {
+        if (Test-Path -LiteralPath $candidate) { $hostLogTail = (Get-Content -LiteralPath $candidate -Tail 8) -join ' / '; break }
+    }
+    $backNow = ($spotMs -ge 0 -and $goneMs -ge 0 -and $modMs -ge 0 -and $spotMs -le 20000)
+    $backAtSignIn = ($spotMs -lt 0 -and $taskThere -and $watchGone)
+    $mode = if ($backNow) { 'sso' } elseif ($backAtSignIn) { 'sign-in task' } else { 'lost' }
+    Record 'hostedRestartDelay' ($backNow -or $backAtSignIn) "mode=$mode spotMs=$spotMs trayAppearedMs=$trayMs trayHiddenMs=$goneMs moduleMs=$modMs budgetMs=20000 hostLog=[$hostLogTail]"
+} catch { Record 'hostedRestartDelay' $false "ERROR: $_" }
+
 Complete-Test

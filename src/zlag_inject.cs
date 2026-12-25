@@ -490,11 +490,11 @@ internal static class Injector
         try
         {
             Process explorer = null;
-            for (int i = 0; i < 30 && explorer == null; i++)
+            for (int i = 0; i < 300 && explorer == null; i++)
             {
                 Process[] found = Process.GetProcessesByName("explorer");
                 if (found.Length > 0) { explorer = found[0]; }
-                else { ParkTaskbars(); Thread.Sleep(1000); }
+                else { ParkTaskbars(); Thread.Sleep(100); }
             }
             if (explorer == null) { Log("no explorer process"); RestoreTaskbars(); return 2; }
             using (explorer)
@@ -511,9 +511,9 @@ internal static class Injector
                 // At sign-in Explorer may still be settling;
                 // retry a failed injection before giving up.
                 int rc = 1;
-                for (int attempt = 0; attempt < 3 && rc != 0; attempt++)
+                for (int attempt = 0; attempt < 6 && rc != 0; attempt++)
                 {
-                    if (attempt > 0) { Thread.Sleep(2000); }
+                    if (attempt > 0) { Thread.Sleep(2000); ParkTaskbars(); }
                     rc = InjectOnce(dllPath, explorer);
                 }
                 if (rc != 0) { RestoreTaskbars(); return rc; }
@@ -531,6 +531,7 @@ internal static class Injector
         catch (Exception e) { Log("ERR " + e); RestoreTaskbars(); return 1; }
     }
 
+    
     private static string DefaultDllPath()
     {
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Z LAG\\Dock\\ZLagDockHost.dll");

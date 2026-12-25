@@ -927,6 +927,9 @@ namespace ZLag
         public string Key, Path, Title;
         public bool Pinned, Active;
         public List<IntPtr> Windows = new List<IntPtr>();
+        public List<App> Members;        // folder only: apps inside, as shown
+        public List<string> MemberKeys;  // folder only: every member key
+        public string FolderSig;         // folder only: icon cache signature
     }
 
     internal sealed class Item
@@ -935,6 +938,262 @@ namespace ZLag
         public string Kind;        // z, app, tray, status, arrow, clock
         public App App;
         public TrayIcon Icon;
+        public Rectangle DrawArea;   // magnified draw rect (hover hit-test)
+    }
+
+    // Live WASAPI audio-session meter: finds the app that is
+    // actually producing sound right now and publishes its
+    // process name, icon and per-channel peak levels for the
+    // media widget visualizer. Runs on its own MTA worker
+    // thread; every failure path just leaves the widget hidden.
+    internal static class MediaMeter
+    {
+        [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+        private class EnumCom { }
+
+        [DllImport("ole32.dll")]
+        private static extern int CoInitializeEx(IntPtr reserved, uint coinit);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int cmd);
+
+        [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IMMDeviceEnumerator
+        {
+            int EnumAudioEndpoints(int dataFlow, int stateMask, IntPtr devices);
+            int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
+        }
+
+        [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807383F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IMMDevice
+        {
+            int Activate(ref Guid iid, uint clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object iface);
+            int OpenPropertyStore(int access, IntPtr store);
+            int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+            int GetState(out uint state);
+        }
+
+        [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E565F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IAudioMeterInformation
+        {
+            int GetPeakValue(int channelNumber, out float peakValue);
+            int GetMetersPeakValues(out uint channelCount, float[] peakValues);
+            int GetChannelCount(out uint channelCount);
+        }
+
+        [ComImport, Guid("BFB7FF88-2478-4936-8DF3-72393C3491D9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IAudioSessionManager2
+        {
+            int GetAudioSessionControl(IntPtr sessionGuid, uint streamFlags, out IntPtr control);
+            int GetSimpleAudioVolume(int pid, uint streamFlags, out IntPtr volume);
+            int GetSessionEnumeration(out IAudioSessionEnumeration sessions);
+            int CancelSessionsThatCantDuck();
+        }
+
+        [ComImport, Guid("77AA99A0-1B21-4689-9C8C-3A34C3A0C8D5"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IAudioSessionEnumeration
+        {
+            int GetCount(out uint count);
+            int GetSession(int index, out IAudioSessionControl control);
+        }
+
+        [ComImport, Guid("F4B1A599-7266-4C92-B27A-856B36552882"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IAudioSessionControl
+        {
+            int GetState(out int state);
+        }
+
+        [ComImport, Guid("E2C86496-6D9F-4C6A-A0D0-4B2D4B5C6B7E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IAudioSessionControl2 : IAudioSessionControl
+        {
+            int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string retString);
+            int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string retString);
+            int GetProcessId(out int pid);
+        }
+
+        public static volatile bool Active;
+        public static volatile string AppName;
+        public static volatile string AppPath;
+        public static volatile int AppPid;
+        public static volatile float[] Levels;
+        public static volatile Icon AppIcon;
+
+        private static bool started;
+        private static bool loggedEnumFail;
+        private static bool loggedNoCtl2;
+
+        public static void EnsureStarted()
+        {
+            if (started) { return; }
+            started = true;
+            try
+            {
+                Thread t = new Thread(delegate() { Run(); });
+                t.IsBackground = true;
+                t.Name = "ZLagMediaMeter";
+                t.Start();
+            }
+            catch (Exception) { }
+        }
+
+        public static void Activate()
+        {
+            try
+            {
+                Process p = Process.GetProcessById(AppPid);
+                IntPtr h = p.MainWindowHandle;
+                if (h != IntPtr.Zero) { ShowWindow(h, 9); SetForegroundWindow(h); }
+            }
+            catch (Exception) { }
+        }
+
+        private static void Log(string text)
+        {
+            try { TrayHost.LogTray(text); } catch (Exception) { }
+        }
+
+        private static float[] ReadPeaks(IAudioMeterInformation meter, float[] buffer)
+        {
+            if (meter == null) { return null; }
+            try
+            {
+                uint channels;
+                if (meter.GetChannelCount(out channels) != 0 || channels == 0 || channels > 32) { return null; }
+                if (buffer == null || buffer.Length < (int)channels) { buffer = new float[channels]; }
+                uint got;
+                if (meter.GetMetersPeakValues(out got, buffer) != 0) { return null; }
+                int n = Math.Min((int)channels, buffer.Length);
+                float[] copy = new float[n];
+                Array.Copy(buffer, copy, n);
+                return copy;
+            }
+            catch (Exception) { return null; }
+        }
+
+        private static float MaxOf(float[] values)
+        {
+            float m = 0f;
+            if (values != null) { foreach (float v in values) { if (v > m) { m = v; } } }
+            return m;
+        }
+
+        private static void Run()
+        {
+            try { CoInitializeEx(IntPtr.Zero, 0); } catch (Exception) { }
+            IMMDevice device = null;
+            IAudioMeterInformation masterMeter = null;
+            IAudioSessionManager2 manager = null;
+            try
+            {
+                object en = Activator.CreateInstance(typeof(EnumCom));
+                IMMDeviceEnumerator enumerator = en as IMMDeviceEnumerator;
+                if (enumerator == null) { Log("media: enumerator cast failed"); return; }
+                int hr = enumerator.GetDefaultAudioEndpoint(0, 0, out device);
+                if (hr != 0 || device == null) { Log("media: no default endpoint hr=" + hr); return; }
+                object meterObj;
+                Guid meterIid = new Guid("C02216F6-8C67-4B5B-9D00-D008E73E565F");
+                hr = device.Activate(ref meterIid, 23, IntPtr.Zero, out meterObj);
+                if (hr == 0) { masterMeter = meterObj as IAudioMeterInformation; }
+                object mgrObj;
+                Guid mgrIid = new Guid("BFB7FF88-2478-4936-8DF3-72393C3491D9");
+                hr = device.Activate(ref mgrIid, 23, IntPtr.Zero, out mgrObj);
+                if (hr == 0) { manager = mgrObj as IAudioSessionManager2; }
+                Log("media: meter ready master=" + (masterMeter != null) + " sessions=" + (manager != null));
+            }
+            catch (Exception e) { Log("media: init failed " + e.GetType().Name); return; }
+
+            float[] buffer = new float[8];
+            int sinceEnum = 1000;
+            int bestPid = 0; string bestName = null; string bestPath = null; Icon bestIcon = null;
+            while (true)
+            {
+                float[] masterPeaks = ReadPeaks(masterMeter, buffer);
+                float masterPeak = MaxOf(masterPeaks);
+                if (sinceEnum >= 25)
+                {
+                    sinceEnum = 0;
+                    int foundPid = 0; float foundPeak = -1f; float[] foundPeaks = null;
+                    try
+                    {
+                        IAudioSessionEnumeration sessions = null;
+                        int enumHr = -1;
+                        if (manager != null) { enumHr = manager.GetSessionEnumeration(out sessions); }
+                        if (manager == null || enumHr != 0 || sessions == null)
+                        {
+                            if (!loggedEnumFail) { loggedEnumFail = true; Log("media: session enum hr=" + enumHr); }
+                        }
+                        else
+                        {
+                            uint count;
+                            if (sessions.GetCount(out count) == 0)
+                            {
+                                for (uint si = 0; si < count && si < 128; si++)
+                                {
+                                    IAudioSessionControl ctl;
+                                    if (sessions.GetSession((int)si, out ctl) != 0 || ctl == null) { continue; }
+                                    try
+                                    {
+                                        int state;
+                                        if (ctl.GetState(out state) != 0 || state != 0) { continue; }
+                                        int pid = 0;
+                                        IAudioSessionControl2 ctl2 = ctl as IAudioSessionControl2;
+                                        if (ctl2 != null) { ctl2.GetProcessId(out pid); }
+                                        else if (!loggedNoCtl2) { loggedNoCtl2 = true; Log("media: session control2 cast failed"); }
+                                        float[] sp = ReadPeaks(ctl as IAudioMeterInformation, buffer);
+                                        float pk = MaxOf(sp);
+                                        if (pk > foundPeak) { foundPeak = pk; foundPid = pid; foundPeaks = sp; }
+                                    }
+                                    catch (Exception) { }
+                                    finally { try { Marshal.ReleaseComObject(ctl); } catch (Exception) { } }
+                                }
+                            }
+                            try { Marshal.ReleaseComObject(sessions); } catch (Exception) { }
+                        }
+                    }
+                    catch (Exception) { }
+                    if (foundPid != 0 && foundPeak > 0.002f)
+                    {
+                        if (foundPid != bestPid)
+                        {
+                            bestPid = foundPid; bestName = "Audio"; bestPath = ""; bestIcon = null;
+                            try
+                            {
+                                Process pr = Process.GetProcessById(foundPid);
+                                bestName = pr.ProcessName;
+                                bestPath = pr.MainModule.FileName;
+                            }
+                            catch (Exception) { }
+                            if (bestPath != null && bestPath.Length > 0)
+                            {
+                                try { bestIcon = Icon.ExtractAssociatedIcon(bestPath); } catch (Exception) { }
+                            }
+                            Log("media: app=" + bestName + " pid=" + bestPid);
+                        }
+                        AppPid = bestPid; AppName = bestName; AppPath = bestPath; AppIcon = bestIcon;
+                        Levels = foundPeaks != null ? foundPeaks : masterPeaks;
+                        Active = true;
+                    }
+                    else if (masterPeak > 0.02f && bestPid != 0)
+                    {
+                        Levels = masterPeaks; Active = true;
+                    }
+                    else
+                    {
+                        Active = false;
+                        if (bestPid != 0) { Log("media: idle"); bestPid = 0; }
+                    }
+                }
+                else if (Active && masterPeaks != null)
+                {
+                    Levels = masterPeaks;
+                }
+                sinceEnum++;
+                Thread.Sleep(40);
+            }
+        }
     }
 
     internal sealed class Dock : Form
@@ -1043,9 +1302,12 @@ namespace ZLag
         // Icon drag-to-rearrange: press an app tile, drag sideways,
         // release to drop. The order persists in dock-order.txt.
         private string dragKey;
+        private string dragFolderKey;   // tile under the drag pointer (drop = folder), else null
         private int dragStartX, dragCurX, dragTarget = -1;
         private bool dragMoved;
         private readonly string orderFile = System.IO.Path.Combine(Settings.Folder, "dock-order.txt");
+        private readonly Dictionary<string, List<string>> folders = new Dictionary<string, List<string>>();
+        private readonly string foldersFile = System.IO.Path.Combine(Settings.Folder, "dock-folders.txt");
         private bool hasSavedOrder;
         private bool hidden, covered, menuOpen;
         private bool restored;   // in-process restore escape consumed: this dock is done
@@ -1053,7 +1315,7 @@ namespace ZLag
         private readonly bool showTray = Settings.Get("showtray", 1) == 1, showStatus = Settings.Get("showstatus", 1) == 1,
                               showClock = Settings.Get("showclock", 1) == 1;
         private readonly bool showWidgetSys = Settings.Get("widgetsys", 1) == 1, showWidgetNet = Settings.Get("widgetnet", 1) == 1,
-                              showWidgetBat = Settings.Get("widgetbat", 1) == 1, showWidgetWx = Settings.Get("widgetwx", 1) == 1;
+                              showWidgetBat = Settings.Get("widgetbat", 1) == 1, showWidgetWx = Settings.Get("widgetwx", 1) == 1, showWidgetMedia = Settings.Get("widgetmedia", 1) == 1;
         private readonly bool animateZoom = Settings.Get("hoverzoom", 1) == 1;
         private readonly float maxScale = Math.Max(1f, Math.Min(2f, Settings.Get("zoomscale", 160) / 100f));
         private readonly int dockTemplate = Math.Max(0, Math.Min(12, Settings.Get("docktemplate", 9)));
@@ -1063,6 +1325,7 @@ namespace ZLag
         private static readonly Brush DarkDim = new SolidBrush(Color.FromArgb(96, 102, 116));
         private readonly int bgAlpha = Math.Max(60, Math.Min(255, Settings.Get("bgalpha", 165)));
         private readonly System.Windows.Forms.Timer edge = new System.Windows.Forms.Timer();
+        private readonly System.Windows.Forms.Timer mediaTimer = new System.Windows.Forms.Timer();
         private readonly System.Windows.Forms.Timer zoomTimer = new System.Windows.Forms.Timer();
         // Portions derived from lumbak (https://github.com/Joansitoh/lumbak),
         // MIT License, Copyright (c) Joansitoh.
@@ -1071,6 +1334,7 @@ namespace ZLag
         // directly each frame -- no lag, however fast it moves.
         private float magT;
         private int magLastX = -1;              // screen x of pointer while magnifying (-1: none)
+        private int rowEndX = -1;                // screen x past the row end (widgets incl.), -1: unset
         private int zoomLastTick;               // TickCount of the last magnifier frame
         private bool zoomAnimating;             // true while the magnifier is not at rest
         private int magRowLeft, magRowRight;    // screen px: rest tile row bounds (last draw)
@@ -1120,6 +1384,7 @@ namespace ZLag
         // ---- pins ------------------------------------------------------------
         private void LoadPins()
         {
+        LoadFolders();
             if (File.Exists(pinFile)) { pins.AddRange(File.ReadAllLines(pinFile)); }
             else { pins.Add(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")); }
             // A saved icon drag order seeds the running order and from
@@ -1139,6 +1404,46 @@ namespace ZLag
             catch (Exception) { }
         }
 
+        private void LoadFolders()
+        {
+            folders.Clear();
+            try
+            {
+                if (!File.Exists(foldersFile)) { return; }
+                foreach (string line in File.ReadAllLines(foldersFile))
+                {
+                    string[] cells = line.Split('\t');
+                    if (cells.Length < 3) { continue; }
+                    string key = cells[0].Trim();
+                    if (!key.StartsWith("folder:")) { continue; }
+                    List<string> members = new List<string>();
+                    for (int i = 1; i < cells.Length; i++)
+                    {
+                        string m = cells[i].Trim();
+                        if (m.Length > 0 && !members.Contains(m)) { members.Add(m); }
+                    }
+                    if (members.Count >= 2 && !folders.ContainsKey(key)) { folders[key] = members; }
+                }
+            }
+            catch (Exception) { }
+        }
+        
+        private void SaveFolders()
+        {
+            try
+            {
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(foldersFile));
+                List<string> lines = new List<string>();
+                foreach (KeyValuePair<string, List<string>> kv in folders)
+                {
+                    if (kv.Value.Count < 2) { continue; }
+                    lines.Add(kv.Key + "\t" + string.Join("\t", kv.Value.ToArray()));
+                }
+                File.WriteAllLines(foldersFile, lines.ToArray());
+            }
+            catch (Exception) { }
+        }
+        
         private void SavePins()
         {
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(pinFile));
@@ -1238,9 +1543,10 @@ namespace ZLag
             }, IntPtr.Zero);
             // Keep running apps in the order they first appeared.
             foreach (App app in running) { if (!order.Contains(app.Key)) { order.Add(app.Key); } }
-            order.RemoveAll(delegate(string key) { return !byKey.ContainsKey(key); });
+            order.RemoveAll(delegate(string key) { return !byKey.ContainsKey(key) && !folders.ContainsKey(key); });
             running.Sort(delegate(App a, App b) { return order.IndexOf(a.Key).CompareTo(order.IndexOf(b.Key)); });
             apps.AddRange(running);
+            CollapseFolders(apps, byKey);
             // After a drag, the saved order rules across the
             // pinned/running boundary too (stable for unsaved apps).
             if (hasSavedOrder && order.Count > 0)
@@ -1257,10 +1563,95 @@ namespace ZLag
             }
         }
 
+        // Folders: member apps collapse into one folder tile at the
+        // first member's place. A folder with no member present is not
+        // shown (its order key survives via the prune exception above).
+        private void CollapseFolders(List<App> list, Dictionary<string, App> byKey)
+        {
+            if (folders.Count == 0) { return; }
+            Dictionary<string, App> pseudo = new Dictionary<string, App>();
+            HashSet<string> claimed = new HashSet<string>();
+            foreach (KeyValuePair<string, List<string>> kv in folders)
+            {
+                List<App> present = new List<App>();
+                foreach (string mk in kv.Value)
+                {
+                    App member;
+                    if (byKey.TryGetValue(mk, out member) && !claimed.Contains(mk)) { present.Add(member); }
+                }
+                if (present.Count == 0) { continue; }
+                foreach (App m in present) { claimed.Add(m.Key); }
+                App folder = new App();
+                folder.Key = kv.Key;
+                folder.Path = "";
+                folder.Title = "Folder (" + present.Count + (present.Count == 1 ? " app)" : " apps)");
+                folder.Members = present;
+                folder.MemberKeys = new List<string>(kv.Value);
+                folder.FolderSig = string.Join(",", present.ConvertAll(delegate(App a) { return a.Key; }).ToArray());
+                pseudo[kv.Key] = folder;
+            }
+            if (pseudo.Count == 0) { return; }
+            Dictionary<string, string> memberToFolder = new Dictionary<string, string>();
+            foreach (KeyValuePair<string, App> kv in pseudo)
+            {
+                foreach (App m in kv.Value.Members) { memberToFolder[m.Key] = kv.Key; }
+            }
+            List<App> rebuilt = new List<App>();
+            HashSet<string> placed = new HashSet<string>();
+            foreach (App a in list)
+            {
+                string fk;
+                if (memberToFolder.TryGetValue(a.Key, out fk))
+                {
+                    if (placed.Add(fk)) { rebuilt.Add(pseudo[fk]); }
+                    continue;
+                }
+                rebuilt.Add(a);
+            }
+            list.Clear();
+            list.AddRange(rebuilt);
+        }
+        
+        // A folder's tile: its first apps' icons in a centred 2-wide
+        // grid on a soft glass rounded square (cached by membership).
+        private Bitmap FolderIconFor(App app)
+        {
+            string cacheKey = app.Key + "|" + (app.FolderSig ?? "");
+            Bitmap cached;
+            if (icons.TryGetValue(cacheKey, out cached)) { return cached; }
+            Bitmap bmp = new Bitmap(128, 128, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                using (GraphicsPath bg = Rounded(new RectangleF(4, 4, 120, 120), 26f))
+                using (SolidBrush fill = new SolidBrush(Color.FromArgb(56, 230, 238, 255)))
+                using (Pen edge = new Pen(Color.FromArgb(120, 255, 255, 255), 2f))
+                {
+                    g.FillPath(fill, bg);
+                    g.DrawPath(edge, bg);
+                }
+                int n = Math.Min(4, app.Members.Count);
+                int cell = 52, gap8 = 8;
+                int cols = Math.Min(2, n), rows = (n + 1) / 2;
+                int totalW = cols * cell + (cols - 1) * gap8;
+                int totalH = rows * cell + (rows - 1) * gap8;
+                int x0 = (128 - totalW) / 2, y0 = (128 - totalH) / 2;
+                for (int i = 0; i < n; i++)
+                {
+                    Rectangle dst = new Rectangle(x0 + (i % cols) * (cell + gap8), y0 + (i / cols) * (cell + gap8), cell, cell);
+                    try { g.DrawImage(IconFor(app.Members[i]), dst); } catch (Exception) { }
+                }
+            }
+            icons[cacheKey] = bmp;
+            return bmp;
+        }
+        
         private Bitmap IconFor(App app)
         {
             Bitmap image;
             if (icons.TryGetValue(app.Key, out image)) { return image; }
+            if (app.Members != null) { return FolderIconFor(app); }
             IntPtr handle = IntPtr.Zero;
             bool owned = false;
             if (app.Path.Length > 0 && !app.Key.StartsWith("title:"))
@@ -1430,20 +1821,21 @@ namespace ZLag
             // All tray icons show at once in one small row (no overflow
             // arrow, no custom menus); network and volume are separate
             // press targets that reach Windows' own flyouts/menus.
-            int small = S(24), smallGap = S(8), statusWidth = showStatus ? S(48) + (HasBatteryGlyph() ? S(16) : 0) : 0;
+            int small = S(24), smallGap = S(8), statusWidth = showStatus ? S(60) + (HasBatteryGlyph() ? S(62) : 0) : 0;
             List<TrayIcon> trayIcons = host != null && showTray ? host.Visible() : new List<TrayIcon>();
             int trayArea = trayIcons.Count * (small + smallGap);
             Rectangle screen = Screen.PrimaryScreen.Bounds;
             int widgetSysW = showWidgetSys ? S(100) : 0, widgetNetW = showWidgetNet ? S(116) : 0;
-            int widgetBatW = showWidgetBat && HasBatteryGlyph() ? S(50) : 0;
-            int widgetWxW = showWidgetWx && WeatherText() != null ? S(100) : 0;
+            int widgetBatW = showWidgetBat && HasBatteryGlyph() ? S(76) : 0;
+            int widgetWxW = showWidgetWx && WeatherText() != null ? S(Math.Min(190, Math.Max(84, 30 + WeatherText().Length * 7))) : 0;
+            int widgetMediaW = showWidgetMedia && MediaMeter.Active ? S(172) : 0;
             // Fit the screen: on narrow displays drop widgets from the
             // right (weather, battery, network, system) rather than
             // pushing the dock's left edge (the Z logo) off-screen.
             while (true)
             {
-                int wc = (widgetSysW > 0 ? 1 : 0) + (widgetNetW > 0 ? 1 : 0) + (widgetBatW > 0 ? 1 : 0) + (widgetWxW > 0 ? 1 : 0);
-                int ww = widgetSysW + widgetNetW + widgetBatW + widgetWxW + (wc > 0 ? S(10) * wc : 0);
+                int wc = (widgetSysW > 0 ? 1 : 0) + (widgetNetW > 0 ? 1 : 0) + (widgetBatW > 0 ? 1 : 0) + (widgetWxW > 0 ? 1 : 0) + (widgetMediaW > 0 ? 1 : 0);
+                int ww = widgetSysW + widgetNetW + widgetBatW + widgetWxW + widgetMediaW + (wc > 0 ? S(10) * wc : 0);
                 int total = pad * 2 + (apps.Count + 1) * (icon + gap) + reachL + reachR + S(14) + trayArea + statusWidth + smallGap
                             + (showClock ? gap + clockWidth : 0) + ww + S(20);
                 if (total <= screen.Width) { dockWidth = total - S(20); break; }
@@ -1451,6 +1843,7 @@ namespace ZLag
                 if (widgetBatW > 0) { widgetBatW = 0; continue; }
                 if (widgetNetW > 0) { widgetNetW = 0; continue; }
                 if (widgetSysW > 0) { widgetSysW = 0; continue; }
+                if (widgetMediaW > 0) { widgetMediaW = 0; continue; }
                 dockWidth = total - S(20); break;
             }
             int width = dockWidth + S(20), fullHeight = height + lift;
@@ -1505,14 +1898,28 @@ namespace ZLag
                     // (the hero preview's separate bubbles), same glass
                     // paint, small gap between. Slot math is unchanged;
                     // only the background splits in two.
-                    int wcNow = (widgetSysW > 0 ? 1 : 0) + (widgetNetW > 0 ? 1 : 0) + (widgetBatW > 0 ? 1 : 0) + (widgetWxW > 0 ? 1 : 0);
-                    if (wcNow > 0)
+                    // Separate glass pills per widget category
+                    // (media / system / weather), like the reference
+                    // strips: each group gets its own bubble with a
+                    // gap from its neighbours. Slot math (and thus
+                    // every hit area) is unchanged; only the
+                    // background painting splits.
+                    int mediaGroupW = widgetMediaW;
+                    int sysGroupW = widgetSysW + widgetNetW + widgetBatW
+                        + (widgetSysW > 0 && (widgetNetW > 0 || widgetBatW > 0) ? S(10) : 0)
+                        + (widgetNetW > 0 && widgetBatW > 0 ? S(10) : 0);
+                    int wxGroupW = widgetWxW;
+                    int groupCount = (mediaGroupW > 0 ? 1 : 0) + (sysGroupW > 0 ? 1 : 0) + (wxGroupW > 0 ? 1 : 0);
+                    if (groupCount > 0)
                     {
                         int widgetStartX = S(10) + pad + reachL + (apps.Count + 1) * (icon + gap) + S(14) + trayArea
                             + (showStatus ? statusWidth + smallGap : 0) + (showClock ? clockWidth + gap : 0) + magShiftAfter;
                         float mainRight = widgetStartX - S(6) - S(8);
                         DrawBubble(g, new RectangleF(S(10), lift, Math.Max(S(30), mainRight - S(10)), height - S(2)));
-                        DrawBubble(g, new RectangleF(widgetStartX - S(6), lift, S(10) + dockWidth - S(6) - (widgetStartX - S(6)), height - S(2)));
+                        int gx = widgetStartX;
+                        if (mediaGroupW > 0) { DrawBubble(g, new RectangleF(gx - S(6), lift, mediaGroupW + S(12), height - S(2))); gx += mediaGroupW + S(10); }
+                        if (sysGroupW > 0) { DrawBubble(g, new RectangleF(gx - S(6), lift, sysGroupW + S(12), height - S(2))); gx += sysGroupW + S(10); }
+                        if (wxGroupW > 0) { DrawBubble(g, new RectangleF(gx - S(6), lift, wxGroupW + S(12), height - S(2))); gx += wxGroupW + S(10); }
                     }
                     else
                     {
@@ -1522,7 +1929,7 @@ namespace ZLag
                     Item[] prevSlots = dragMoved ? slots.ToArray() : null;
                     slots.Clear();
                     int x = S(10) + pad + reachL, top = lift + S(9);
-                    if (prevSlots != null)
+                    if (prevSlots != null && dragFolderKey == null)
                     {
                         // Drop-position bar between the other tiles.
                         List<Rectangle> tileAreas = new List<Rectangle>();
@@ -1555,6 +1962,7 @@ namespace ZLag
                             draw = new Rectangle(draw.X + (draw.Width - nw) / 2 + tileOffset, draw.Bottom - nh, nw, nh);
                         }
                         else if (tileOffset != 0) { draw.Offset(tileOffset, 0); }
+                        item.DrawArea = draw;
                         if (dragMoved && i > 0 && apps[i - 1].Key == dragKey)
                         {
                             // The dragged tile follows the pointer, lifted.
@@ -1581,6 +1989,15 @@ namespace ZLag
                             App app = apps[i - 1];
                             item.App = app;
                             g.DrawImage(IconFor(app), draw);
+                            if (dragMoved && dragFolderKey != null && app.Key == dragFolderKey)
+                            {
+                                Rectangle ring = Rectangle.Inflate(draw, S(4), S(4));
+                                using (Pen pen = new Pen(Color.FromArgb(0, 200, 255), Math.Max(2f, 2.5f * scale)))
+                                using (GraphicsPath rp = Rounded(ring, S(10)))
+                                {
+                                    g.DrawPath(pen, rp);
+                                }
+                            }
                             if (app.Windows.Count > 0)
                             {
                                 // Floating glass templates (previews): a dot
@@ -1628,23 +2045,31 @@ namespace ZLag
                     // with the speaker.
                     if (showStatus)
                     {
-                        int netWidth = S(24), volWidth = statusWidth - netWidth;
+                        int netWidth = S(30), volWidth = S(30);
+                        int batSlotW = HasBatteryGlyph() ? S(62) : 0;
                         using (StringFormat middle = new StringFormat())
                         {
                             middle.Alignment = StringAlignment.Center;
                             middle.LineAlignment = StringAlignment.Center;
                             Item net = AddSlot("net", new Rectangle(x, top, netWidth, icon));
-                            using (Font glyphs = new Font("Segoe MDL2 Assets", 10.5f * scale))
+                            using (Font glyphs = new Font("Segoe MDL2 Assets", 15f * scale))
                             {
                                 g.DrawString(NetGlyph(), glyphs, dockTemplate == 12 ? (Brush)DarkInk : Brushes.Gainsboro, net.Area, middle);
                             }
                             x += netWidth;
                             Item vol = AddSlot("vol", new Rectangle(x, top, volWidth, icon));
-                            using (Font glyphs = new Font("Segoe MDL2 Assets", 10.5f * scale))
+                            using (Font glyphs = new Font("Segoe MDL2 Assets", 15f * scale))
                             {
                                 g.DrawString(VolGlyphs(), glyphs, dockTemplate == 12 ? (Brush)DarkInk : Brushes.Gainsboro, vol.Area, middle);
                             }
-                            x += volWidth + smallGap;
+                            x += volWidth;
+                            if (batSlotW > 0)
+                            {
+                                AddSlot("batst", new Rectangle(x, top, batSlotW, icon));
+                                DrawBatteryStatus(g, x, top, batSlotW, icon);
+                                x += batSlotW;
+                            }
+                            x += smallGap;
                         }
                     }
                     if (showClock)
@@ -1655,13 +2080,17 @@ namespace ZLag
                         using (StringFormat center = new StringFormat())
                         {
                             center.Alignment = StringAlignment.Center;
-                            g.DrawString(DateTime.Now.ToShortTimeString(), time, dockTemplate == 12 ? (Brush)DarkInk : Brushes.White, new RectangleF(x, top, clockWidth, S(22)), center);
+                            string timeText = DateTime.Now.ToShortTimeString();
+                            g.DrawString(timeText, time, dockTemplate == 12 ? (Brush)DarkInk : Brushes.White, new RectangleF(x, top, clockWidth, S(22)), center);
                             g.DrawString(DateTime.Now.ToShortDateString(), date, dockTemplate == 12 ? (Brush)DarkDim : Brushes.Silver, new RectangleF(x, top + S(22), clockWidth, S(18)), center);
                             if (notifications != null && notifications.Unread > 0)
                             {
                                 using (SolidBrush dot = new SolidBrush(Color.FromArgb(0, 200, 255)))
                                 {
-                                    g.FillEllipse(dot, x + clockWidth - S(8), top + S(4), S(8), S(8));
+                                    // Dot rides right after the time text, not the clock's far edge.
+                                    float tw = g.MeasureString(timeText, time).Width;
+                                    float dotX = x + Math.Max(0f, (clockWidth - tw) / 2f) + tw + S(3);
+                                    g.FillEllipse(dot, Math.Min(dotX, x + clockWidth - S(7)), top + S(3), S(7), S(7));
                                 }
                             }
                         }
@@ -1672,10 +2101,12 @@ namespace ZLag
                     // lumbak dock popularized): system load, network
                     // throughput, battery and weather -- each its own
                     // press target opening its own surface.
-                    if (widgetSysW > 0) { DrawWidget(g, "wsys", x, top, widgetSysW, "CPU \u00B7 RAM", SysLoadText()); x += widgetSysW + S(10); }
-                    if (widgetNetW > 0) { DrawWidget(g, "wnet", x, top, widgetNetW, "DOWN \u00B7 UP", NetSpeedText()); x += widgetNetW + S(10); }
-                    if (widgetBatW > 0) { DrawWidget(g, "wbat", x, top, widgetBatW, "BATTERY", BatteryText()); x += widgetBatW + S(10); }
-                    if (widgetWxW > 0) { DrawWidget(g, "wwx", x, top, widgetWxW, "WEATHER", WeatherText()); x += widgetWxW + S(10); }
+                    if (widgetMediaW > 0) { DrawMediaWidget(g, x, top, widgetMediaW, WidgetFactor(x + widgetMediaW / 2, left, magUnit, magAmount, icon + gap)); x += widgetMediaW + S(10); }
+                    if (widgetSysW > 0) { DrawWidget(g, "wsys", x, top, widgetSysW, "CPU \u00B7 RAM", SysLoadText(), WidgetFactor(x + widgetSysW / 2, left, magUnit, magAmount, icon + gap)); x += widgetSysW + S(10); }
+                    if (widgetNetW > 0) { DrawWidget(g, "wnet", x, top, widgetNetW, "DOWN \u00B7 UP", NetSpeedText(), WidgetFactor(x + widgetNetW / 2, left, magUnit, magAmount, icon + gap)); x += widgetNetW + S(10); }
+                    if (widgetBatW > 0) { DrawWidget(g, "wbat", x, top, widgetBatW, "BATTERY", BatteryText(), WidgetFactor(x + widgetBatW / 2, left, magUnit, magAmount, icon + gap)); x += widgetBatW + S(10); }
+                    if (widgetWxW > 0) { DrawWidget(g, "wwx", x, top, widgetWxW, "WEATHER", WeatherText(), WidgetFactor(x + widgetWxW / 2, left, magUnit, magAmount, icon + gap)); x += widgetWxW + S(10); }
+                    rowEndX = left + x;   // screenspace row end (PointerOverRow)
                 }
                 // While the magnifier is active only the pixels move: skipping
                 // the layout write and the topmost re-assert per frame
@@ -1687,20 +2118,137 @@ namespace ZLag
             }
         }
 
-        private void DrawWidget(Graphics g, string kind, int x, int top, int w, string label, string value)
+        // Per-widget hover magnification factor (1 = rest), from the
+        // same falloff the tiles use. Pointer x is screen-space, the
+        // widget center canvas-space; canvasLeft bridges the two.
+        private float WidgetFactor(int centerCanvasX, int canvasLeft, float magUnit, float magAmount, float pitch)
+        {
+            if (magUnit <= 0f || magAmount <= 0f || magLastX < 0 || pitch <= 0f) { return 1f; }
+            float d = (magLastX - canvasLeft) - centerCanvasX;
+            float f = 1f + magUnit * magAmount * MagnifyFalloff(d, pitch);
+            return f > 1.45f ? 1.45f : f;
+        }
+        
+        // Now-playing media pill: the app icon of whatever is
+        // producing sound, its name, and a live peak visualizer
+        // fed by the WASAPI session meter (MediaMeter).
+        private void DrawMediaWidget(Graphics g, int x, int top, int w, float f)
+        {
+            AddSlot("wmedia", new Rectangle(x, top, w, S(40)));
+            float cx = x + w * 0.42f;
+            float bx = cx - w * f / 2f;
+            float by = top + S(40) - S(40) * f;
+            int iconSize = Math.Max(8, (int)(S(27) * f));
+            Icon appIcon = MediaMeter.AppIcon;
+            if (appIcon != null)
+            {
+                g.DrawIcon(appIcon, new Rectangle((int)(bx + S(7) * f), (int)(by + S(6) * f), iconSize, iconSize));
+            }
+            string name = MediaMeter.AppName ?? "Audio";
+            using (Font title = new Font("Segoe UI Semibold", 10.5f * scale * f))
+            using (StringFormat leftFmt = new StringFormat())
+            {
+                leftFmt.Alignment = StringAlignment.Near;
+                leftFmt.LineAlignment = StringAlignment.Center;
+                leftFmt.FormatFlags = StringFormatFlags.NoWrap;
+                leftFmt.Trimming = StringTrimming.EllipsisCharacter;
+                g.DrawString(name, title, dockTemplate == 12 ? (Brush)DarkInk : Brushes.White, new RectangleF(bx + S(38) * f, by, Math.Max(S(10), (int)(w * f - S(38) * f - S(58) * f)), S(40) * f), leftFmt);
+            }
+            float[] lv = MediaMeter.Levels;
+            float zoneW = S(54) * f;
+            float zoneX = bx + w * f - zoneW - S(7) * f;
+            int bars = 5;
+            float gapF = S(3) * f;
+            float barW = Math.Max(2f, (zoneW - gapF * (bars - 1)) / bars);
+            float maxH = S(30) * f;
+            float baseY = by + S(40) * f - S(5) * f;
+            for (int b = 0; b < bars; b++)
+            {
+                float v = 0f;
+                if (lv != null && lv.Length > 0) { v = lv[Math.Min(lv.Length - 1, b * lv.Length / bars)]; }
+                float h = Math.Max(S(2) * f, Math.Min(maxH, v * maxH * 1.7f));
+                using (Brush bb = new SolidBrush(dockTemplate == 12 ? Color.FromArgb(140, 40, 90, 180) : Color.FromArgb(215, 140, 210, 255)))
+                {
+                    g.FillRectangle(bb, zoneX + b * (barW + gapF), baseY - h, barW, h);
+                }
+            }
+        }
+
+        // Laptop battery status segment: outline + charge fill,
+        // a lightning bolt while plugged in / charging, and the
+        // percentage as text. Hidden entirely on desktops.
+        private void DrawBatteryStatus(Graphics g, int x, int top, int w, int slotH)
+        {
+            PowerStatus power = SystemInformation.PowerStatus;
+            int pct = (int)Math.Round(power.BatteryLifePercent * 100);
+            bool charging = power.PowerLineStatus == PowerLineStatus.Online;
+            bool dark = dockTemplate == 12;
+            int bw = S(26), bh = S(13);
+            int bx = x + S(1), by = top + (slotH - bh) / 2;
+            using (Pen pen = new Pen(dark ? (Brush)DarkInk : Brushes.White, 1.4f))
+            using (GraphicsPath shell = Rounded(new RectangleF(bx, by, bw, bh), S(3)))
+            {
+                g.DrawPath(pen, shell);
+            }
+            using (SolidBrush nub = new SolidBrush(dark ? Color.FromArgb(28, 28, 34) : Color.FromArgb(235, 235, 235)))
+            {
+                g.FillRectangle(nub, bx + bw, by + bh / 2 - S(2), S(2), S(4));
+            }
+            int fillW = (int)((bw - S(4)) * pct / 100.0);
+            if (fillW > 0)
+            {
+                using (SolidBrush fb = new SolidBrush(charging ? Color.FromArgb(90, 205, 120) : (dark ? Color.FromArgb(28, 28, 34) : Color.FromArgb(235, 235, 235))))
+                {
+                    g.FillRectangle(fb, bx + S(2), by + S(2), fillW, bh - S(4));
+                }
+            }
+            if (charging)
+            {
+                float ccx = bx + bw / 2f, ccy = by + bh / 2f;
+                float hw = S(4), hh = S(6);
+                using (GraphicsPath bolt = new GraphicsPath())
+                using (SolidBrush bb = new SolidBrush(Color.FromArgb(255, 196, 38)))
+                {
+                    bolt.AddPolygon(new PointF[]
+                    {
+                        new PointF(ccx + hw * 0.3f, ccy - hh),
+                        new PointF(ccx - hw * 0.5f, ccy + hh * 0.1f),
+                        new PointF(ccx + hw * 0.05f, ccy + hh * 0.1f),
+                        new PointF(ccx - hw * 0.3f, ccy + hh),
+                        new PointF(ccx + hw * 0.5f, ccy - hh * 0.1f),
+                        new PointF(ccx - hw * 0.05f, ccy - hh * 0.1f),
+                    });
+                    g.FillPath(bb, bolt);
+                }
+            }
+            using (Font f = new Font("Segoe UI Semibold", 9.5f * scale))
+            using (StringFormat sf = new StringFormat())
+            {
+                sf.Alignment = StringAlignment.Near;
+                sf.LineAlignment = StringAlignment.Center;
+                g.DrawString(pct + "%", f, dark ? (Brush)DarkInk : Brushes.White, new RectangleF(bx + bw + S(5), top, Math.Max(4, w - bw - S(5)), slotH), sf);
+            }
+        }
+
+        private void DrawWidget(Graphics g, string kind, int x, int top, int w, string label, string value, float f)
         {
             AddSlot(kind, new Rectangle(x, top, w, S(40)));
-
+            // Hover magnification like the tiles: the contents grow
+            // around the slot's bottom, anchored a little left of centre
+            // so the last widget never spills past the pill's edge.
+            float cx = x + w * 0.42f;
+            float bx = cx - w * f / 2f;
+            float by = top + S(40) - S(40) * f;
             using (StringFormat center = new StringFormat())
             {
                 center.Alignment = StringAlignment.Center;
-                using (Font small = new Font("Segoe UI", 7.5f * scale))
+                using (Font small = new Font("Segoe UI", 7.5f * scale * f))
                 {
-                    g.DrawString(label, small, dockTemplate == 12 ? (Brush)DarkDim : Brushes.Silver, new RectangleF(x, top + S(1), w, S(13)), center);
+                    g.DrawString(label, small, dockTemplate == 12 ? (Brush)DarkDim : Brushes.Silver, new RectangleF(bx, by, w * f, S(13) * f), center);
                 }
-                using (Font val = new Font("Segoe UI Semibold", 10.5f * scale))
+                using (Font val = new Font("Segoe UI Semibold", 10.5f * scale * f))
                 {
-                    g.DrawString(value ?? "", val, dockTemplate == 12 ? (Brush)DarkInk : Brushes.White, new RectangleF(x, top + S(15), w, S(22)), center);
+                    g.DrawString(value ?? "", val, dockTemplate == 12 ? (Brush)DarkInk : Brushes.White, new RectangleF(bx, by + S(15) * f, w * f, S(22) * f), center);
                 }
             }
         }
@@ -1830,13 +2378,68 @@ namespace ZLag
         }
 
         private static volatile string weatherCache;
+        private static volatile string weatherPlace;   // detected/confirmed place name
         private static volatile string weatherFull;
         private static volatile bool weatherStarted;
 
+        // First "value":"..." string after marker inside a JSON slice
+        // (wttr.in's nearest_area block), or null. IndexOf-only: no regex
+        // surprises on the few hundred chars we slice out.
+        private static string JsonSliceValue(string slice, string marker)
+        {
+            int m = slice.IndexOf(marker);
+            if (m < 0) { return null; }
+            int v = slice.IndexOf("\"value\"", m);
+            if (v < 0) { return null; }
+            int q1 = slice.IndexOf('"', v + 7);
+            if (q1 < 0) { return null; }
+            int q2 = slice.IndexOf('"', q1 + 1);
+            if (q2 < 0) { return null; }
+            return slice.Substring(q1 + 1, q2 - q1 - 1);
+        }
+        
+        // The place name the weather widget shows: the searched-and-
+        // confirmed name while a location is set, the name typed as the
+        // location itself, or (blank location = automatic) wherever
+        // wttr.in detected this machine to be.
+        private static string WeatherPlaceDisplay()
+        {
+            string loc = Settings.GetText("weatherloc", "");
+            if (loc.Length == 0) { return weatherPlace; }
+            string confirmed = Settings.GetText("weatherplace", "");
+            if (confirmed.Length > 0) { return confirmed; }
+            return IsCoordText(loc) ? null : loc;
+        }
+        
+        private static bool IsCoordText(string s)
+        {
+            bool comma = false, digit = false;
+            foreach (char c in s)
+            {
+                if (c == ',') { comma = true; }
+                else if (char.IsDigit(c)) { digit = true; }
+                else if (c != '.' && c != '-' && c != ' ' && c != '+') { return false; }
+            }
+            return comma && digit;
+        }
+        
+        private static string WeatherTipText()
+        {
+            string place = WeatherPlaceDisplay();
+            return place != null ? "Weather in " + place + " \u00B7 click for the forecast"
+                                 : "Weather \u00B7 click for the forecast";
+        }
+        
         private static string WeatherText()
         {
             StartWeather();
-            return weatherCache;
+            if (weatherCache == null) { return null; }
+            string place = WeatherPlaceDisplay();
+            if (place == null) { return weatherCache; }
+            int deg = weatherCache.IndexOf('\u00B0');
+            string temp = deg >= 0 ? weatherCache.Substring(0, deg + 1) : weatherCache;
+            if (place.Length > 22) { place = place.Substring(0, 22); }
+            return temp + " " + place;
         }
 
         private static string WeatherDetail()
@@ -1884,6 +2487,24 @@ namespace ZLag
                     if (desc.Length > 14) { desc = desc.Substring(0, 14); }
                     weatherCache = mt.Groups[1].Value + "\u00B0 " + desc;
                     weatherFull = weatherCache;
+                    try
+                    {
+                        // Detected place (wttr.in's nearest area for the fetched
+                        // location): shown in the widget so the temperature always
+                        // says where it is. Settings can override with a searched,
+                        // confirmed place (weatherplace).
+                        int na = json.IndexOf("\"nearest_area\"");
+                        if (na >= 0)
+                        {
+                            string slice = json.Substring(na, Math.Min(600, json.Length - na));
+                            string area = JsonSliceValue(slice, "\"areaName\"");
+                            string country = JsonSliceValue(slice, "\"country\"");
+                            string place = area;
+                            if (place != null && country != null && country.Length > 0 && country != place) { place = place + ", " + country; }
+                            if (place != null) { weatherPlace = place; }
+                        }
+                    }
+                    catch (Exception) { }
                 }
             }
         }
@@ -2014,15 +2635,8 @@ namespace ZLag
 
         private static string VolGlyphs()
         {
-            string text = "\uE767";
-            if (HasBatteryGlyph())
-            {
-                PowerStatus power = SystemInformation.PowerStatus;
-                text += " " + (char)(0xE850 + (int)Math.Round(power.BatteryLifePercent * 9));
-            }
-            return text;
+            return "\uE767";
         }
-
         private static string StatusGlyphs() { return NetGlyph() + " " + VolGlyphs(); }
 
         private void Push(Bitmap canvas, int left, int top)
@@ -2185,6 +2799,7 @@ namespace ZLag
                 catch (Exception) { }
             }
             if (host != null) { host.Raise(); }
+            if (showWidgetMedia) { MediaMeter.EnsureStarted(); }
             if (notifications != null) { notifications.Tick(); }
             if (winKey != null && notifications != null) { winKey.PanelShown = notifications.PanelOpen; }
             if (DateTime.Now >= holdTaskbarUntil) { Taskbar.Hide(); }
@@ -2196,6 +2811,8 @@ namespace ZLag
             SetHidden(covered);
             if (hidden && volumeFlyout != null && volumeFlyout.Visible) { volumeFlyout.CloseFlyout(); }
             if (covered) { return; }
+            if (showWidgetMedia && MediaMeter.Active && !hidden) { if (!mediaTimer.Enabled) { mediaTimer.Start(); } }
+            else if (mediaTimer.Enabled) { mediaTimer.Stop(); }
             if (dragKey != null) { return; }   // mid icon-drag: keep the frame being dragged
             RaiseDock();
             if (IsHandleCreated)
@@ -2209,7 +2826,7 @@ namespace ZLag
             ReadWindows();
             StringBuilder state = new StringBuilder(DateTime.Now.ToString("g"));
             foreach (App app in apps) { state.Append('|').Append(app.Key).Append(app.Windows.Count).Append(app.Active); }
-            state.Append(Screen.PrimaryScreen.Bounds).Append(StatusGlyphs());
+            state.Append(Screen.PrimaryScreen.Bounds).Append(StatusGlyphs()).Append(BatteryText()).Append(MediaMeter.Active ? 1 : 0).Append(MediaMeter.AppPid);
             if (host != null) { host.Visible(); state.Append(host.Changes); }
             if (notifications != null) { state.Append('n').Append(notifications.Changes); }
             if (state.ToString() != signature) { signature = state.ToString(); Draw(); }
@@ -2315,6 +2932,23 @@ namespace ZLag
         }
 
         // ---- input -------------------------------------------------------------
+        // Hover hit-test that follows the magnified tiles: while the
+        // magnifier is up the pointer sits on grown draw rects, not the
+        // rest slots, so hover previews/tooltips use these. Clicks and
+        // drags keep using the rest slots (SlotAt) below.
+        private int SlotAtDraw(Point point)
+        {
+            if (magT > 0.01f)
+            {
+                for (int i = 0; i < slots.Count; i++)
+                {
+                    Rectangle d = slots[i].DrawArea;
+                    if (!d.IsEmpty && d.Contains(point)) { return i; }
+                }
+            }
+            return SlotAt(point);
+        }
+        
         private int SlotAt(Point point)
         {
             for (int i = 0; i < slots.Count; i++)
@@ -2380,6 +3014,7 @@ namespace ZLag
                 Rectangle screen = Screen.PrimaryScreen.Bounds;
                 int left = magRowLeft - (magT > 0f ? magReachL : 0);
                 int right = magRowRight + (magT > 0f ? magReachR : 0);
+                if (rowEndX > right) { right = rowEndX; }   // the widget strip counts as row too
                 return p.X >= left && p.X < right && p.Y >= dockScreenTop - magActiveGrow - S(6) && p.Y <= screen.Bottom;
             }
             catch (Exception) { return false; }
@@ -2431,10 +3066,10 @@ namespace ZLag
             Capture = true;
         }
 
-        private void DragMove(int x)
+        private void DragMove(Point p)
         {
-            dragCurX = x;
-            if (!dragMoved && Math.Abs(x - dragStartX) > S(6))
+            dragCurX = p.X;
+            if (!dragMoved && Math.Abs(p.X - dragStartX) > S(6))
             {
                 dragMoved = true;
                 hover = -1;
@@ -2443,7 +3078,15 @@ namespace ZLag
             }
             if (dragMoved)
             {
-                dragTarget = DragTargetIndex(x);
+                // Over another tile = folder drop (ringed there); between
+                // tiles = reorder (drop bar). See Draw.
+                int slot = SlotAtDraw(p);
+                dragFolderKey = null;
+                if (slot >= 0 && slots[slot].Kind == "app" && slots[slot].App != null && slots[slot].App.Key != dragKey)
+                {
+                    dragFolderKey = slots[slot].App.Key;
+                }
+                if (dragFolderKey == null) { dragTarget = DragTargetIndex(p.X); }
                 Draw();
             }
         }
@@ -2461,6 +3104,98 @@ namespace ZLag
             return target;
         }
 
+        private List<string> MemberKeysOf(string key)
+        {
+            List<string> members;
+            if (key != null && folders.TryGetValue(key, out members)) { return new List<string>(members); }
+            return new List<string>(new string[] { key });
+        }
+        
+        private string NextFolderKey()
+        {
+            int n = 1;
+            while (folders.ContainsKey("folder:" + n)) { n++; }
+            return "folder:" + n;
+        }
+        
+        // Drop one tile onto another: both (or their folders' whole
+        // contents) merge into a single folder tile where the target
+        // stood. The order persists like a drag reorder does.
+        private void CreateFolder(string draggedKey, string targetKey)
+        {
+            if (draggedKey == null || targetKey == null || draggedKey == targetKey) { return; }
+            List<string> dm = MemberKeysOf(draggedKey);
+            List<string> tm = MemberKeysOf(targetKey);
+            string folderKey;
+            List<string> members = new List<string>(tm);
+            foreach (string m in dm) { if (!members.Contains(m)) { members.Add(m); } }
+            if (folders.ContainsKey(targetKey)) { folderKey = targetKey; }
+            else if (folders.ContainsKey(draggedKey)) { folderKey = draggedKey; }
+            else { folderKey = NextFolderKey(); }
+            if (folderKey != draggedKey && folders.ContainsKey(draggedKey)) { folders.Remove(draggedKey); }
+            folders[folderKey] = members;
+            SaveFolders();
+            List<string> seq = new List<string>();
+            bool placed = false;
+            foreach (App a in apps)
+            {
+                if (a.Key == folderKey || members.Contains(a.Key) || a.Key == draggedKey || a.Key == targetKey)
+                {
+                    if (!placed) { seq.Add(folderKey); placed = true; }
+                    continue;
+                }
+                seq.Add(a.Key);
+            }
+            if (!placed) { seq.Add(folderKey); }
+            order.Clear();
+            order.AddRange(seq);
+            hasSavedOrder = true;
+            SaveOrder();
+            signature = "";
+        }
+        
+        private void UngroupFolder(string folderKey)
+        {
+            List<string> members;
+            if (folderKey == null || !folders.TryGetValue(folderKey, out members)) { return; }
+            folders.Remove(folderKey);
+            SaveFolders();
+            int at = order.IndexOf(folderKey);
+            order.Remove(folderKey);
+            if (at < 0) { at = order.Count; }
+            order.InsertRange(at, members);
+            hasSavedOrder = true;
+            SaveOrder();
+            signature = "";
+            Draw();
+        }
+        
+        private void RemoveFolderMember(string folderKey, string memberKey)
+        {
+            List<string> members;
+            if (folderKey == null || !folders.TryGetValue(folderKey, out members)) { return; }
+            members.Remove(memberKey);
+            if (members.Count >= 2)
+            {
+                folders[folderKey] = members;
+                SaveFolders();
+            }
+            else
+            {
+                // Down to one: the folder dissolves and its last app
+                // takes the folder's place on the dock.
+                folders.Remove(folderKey);
+                SaveFolders();
+                int at = order.IndexOf(folderKey);
+                order.Remove(folderKey);
+                if (members.Count == 1) { if (at < 0) { at = order.Count; } order.Insert(at, members[0]); }
+                hasSavedOrder = true;
+                SaveOrder();
+            }
+            signature = "";
+            Draw();
+        }
+        
         private void DropDraggedApp(string key, int target)
         {
             int from = -1;
@@ -2480,8 +3215,8 @@ namespace ZLag
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            if (dragKey != null) { DragMove(e.X); return; }
-            int slot = SlotAt(e.Location);
+            if (dragKey != null) { DragMove(e.Location); return; }
+            int slot = SlotAtDraw(e.Location);
             if (slot != hover)
             {
                 hover = slot;
@@ -2490,12 +3225,14 @@ namespace ZLag
                 string text = slot < 0 ? "" : (slots[slot].Icon != null ? slots[slot].Icon.Tip
                               : (slots[slot].App != null ? slots[slot].App.Title
                               : (slots[slot].Kind == "net" ? "Network \u00B7 click for available networks \u00B7 right-click for its menu"
-                              : (slots[slot].Kind == "vol" ? "Volume \u00B7 click for controls \u00B7 right-click for its menu"
+                              : (slots[slot].Kind == "vol" ? "Volume \u00B7 click for the mixer \u00B7 right-click for its menu"
                               : (slots[slot].Kind == "wsys" ? "CPU and memory \u00B7 click for Task Manager"
                               : (slots[slot].Kind == "wnet" ? "Download \u00B7 upload \u00B7 click for available networks"
                               : (slots[slot].Kind == "wbat" ? "Battery \u00B7 click for power settings"
-                              : (slots[slot].Kind == "wwx" ? "Weather \u00B7 click for the forecast"
-                              : (slots[slot].Kind == "clock" ? "Notifications" : "")))))))));
+                              : (slots[slot].Kind == "wmedia" ? "Now playing \u00B7 " + (MediaMeter.AppName ?? "audio") + " \u00B7 click to bring to front"
+                              : (slots[slot].Kind == "batst" ? "Battery " + BatteryText() + " \u00B7 click for power settings"
+                              : (slots[slot].Kind == "wwx" ? WeatherTipText()
+                              : (slots[slot].Kind == "clock" ? "Notifications" : "")))))))))));
                 Draw();
                 tip.SetToolTip(this, text);
             }
@@ -2701,16 +3438,35 @@ namespace ZLag
             Native.keybd_event(key, 0, 2, IntPtr.Zero);
         }
 
+        private void ActivateApp(App app, Item item)
+        {
+            if (app == null) { return; }
+            if (app.Members != null) { ShowFolderPopup(app, item); return; }
+            if (app.Windows.Count == 0) { if (app.Path.Length > 0) { Start(app.Path); } }
+            else if (app.Active)
+            {
+                if (app.Windows.Count == 1) { Native.ShowWindow(app.Windows[0], 6); }
+                else { Focus(app.Windows[app.Windows.Count - 1]); }
+            }
+            else { Focus(app.Windows[0]); }
+        }
+        
         protected override void OnMouseUp(MouseEventArgs e)
         {
             if (dragKey != null)
             {
                 string key = dragKey;
                 int target = dragTarget;
+                string folderTarget = dragFolderKey;
                 bool wasDrag = dragMoved && e.Button == MouseButtons.Left;
-                dragKey = null; dragMoved = false; dragTarget = -1;
+                dragKey = null; dragMoved = false; dragTarget = -1; dragFolderKey = null;
                 Capture = false;
-                if (wasDrag) { DropDraggedApp(key, target); Draw(); return; }
+                if (wasDrag)
+                {
+                    if (folderTarget != null) { CreateFolder(key, folderTarget); }
+                    else { DropDraggedApp(key, target); }
+                    Draw(); return;
+                }
                 // Plain click: fall through to the usual activation.
             }
             int slot = SlotAt(e.Location);
@@ -2727,17 +3483,14 @@ namespace ZLag
             else if (item.Kind == "app")
             {
                 App app = item.App;
-                if (app.Windows.Count == 0 || e.Button == MouseButtons.Middle) { Start(app.Path); }
-                else if (app.Active)
-                {
-                    if (app.Windows.Count == 1) { Native.ShowWindow(app.Windows[0], 6); }
-                    else { Focus(app.Windows[app.Windows.Count - 1]); }
-                }
-                else { Focus(app.Windows[0]); }
+                if (e.Button == MouseButtons.Middle && app.Path.Length > 0) { Start(app.Path); }
+                else { ActivateApp(app, item); }
             }
             else if (item.Kind == "wsys") { try { TrayHost.LogTray("widget sys click"); } catch (Exception) { } Start("taskmgr.exe"); }
             else if (item.Kind == "wbat") { Start("ms-settings:power"); }
             else if (item.Kind == "wwx") { try { Process.Start("msnweather:"); } catch (Exception) { Start("https://www.msn.com/en-us/weather"); } }
+            else if (item.Kind == "wmedia") { try { TrayHost.LogTray("widget media click"); } catch (Exception) { } MediaMeter.Activate(); }
+            else if (item.Kind == "batst") { Start("ms-settings:power"); }
             else if (notifications != null) { notifications.ShowPanel(); }
         }
 
@@ -2914,6 +3667,112 @@ namespace ZLag
         // with no bar show and no cursor movement. Drag the
         // slider, click the speaker to mute; Esc or a click
         // elsewhere closes it.
+        private FolderPopup folderPopup;
+        
+        private void ShowFolderPopup(App folder, Item item)
+        {
+            if (folderPopup != null) { try { folderPopup.Dispose(); } catch (Exception) { } folderPopup = null; }
+            folderPopup = new FolderPopup(this, folder);
+            Point anchor = item != null ? TileAnchor(item) : PointToScreen(new Point(Width / 2, 0));
+            Size size = folderPopup.PreferredSize2;
+            Rectangle area = Screen.PrimaryScreen.WorkingArea;
+            int x = Math.Max(area.Left, Math.Min(anchor.X - size.Width / 2, Math.Max(area.Left, area.Right - size.Width)));
+            int y = Math.Max(area.Top, anchor.Y - size.Height - S(10));
+            folderPopup.Location = new Point(x, y);
+            folderPopup.Size = size;
+            using (GraphicsPath path = Rounded(new RectangleF(0, 0, size.Width, size.Height), S(14))) { folderPopup.Region = new Region(path); }
+            folderPopup.Show();
+        }
+        
+        // A folder's contents: its apps as an icon grid above the dock.
+        // Click launches/focuses (like a tile), right-click an app takes
+        // it back out of the folder. Loses focus = closes, like Start.
+        private sealed class FolderPopup : Form
+        {
+            private readonly Dock dock;
+            private readonly App folder;
+            private readonly List<Rectangle> cells = new List<Rectangle>();
+            private int hot = -1;
+            public Size PreferredSize2;
+        
+            public FolderPopup(Dock dock, App folder)
+            {
+                this.dock = dock;
+                this.folder = folder;
+                FormBorderStyle = FormBorderStyle.None;
+                ShowInTaskbar = false;
+                TopMost = true;
+                StartPosition = FormStartPosition.Manual;
+                DoubleBuffered = true;
+                BackColor = Color.FromArgb(30, 21, 52);
+                int n = folder.Members.Count;
+                int cols = Math.Min(4, Math.Max(1, n));
+                int rows = (n + cols - 1) / cols;
+                PreferredSize2 = new Size(dock.S(16) + cols * dock.S(84), dock.S(16) + rows * dock.S(100));
+                for (int i = 0; i < n; i++)
+                {
+                    cells.Add(new Rectangle(dock.S(8) + (i % cols) * dock.S(84), dock.S(8) + (i / cols) * dock.S(100), dock.S(84), dock.S(100)));
+                }
+            }
+        
+            protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); Close(); }
+        
+            protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+            {
+                if (keyData == Keys.Escape) { Close(); return true; }
+                return base.ProcessCmdKey(ref msg, keyData);
+            }
+        
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                using (Pen edge = new Pen(Color.FromArgb(60, 255, 255, 255), dock.scale)) { g.DrawRectangle(edge, 0, 0, Width - 1, Height - 1); }
+                using (Font text = new Font("Segoe UI", 8.5f * dock.scale))
+                using (StringFormat center = new StringFormat())
+                {
+                    center.Alignment = StringAlignment.Center;
+                    center.Trimming = StringTrimming.EllipsisCharacter;
+                    for (int i = 0; i < cells.Count; i++)
+                    {
+                        Rectangle cell = cells[i];
+                        if (i == hot)
+                        {
+                            using (GraphicsPath hp = ZLag.Dock.Rounded(cell, dock.S(8)))
+                            using (SolidBrush hb = new SolidBrush(Color.FromArgb(28, 255, 255, 255))) { g.FillPath(hb, hp); }
+                        }
+                        Rectangle icon = new Rectangle(cell.X + (cell.Width - dock.S(40)) / 2, cell.Y + dock.S(4), dock.S(40), dock.S(40));
+                        try { g.DrawImage(dock.IconFor(folder.Members[i]), icon); } catch (Exception) { }
+                        g.DrawString(folder.Members[i].Title, text, Brushes.White, new RectangleF(cell.X + dock.S(2), cell.Y + dock.S(48), cell.Width - dock.S(4), dock.S(28)), center);
+                    }
+                }
+            }
+        
+            private int CellAt(Point p)
+            {
+                for (int i = 0; i < cells.Count; i++) { if (cells[i].Contains(p)) { return i; } }
+                return -1;
+            }
+        
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                int h = CellAt(e.Location);
+                if (h != hot) { hot = h; Invalidate(); }
+            }
+        
+            protected override void OnMouseUp(MouseEventArgs e)
+            {
+                int idx = CellAt(e.Location);
+                if (idx < 0) { return; }
+                App member = folder.Members[idx];
+                string fk = folder.Key, mk = member.Key;
+                Close();
+                if (e.Button == MouseButtons.Right) { dock.RemoveFolderMember(fk, mk); }
+                else { dock.ActivateApp(member, null); }
+            }
+        }
+        
         private sealed class VolumeFlyout : Form
         {
             private const float VW = 320f;
@@ -3470,33 +4329,12 @@ namespace ZLag
             }
             if (!right && item.Kind == "vol")
             {
-                // Volume never touches the stock bar: no hold, no
-                // synthesized clicks at hidden buttons, no cursor
-                // movement. Windows 11 gets Quick Settings via
-                // ms-controlcenter: (the globe protocol twin) with
-                // a patient anchor poll; a press while it is
-                // already up toggles it shut. If it never appears
-                // -- slow cold start, missing protocol -- or on
-                // Windows 10 (no protocol for the classic flyout),
-                // our own CoreAudio flyout opens above this icon
-                // instead of the bar-show cascade below.
-                if (Native.OsBuild() >= 22000)
-                {
-                    try
-                    {
-                        IntPtr existing = FindFlyout();
-                        bool wasOpen = existing != IntPtr.Zero && IsFlyoutClass(Native.ClassOf(existing));
-                        Process.Start("ms-controlcenter:");
-                        if (wasOpen) { return; }
-                        if (AnchorFlyoutWithin(1500))
-                        {
-                            try { TrayHost.LogTray("volume: ms-controlcenter anchored"); } catch (Exception) { }
-                            return;
-                        }
-                    }
-                    catch (Exception) { }
-                }
-                ShowVolumeFlyout(item);
+                // Speaker click opens the Volume Mixer (the per-app sliders
+                // surface), never the stock bar: no hold, no synthesized
+                // clicks, no cursor movement. If sndvol cannot start, our
+                // own CoreAudio flyout opens above the icon instead.
+                try { Start("sndvol.exe"); TrayHost.LogTray("volume: mixer opened"); }
+                catch (Exception) { ShowVolumeFlyout(item); }
                 return;
             }
             // Fallbacks against the parked (off-screen) bar: realized
@@ -3566,6 +4404,11 @@ namespace ZLag
             else if (item.Kind == "app")
             {
                 App app = item.App;
+                if (app.Members != null)
+                {
+                    menu.Items.Add("Open folder", null, delegate { ShowFolderPopup(app, item); });
+                    menu.Items.Add("Ungroup folder", null, delegate { UngroupFolder(app.Key); });
+                }
                 if (!app.Key.StartsWith("title:") && app.Path.Length > 0)
                 {
                     menu.Items.Add("Open new window", null, delegate { Start(app.Path); });
@@ -3666,6 +4509,12 @@ namespace ZLag
             // of it to a frame or two; the checks themselves are a couple of
             // FindWindow calls. The same fast tick also raises the dock at
             // the edge without a visible delay.
+            mediaTimer.Interval = 120;
+            mediaTimer.Tick += delegate
+            {
+                if (MediaMeter.Active && !hidden && !covered) { Draw(); }
+                else { mediaTimer.Stop(); }
+            };
             edge.Interval = 25;
             edge.Tick += delegate
             {
