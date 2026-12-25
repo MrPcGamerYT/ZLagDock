@@ -178,7 +178,7 @@ namespace ZLag
                     {
                         if (!s.Primary && s.Bounds.IntersectsWith(parkRect)) { return false; }
                     }
-                    Native.SetWindowPos(w, new IntPtr(-1), r.Left, parkY, 0, 0, hideWindow ? 0x91 : 0x11);   // TOPMOST, NOSIZE|NOACTIVATE[|HIDEWINDOW]
+                    Native.SetWindowPos(w, new IntPtr(-1), r.Left, parkY, 0, 0, hideWindow ? 0x91u : 0x11u);   // TOPMOST, NOSIZE|NOACTIVATE[|HIDEWINDOW]
                 }
                 else if (hideWindow && Native.IsWindowVisible(w)) { Native.ShowWindow(w, 0); }
                 return true;
