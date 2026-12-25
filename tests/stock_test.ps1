@@ -538,13 +538,34 @@ try {
     }
     # Wait until the menu actually holds the foreground before typing:
     # on loaded runners the layout dump (byKey) can land while the
-    # window is still coming forward (fgPid=0 in run 51793229453),
-    # and the typed text then goes nowhere.
-    $fgPid = 0
+    # window is still coming forward (fgPid=0 in runs 51793229453 and
+    # 51794488650), and the typed text then goes nowhere. $dockProcess
+    # may be stale by now (the dock child restarted earlier in the
+    # test), so re-read it. If activation never arrives, reopen via
+    # the Z button -- the click path activates reliably on these
+    # runners (the nested-folder section below clicks Z, types, and
+    # launches fine) -- and poll again. byKey above already proved
+    # the Win key opens our menu; this only re-establishes the same
+    # open-and-focused state for the typing part.
+    $fgPid = 0; $fgOk = $false
     foreach ($fgTry in 1..10) {
         $fgPid = [ZT]::ForegroundPid()
-        if ($dockProcess -and $fgPid -eq $dockProcess.Id) { break }
+        $fgProc = Dock-Process
+        if ($fgProc -and $fgPid -eq $fgProc.Id) { $fgOk = $true; break }
         Start-Sleep -Milliseconds 500
+    }
+    if (-not $fgOk) {
+        $spotZ = Get-Spot 'z'
+        if ($spotZ) {
+            [ZT]::Click($spotZ[0], $spotZ[1]); Start-Sleep -Seconds 1
+            [ZT]::Click($spotZ[0], $spotZ[1]); Start-Sleep -Seconds 2
+        }
+        foreach ($fgTry in 1..10) {
+            $fgPid = [ZT]::ForegroundPid()
+            $fgProc = Dock-Process
+            if ($fgProc -and $fgPid -eq $fgProc.Id) { $fgOk = $true; break }
+            Start-Sleep -Milliseconds 500
+        }
     }
     Save-Screen 'startkey'
     # Typed without clicking into the menu first: the search box must take
