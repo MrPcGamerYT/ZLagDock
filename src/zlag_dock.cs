@@ -934,6 +934,7 @@ namespace ZLag
             samplerStarted = true;
             Thread t = new Thread(SampleLoop);
             t.IsBackground = true;
+            t.Priority = ThreadPriority.Lowest;
             t.Name = "ZLagDockWidgets";
             t.Start();
         }
@@ -977,7 +978,7 @@ namespace ZLag
                 }
                 catch (Exception) { }
                 try { batCache = SampleBattery(); } catch (Exception) { }
-                Thread.Sleep(1000);
+                Thread.Sleep(2000);
             }
         }
 

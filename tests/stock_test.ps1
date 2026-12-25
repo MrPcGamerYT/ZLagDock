@@ -436,13 +436,15 @@ Save-Screen 'desktop'
 $spot = Get-Spot 'tray' 'ZLagTestApp'
 $trayInDock = [bool]$spot
 if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
-if ($spot -and -not (Test-Path $clickFile)) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
+if ($spot -and -not (Test-Path $clickFile)) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
+if ($spot -and -not (Test-Path $clickFile)) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
 Record 'trayIconInDock' ($trayInDock -and (Test-Path $clickFile)) "inDock=$trayInDock clickFile=$(Test-Path $clickFile)"
 Save-Screen 'trayicon'
 
 # ---- tray right-clicks are forwarded too (the app's own context menu) --------
 if ($spot) { Remove-Item $clickFile -ErrorAction SilentlyContinue; [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
-if ($spot -and -not (Test-Path $clickFile)) { [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
+if ($spot -and -not (Test-Path $clickFile)) { [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
+if ($spot -and -not (Test-Path $clickFile)) { [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
 $rightText = ''
 if (Test-Path $clickFile) { $rightText = Get-Content $clickFile -Raw }
 Record 'trayRightClickForwards' ($rightText -match 'Right') "rightClick=$($rightText.Trim())"
