@@ -54,6 +54,13 @@ namespace ZLag
         private static readonly int[] ZoomScales = { 130, 150, 160, 180, 200 };
         private static readonly int[] PreviewDelays = { 200, 400, 700, 1000 };
         private readonly TextBox weatherLoc;
+        private TextBox weatherSearchBox;
+        private ListBox weatherResults;
+        private Label weatherStatus;
+        private Button weatherConfirmBtn;
+        private readonly List<string[]> weatherHits = new List<string[]>();   // {display, lat, lon} per result
+        private string pendingPlace, pendingCoords;   // picked, awaiting Confirm
+        private string weatherPlaceName = Settings.GetText("weatherplace", "");
         private int row;
         // Sidebar-page layout (lumbak-style Settings panel, our backend):
         // helpers add controls to `page` while it is set, else to the form.
@@ -183,6 +190,7 @@ namespace ZLag
             widgetBat = Tick("Battery level", Settings.Get("widgetbat", 1) == 1);
             widgetWx = Tick("Weather", Settings.Get("widgetwx", 1) == 1);
             weatherLoc = TextRow("Weather location (blank = automatic)", Settings.GetText("weatherloc", ""));
+            BuildWeatherSearch();
             FinishPage();
 
             // -- Start menu
@@ -378,6 +386,257 @@ namespace ZLag
             if (page != null) { page.Height = row + 12; page = null; }
         }
 
+        // Weather place picker: search real places (Open-Meteo geocoding),
+        // pick one, Confirm -- the dock then shows that place's weather
+        // by name. Auto-detect resolves this machine's own position via
+        // wttr.in and fills the same pending slot. Nothing is saved until
+        // Confirm copies lat,long into the location box above (OK then
+        // persists location + confirmed place name together).
+        private void BuildWeatherSearch()
+        {
+            Label label = new Label();
+            label.Text = "\u2026or search a place";
+            label.ForeColor = Color.FromArgb(220, 220, 235);
+            label.SetBounds(16, row + 3, 200, 22);
+            HostControl.Controls.Add(label);
+            weatherSearchBox = new TextBox();
+            weatherSearchBox.BackColor = Color.FromArgb(52, 40, 110);
+            weatherSearchBox.ForeColor = Color.White;
+            weatherSearchBox.BorderStyle = BorderStyle.FixedSingle;
+            weatherSearchBox.SetBounds(224, row, 200, 24);
+            HostControl.Controls.Add(weatherSearchBox);
+            Button searchBtn = new Button();
+            searchBtn.Text = "Search";
+            searchBtn.SetBounds(430, row - 1, 82, 26);
+            searchBtn.Click += delegate { WeatherSearchGo(); };
+            HostControl.Controls.Add(searchBtn);
+            row += 34;
+            weatherResults = new ListBox();
+            weatherResults.BackColor = Color.FromArgb(40, 30, 88);
+            weatherResults.ForeColor = Color.White;
+            weatherResults.BorderStyle = BorderStyle.FixedSingle;
+            weatherResults.SetBounds(224, row, 288, 96);
+            weatherResults.Visible = false;
+            weatherResults.SelectedIndexChanged += delegate { WeatherPick(); };
+            HostControl.Controls.Add(weatherResults);
+            row += 100;
+            weatherStatus = new Label();
+            weatherStatus.Text = weatherPlaceName.Length > 0
+                ? "Current place: " + weatherPlaceName + " - search to change it, or blank the location above to go automatic."
+                : "Type a place, Search, click a result, then Confirm.";
+            weatherStatus.ForeColor = Color.FromArgb(170, 175, 200);
+            weatherStatus.SetBounds(16, row + 2, 496, 22);
+            HostControl.Controls.Add(weatherStatus);
+            row += 28;
+            Button autoBtn = new Button();
+            autoBtn.Text = "Auto-detect";
+            autoBtn.SetBounds(224, row - 1, 110, 26);
+            autoBtn.Click += delegate { WeatherAutoGo(); };
+            HostControl.Controls.Add(autoBtn);
+            weatherConfirmBtn = new Button();
+            weatherConfirmBtn.Text = "Confirm";
+            weatherConfirmBtn.SetBounds(340, row - 1, 110, 26);
+            weatherConfirmBtn.Enabled = false;
+            weatherConfirmBtn.Click += delegate { WeatherConfirmGo(); };
+            HostControl.Controls.Add(weatherConfirmBtn);
+            weatherSearchBox.KeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; WeatherSearchGo(); }
+            };
+            row += 34;
+        }
+        
+        private void WeatherSearchGo()
+        {
+            string q = weatherSearchBox.Text.Trim();
+            if (q.Length == 0) { weatherStatus.Text = "Type a place name first (city or town)."; return; }
+            weatherStatus.Text = "Searching\u2026";
+            weatherSearchBox.Enabled = false;
+            Thread t = new Thread(delegate
+            {
+                List<string[]> hits = null;
+                string error = null;
+                try { hits = GeocodeSearch(q); } catch (Exception e) { error = e.Message; }
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    weatherSearchBox.Enabled = true;
+                    if (error != null) { weatherStatus.Text = "Search failed: " + error; return; }
+                    weatherHits.Clear();
+                    weatherHits.AddRange(hits);
+                    weatherResults.Items.Clear();
+                    foreach (string[] h in hits) { weatherResults.Items.Add(h[0]); }
+                    weatherResults.Visible = hits.Count > 0;
+                    weatherStatus.Text = hits.Count == 0 ? "No places found - try another spelling." : "Click a result, then Confirm.";
+                });
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+        
+        private void WeatherPick()
+        {
+            int idx = weatherResults.SelectedIndex;
+            if (idx < 0 || idx >= weatherHits.Count) { return; }
+            pendingPlace = weatherHits[idx][0];
+            pendingCoords = weatherHits[idx][1] + "," + weatherHits[idx][2];
+            weatherStatus.Text = "Use " + pendingPlace + "? Press Confirm.";
+            weatherConfirmBtn.Enabled = true;
+        }
+        
+        private void WeatherAutoGo()
+        {
+            weatherStatus.Text = "Detecting where this PC is\u2026";
+            Thread t = new Thread(delegate
+            {
+                string place = null, coords = null, error = null;
+                try
+                {
+                    string json = FetchText("https://wttr.in/?format=j1");
+                    int na = json.IndexOf("\"nearest_area"\");
+                    if (na >= 0)
+                    {
+                        string slice = json.Substring(na, Math.Min(600, json.Length - na));
+                        string area = JsonValueAfter(slice, "\"areaName"\");
+                        string country = JsonValueAfter(slice, "\"country"\");
+                        place = area;
+                        if (place != null && country != null && country.Length > 0 && country != place) { place = place + ", " + country; }
+                        string lat = JsonNumValue(slice, "\"latitude"\");
+                        string lon = JsonNumValue(slice, "\"longitude"\");
+                        if (lat != null && lon != null) { coords = lat + "," + lon; }
+                    }
+                    if (place == null || coords == null) { error = "no position in the reply"; }
+                }
+                catch (Exception e) { error = e.Message; }
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    if (error != null) { weatherStatus.Text = "Auto-detect failed: " + error; return; }
+                    pendingPlace = place;
+                    pendingCoords = coords;
+                    weatherStatus.Text = "Detected: " + place + " - press Confirm (or leave the location blank to stay automatic).";
+                    weatherConfirmBtn.Enabled = true;
+                });
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+        
+        private void WeatherConfirmGo()
+        {
+            if (pendingCoords == null) { return; }
+            weatherLoc.Text = pendingCoords;
+            weatherPlaceName = pendingPlace ?? "";
+            weatherStatus.Text = "Saved: " + pendingPlace + ". The dock weather will show it.";
+            weatherConfirmBtn.Enabled = false;
+        }
+        
+        private static string FetchText(string url)
+        {
+            try { System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12; } catch (Exception) { }
+            System.Net.HttpWebRequest req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
+            req.Timeout = 10000;
+            req.UserAgent = "ZLagDock";
+            using (System.Net.HttpWebResponse resp = (System.Net.HttpWebResponse)req.GetResponse())
+            using (StreamReader sr = new StreamReader(resp.GetResponseStream()))
+            {
+                return sr.ReadToEnd();
+            }
+        }
+        
+        // Open-Meteo geocoding: real places for a typed name.
+        // Returns {display, latitude, longitude} rows (max 6).
+        private static List<string[]> GeocodeSearch(string query)
+        {
+            List<string[]> hits = new List<string[]>();
+            string url = "https://geocoding-api.open-meteo.com/v1/search?name=" + Uri.EscapeDataString(query) + "&count=6&language=en&format=json";
+            string json = FetchText(url);
+            int at = json.IndexOf("\"results"\");
+            if (at < 0) { return hits; }
+            int i = at;
+            while (hits.Count < 6)
+            {
+                int open = json.IndexOf('{', i);
+                if (open < 0) { break; }
+                int close = ScanObject(json, open);
+                if (close < 0) { break; }
+                string obj = json.Substring(open, close - open + 1);
+                string name = JsonStrValue(obj, "\"name"\");
+                string lat = JsonNumValue(obj, "\"latitude"\");
+                string lon = JsonNumValue(obj, "\"longitude"\");
+                if (name != null && lat != null && lon != null)
+                {
+                    string admin1 = JsonStrValue(obj, "\"admin1"\");
+                    string country = JsonStrValue(obj, "\"country"\");
+                    string display = name;
+                    if (!string.IsNullOrEmpty(admin1) && admin1 != name && admin1 != country) { display += ", " + admin1; }
+                    if (!string.IsNullOrEmpty(country) && country != name) { display += ", " + country; }
+                    hits.Add(new string[] { display, lat, lon });
+                }
+                i = close + 1;
+            }
+            return hits;
+        }
+        
+        // Index of the '}' matching the '{' at open (string-aware), -1 if none.
+        private static int ScanObject(string s, int open)
+        {
+            int depth = 0;
+            bool inStr = false, esc = false;
+            for (int i = open; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (inStr)
+                {
+                    if (esc) { esc = false; }
+                    else if (c == '\\') { esc = true; }
+                    else if (c == '"') { inStr = false; }
+                }
+                else if (c == '"') { inStr = true; }
+                else if (c == '{') { depth++; }
+                else if (c == '}' && --depth == 0) { return i; }
+            }
+            return -1;
+        }
+        
+        // First string value after marker ("name":"..." style), or null.
+        private static string JsonStrValue(string s, string marker)
+        {
+            int m = s.IndexOf(marker);
+            if (m < 0) { return null; }
+            int q1 = s.IndexOf('"', m + marker.Length);
+            if (q1 < 0) { return null; }
+            int q2 = s.IndexOf('"', q1 + 1);
+            if (q2 < 0) { return null; }
+            return s.Substring(q1 + 1, q2 - q1 - 1);
+        }
+        
+        // First "value":"..." string after marker (wttr.in style), or null.
+        private static string JsonValueAfter(string s, string marker)
+        {
+            int m = s.IndexOf(marker);
+            if (m < 0) { return null; }
+            int v = s.IndexOf("\"value"\", m);
+            if (v < 0) { return null; }
+            int q1 = s.IndexOf('"', v + 7);
+            if (q1 < 0) { return null; }
+            int q2 = s.IndexOf('"', q1 + 1);
+            if (q2 < 0) { return null; }
+            return s.Substring(q1 + 1, q2 - q1 - 1);
+        }
+        
+        // First number after marker, quoted (wttr.in) or bare (geocoding).
+        private static string JsonNumValue(string s, string marker)
+        {
+            int m = s.IndexOf(marker);
+            if (m < 0) { return null; }
+            int i = s.IndexOf(':', m + marker.Length);
+            if (i < 0) { return null; }
+            i++;
+            while (i < s.Length && (s[i] == ' ' || s[i] == '\t' || s[i] == '"')) { i++; }
+            int start = i;
+            while (i < s.Length && ((s[i] >= '0' && s[i] <= '9') || s[i] == '.' || s[i] == '-')) { i++; }
+            return i > start ? s.Substring(start, i - start) : null;
+        }
+        
         private TextBox TextRow(string text, string current)
         {
             Label label = new Label();
@@ -577,6 +836,7 @@ namespace ZLag
                 "glass=" + Alphas[glass.SelectedIndex], "popup=" + Seconds[popup.SelectedIndex],
                 "autoupdate=" + (autoUpdate.Checked ? 1 : 0),
                 "weatherloc=" + weatherLoc.Text.Trim()
+                "weatherplace=" + weatherPlaceName,
             });
         }
     }

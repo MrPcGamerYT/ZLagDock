@@ -1571,7 +1571,7 @@ namespace ZLag
             Rectangle screen = Screen.PrimaryScreen.Bounds;
             int widgetSysW = showWidgetSys ? S(100) : 0, widgetNetW = showWidgetNet ? S(116) : 0;
             int widgetBatW = showWidgetBat && HasBatteryGlyph() ? S(50) : 0;
-            int widgetWxW = showWidgetWx && WeatherText() != null ? S(100) : 0;
+            int widgetWxW = showWidgetWx && WeatherText() != null ? S(Math.Min(190, Math.Max(84, 30 + WeatherText().Length * 7))) : 0;
             // Fit the screen: on narrow displays drop widgets from the
             // right (weather, battery, network, system) rather than
             // pushing the dock's left edge (the Z logo) off-screen.
@@ -1996,13 +1996,68 @@ namespace ZLag
         }
 
         private static volatile string weatherCache;
+        private static volatile string weatherPlace;   // detected/confirmed place name
         private static volatile string weatherFull;
         private static volatile bool weatherStarted;
 
+        // First "value":"..." string after marker inside a JSON slice
+        // (wttr.in's nearest_area block), or null. IndexOf-only: no regex
+        // surprises on the few hundred chars we slice out.
+        private static string JsonSliceValue(string slice, string marker)
+        {
+            int m = slice.IndexOf(marker);
+            if (m < 0) { return null; }
+            int v = slice.IndexOf("\"value"\", m);
+            if (v < 0) { return null; }
+            int q1 = slice.IndexOf('"', v + 7);
+            if (q1 < 0) { return null; }
+            int q2 = slice.IndexOf('"', q1 + 1);
+            if (q2 < 0) { return null; }
+            return slice.Substring(q1 + 1, q2 - q1 - 1);
+        }
+        
+        // The place name the weather widget shows: the searched-and-
+        // confirmed name while a location is set, the name typed as the
+        // location itself, or (blank location = automatic) wherever
+        // wttr.in detected this machine to be.
+        private static string WeatherPlaceDisplay()
+        {
+            string loc = Settings.GetText("weatherloc", "");
+            if (loc.Length == 0) { return weatherPlace; }
+            string confirmed = Settings.GetText("weatherplace", "");
+            if (confirmed.Length > 0) { return confirmed; }
+            return IsCoordText(loc) ? null : loc;
+        }
+        
+        private static bool IsCoordText(string s)
+        {
+            bool comma = false, digit = false;
+            foreach (char c in s)
+            {
+                if (c == ',') { comma = true; }
+                else if (char.IsDigit(c)) { digit = true; }
+                else if (c != '.' && c != '-' && c != ' ' && c != '+') { return false; }
+            }
+            return comma && digit;
+        }
+        
+        private static string WeatherTipText()
+        {
+            string place = WeatherPlaceDisplay();
+            return place != null ? "Weather in " + place + " \u00B7 click for the forecast"
+                                 : "Weather \u00B7 click for the forecast";
+        }
+        
         private static string WeatherText()
         {
             StartWeather();
-            return weatherCache;
+            if (weatherCache == null) { return null; }
+            string place = WeatherPlaceDisplay();
+            if (place == null) { return weatherCache; }
+            int deg = weatherCache.IndexOf('\u00B0');
+            string temp = deg >= 0 ? weatherCache.Substring(0, deg + 1) : weatherCache;
+            if (place.Length > 22) { place = place.Substring(0, 22); }
+            return temp + " " + place;
         }
 
         private static string WeatherDetail()
@@ -2050,6 +2105,24 @@ namespace ZLag
                     if (desc.Length > 14) { desc = desc.Substring(0, 14); }
                     weatherCache = mt.Groups[1].Value + "\u00B0 " + desc;
                     weatherFull = weatherCache;
+                    try
+                    {
+                        // Detected place (wttr.in's nearest area for the fetched
+                        // location): shown in the widget so the temperature always
+                        // says where it is. Settings can override with a searched,
+                        // confirmed place (weatherplace).
+                        int na = json.IndexOf("\"nearest_area"\");
+                        if (na >= 0)
+                        {
+                            string slice = json.Substring(na, Math.Min(600, json.Length - na));
+                            string area = JsonSliceValue(slice, "\"areaName"\");
+                            string country = JsonSliceValue(slice, "\"country"\");
+                            string place = area;
+                            if (place != null && country != null && country.Length > 0 && country != place) { place = place + ", " + country; }
+                            if (place != null) { weatherPlace = place; }
+                        }
+                    }
+                    catch (Exception) { }
                 }
             }
         }
@@ -2778,7 +2851,7 @@ namespace ZLag
                               : (slots[slot].Kind == "wsys" ? "CPU and memory \u00B7 click for Task Manager"
                               : (slots[slot].Kind == "wnet" ? "Download \u00B7 upload \u00B7 click for available networks"
                               : (slots[slot].Kind == "wbat" ? "Battery \u00B7 click for power settings"
-                              : (slots[slot].Kind == "wwx" ? "Weather \u00B7 click for the forecast"
+                              : (slots[slot].Kind == "wwx" ? WeatherTipText()
                               : (slots[slot].Kind == "clock" ? "Notifications" : "")))))))));
                 Draw();
                 tip.SetToolTip(this, text);
@@ -3284,7 +3357,7 @@ namespace ZLag
                         Rectangle cell = cells[i];
                         if (i == hot)
                         {
-                            using (GraphicsPath hp = Dock.Rounded(new RectangleF(cell), dock.S(8)))
+                            using (GraphicsPath hp = ZLag.Dock.Rounded(cell, dock.S(8)))
                             using (SolidBrush hb = new SolidBrush(Color.FromArgb(28, 255, 255, 255))) { g.FillPath(hb, hp); }
                         }
                         Rectangle icon = new Rectangle(cell.X + (cell.Width - dock.S(40)) / 2, cell.Y + dock.S(4), dock.S(40), dock.S(40));
