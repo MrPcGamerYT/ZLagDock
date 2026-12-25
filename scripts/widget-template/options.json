@@ -1,7 +1,0 @@
-{
-  "text": {
-    "type": "string",
-    "default": "Hello",
-    "max": 60
-  }
-}
