@@ -1049,7 +1049,7 @@ namespace ZLag
                               showWidgetBat = Settings.Get("widgetbat", 1) == 1, showWidgetWx = Settings.Get("widgetwx", 1) == 1;
         private readonly bool animateZoom = Settings.Get("hoverzoom", 1) == 1;
         private readonly float maxScale = Math.Max(1f, Math.Min(2f, Settings.Get("zoomscale", 160) / 100f));
-        private readonly int dockTemplate = Math.Max(0, Math.Min(8, Settings.Get("docktemplate", 0)));
+        private readonly int dockTemplate = Math.Max(0, Math.Min(11, Settings.Get("docktemplate", 9)));
         private readonly int bgAlpha = Math.Max(60, Math.Min(255, Settings.Get("bgalpha", 165)));
         private readonly System.Windows.Forms.Timer edge = new System.Windows.Forms.Timer();
         private readonly System.Windows.Forms.Timer zoomTimer = new System.Windows.Forms.Timer();
@@ -1252,20 +1252,27 @@ namespace ZLag
 
         // Dock bubble templates (Settings > Dock design): 0 "Z Neon"
         // (the brand), 1 "Glass", 2 "Aero", 3 "Minimal", plus the
-        // lumbak design looks ported as paint: 4 "Windows 11",
-        // 5 "Windows 10", 6 "Windows 7", 7 "Windows 8.1",
-        // 8 "Liquid Glass" -- paint only; geometry, layout file and
-        // hit areas are identical.
+        // lumbak design looks ported as paint (MIT, NOTICE.md):
+        // 4 "Windows 11" (its midnight glass), 5 "Windows 10"
+        // (black), 6 "Windows 7" (Aero frosted), 7 "Windows 8.1"
+        // (clear purple), 8 "Liquid Glass", 9 "Dock" (lumbak's
+        // own default: clear white glass pill), 10 "Bar",
+        // 11 "Islands" (frosted). Fresh installs default to 9.
+        // Paint only; geometry, layout file and hit areas are
+        // identical for every template.
         private Brush DockFillBrush(RectangleF body)
         {
             if (dockTemplate == 1) { return new LinearGradientBrush(body, Color.FromArgb(150, 58, 62, 78), Color.FromArgb(175, 24, 26, 36), LinearGradientMode.Vertical); }
             if (dockTemplate == 2) { return new LinearGradientBrush(body, Color.FromArgb(205, 96, 150, 205), Color.FromArgb(215, 38, 78, 130), LinearGradientMode.Vertical); }
             if (dockTemplate == 3) { return new SolidBrush(Color.FromArgb(bgAlpha, 18, 18, 22)); }
-            if (dockTemplate == 4) { return new SolidBrush(Color.FromArgb(bgAlpha, 36, 36, 40)); }
+            if (dockTemplate == 4) { return new SolidBrush(Color.FromArgb(bgAlpha, 8, 13, 31)); }
             if (dockTemplate == 5) { return new SolidBrush(Color.FromArgb(bgAlpha, 10, 10, 10)); }
             if (dockTemplate == 6) { return new LinearGradientBrush(body, Color.FromArgb(214, 120, 165, 215), Color.FromArgb(224, 45, 95, 165), LinearGradientMode.Vertical); }
-            if (dockTemplate == 7) { return new SolidBrush(Color.FromArgb(255, 92, 46, 145)); }
+            if (dockTemplate == 7) { return new SolidBrush(Color.FromArgb(235, 70, 23, 180)); }
             if (dockTemplate == 8) { return new LinearGradientBrush(body, Color.FromArgb(56, 210, 225, 245), Color.FromArgb(38, 160, 190, 225), LinearGradientMode.Vertical); }
+            if (dockTemplate == 9) { return new SolidBrush(Color.FromArgb(52, 255, 255, 255)); }
+            if (dockTemplate == 10) { return new SolidBrush(Color.FromArgb(205, 20, 22, 28)); }
+            if (dockTemplate == 11) { return new LinearGradientBrush(body, Color.FromArgb(66, 217, 224, 242), Color.FromArgb(50, 185, 195, 220), LinearGradientMode.Vertical); }
             return new SolidBrush(Color.FromArgb(bgAlpha, 22, 10, 58));
         }
 
@@ -1278,18 +1285,21 @@ namespace ZLag
             if (dockTemplate == 6) { return new Pen(Color.FromArgb(190, 220, 240, 255), 1.2f * scale); }
             if (dockTemplate == 7) { return new Pen(Color.FromArgb(40, 255, 255, 255), 1f * scale); }
             if (dockTemplate == 8) { return new Pen(Color.FromArgb(200, 255, 255, 255), 1.5f * scale); }
+            if (dockTemplate == 9) { return new Pen(Color.FromArgb(80, 255, 255, 255), 1.2f * scale); }
+            if (dockTemplate == 10) { return new Pen(Color.FromArgb(50, 255, 255, 255), 1f * scale); }
+            if (dockTemplate == 11) { return new Pen(Color.FromArgb(130, 255, 255, 255), 1.5f * scale); }
             return new Pen(Color.FromArgb(35, 255, 255, 255), 1f * scale);
         }
 
         private void DrawBubble(Graphics g, RectangleF body)
         {
-            int corner = dockTemplate == 7 ? 0 : dockTemplate == 5 ? S(2) : dockTemplate == 3 ? S(5) : dockTemplate == 4 ? S(8) : dockTemplate == 2 ? S(10) : dockTemplate == 6 ? S(12) : dockTemplate == 1 ? S(22) : dockTemplate == 8 ? S(24) : S(20);
+            int corner = dockTemplate == 7 ? 0 : dockTemplate == 5 ? S(2) : dockTemplate == 10 ? S(4) : dockTemplate == 3 ? S(5) : dockTemplate == 4 ? S(8) : dockTemplate == 2 ? S(10) : dockTemplate == 6 ? S(12) : dockTemplate == 1 ? S(22) : dockTemplate == 9 ? S(22) : dockTemplate == 11 ? S(22) : dockTemplate == 8 ? S(24) : S(20);
             using (GraphicsPath path = Rounded(body, corner))
             {
                 using (Brush fill = DockFillBrush(body)) { g.FillPath(fill, path); }
-                if (dockTemplate == 1 || dockTemplate == 2 || dockTemplate == 6 || dockTemplate == 8)
+                if (dockTemplate == 1 || dockTemplate == 2 || dockTemplate == 6 || dockTemplate == 8 || dockTemplate == 9 || dockTemplate == 11)
                 {
-                    int ga = dockTemplate == 6 ? 110 : dockTemplate == 8 ? 70 : dockTemplate == 2 ? 64 : 28;
+                    int ga = dockTemplate == 6 ? 110 : dockTemplate == 8 ? 70 : dockTemplate == 11 ? 44 : dockTemplate == 2 ? 64 : 28;
                     using (GraphicsPath clip = (GraphicsPath)path.Clone())
                     {
                         g.SetClip(clip);

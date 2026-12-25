@@ -433,18 +433,43 @@ Save-Screen 'desktop'
 # No overflow arrow and no custom menus: every tray icon is visible in the
 # dock row (4+ here), and clicks/right-clicks forward to the owning app
 # exactly like the stock tray.
+# Reveal the dock first: while it is parked at the bottom edge, clicks
+# at the layout coordinates land on the desktop and never reach the
+# icon (recurring windows-2022 failures: inDock=True clickFile=False).
+# Each retry also re-reads the spot instead of reusing stale coords.
+function Reveal-Dock {
+    [void][ZT]::SetCursorPos([int]([ZT]::GetSystemMetrics(0) / 2), [ZT]::GetSystemMetrics(1) - 1)
+    Start-Sleep -Seconds 2
+}
+Reveal-Dock
 $spot = Get-Spot 'tray' 'ZLagTestApp'
 $trayInDock = [bool]$spot
 if ($spot) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
-if ($spot -and -not (Test-Path $clickFile)) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
-if ($spot -and -not (Test-Path $clickFile)) { [ZT]::Click($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
+foreach ($retryClick in 1..2) {
+    if (-not $spot -or (Test-Path $clickFile)) { break }
+    Reveal-Dock
+    $spot = Get-Spot 'tray' 'ZLagTestApp'
+    if ($spot) { [ZT]::Click($spot[0], $spot[1]) }
+    Start-Sleep -Seconds 3
+}
 Record 'trayIconInDock' ($trayInDock -and (Test-Path $clickFile)) "inDock=$trayInDock clickFile=$(Test-Path $clickFile)"
 Save-Screen 'trayicon'
 
 # ---- tray right-clicks are forwarded too (the app's own context menu) --------
-if ($spot) { Remove-Item $clickFile -ErrorAction SilentlyContinue; [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 2 }
-if ($spot -and -not (Test-Path $clickFile)) { [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
-if ($spot -and -not (Test-Path $clickFile)) { [ZT]::RightClick($spot[0], $spot[1]); Start-Sleep -Seconds 3 }
+if ($spot) {
+    Remove-Item $clickFile -ErrorAction SilentlyContinue
+    Reveal-Dock
+    $spot = Get-Spot 'tray' 'ZLagTestApp'
+    if ($spot) { [ZT]::RightClick($spot[0], $spot[1]) }
+    Start-Sleep -Seconds 2
+}
+foreach ($retryRight in 1..2) {
+    if (-not $spot -or (Test-Path $clickFile)) { break }
+    Reveal-Dock
+    $spot = Get-Spot 'tray' 'ZLagTestApp'
+    if ($spot) { [ZT]::RightClick($spot[0], $spot[1]) }
+    Start-Sleep -Seconds 3
+}
 $rightText = ''
 if (Test-Path $clickFile) { $rightText = Get-Content $clickFile -Raw }
 Record 'trayRightClickForwards' ($rightText -match 'Right') "rightClick=$($rightText.Trim())"
@@ -499,10 +524,18 @@ try {
     $logoShown = $first -match 'logo=1'
     [ZT]::Press(0x1B)
     Start-Sleep -Seconds 2
-    Set-Content $startFile ''
-    [ZT]::Down(0x5B); Start-Sleep -Milliseconds 150; [ZT]::Up(0x5B)
-    Start-Sleep -Seconds 5
-    $byKey = [bool](Select-String -Path $startFile -Pattern '^apps=' -Quiet -ErrorAction SilentlyContinue)
+    # The synthetic Win press is occasionally lost outright on loaded
+    # runners (failure detail fgPid=0: nothing came to the foreground);
+    # repeat the gesture up to three times. A broken hook fails all
+    # three attempts, so the check itself is unchanged in spirit.
+    $byKey = $false
+    foreach ($winTry in 1..3) {
+        Set-Content $startFile ''
+        [ZT]::Down(0x5B); Start-Sleep -Milliseconds 150; [ZT]::Up(0x5B)
+        Start-Sleep -Seconds 3
+        if (Select-String -Path $startFile -Pattern '^apps=' -Quiet -ErrorAction SilentlyContinue) { $byKey = $true; break }
+        [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+    }
     $fgPid = [ZT]::ForegroundPid()
     Save-Screen 'startkey'
     # Typed without clicking into the menu first: the search box must take
@@ -1009,6 +1042,14 @@ try {
     }
     $nestedLaunched = $false
     foreach ($tryLaunch in 1..5) {
+        # The menu re-lays-out while the search settles; re-read the
+        # row position before every attempt (stale coordinates from
+        # the first layout dump were clicked repeatedly in run
+        # 51782971531: shown=True but the clicks never launched).
+        foreach ($line in Get-Content $startFile -ErrorAction SilentlyContinue) {
+            $parts = $line -split '\|'
+            if ($parts.Count -ge 4 -and $parts[3] -eq 'ZLagTestNested') { $nestedRow = @([int]$parts[1], [int]$parts[2]); break }
+        }
         if ($nestedRow) { [ZT]::Click($nestedRow[0], $nestedRow[1]) } else { [Windows.Forms.SendKeys]::SendWait('{ENTER}') }
         Start-Sleep -Seconds 3
         if (Get-Process notepad -ErrorAction SilentlyContinue) { $nestedLaunched = $true; break }

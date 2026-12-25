@@ -42,7 +42,15 @@ namespace ZLag
         private static readonly int[] Bgs = { 120, 165, 205 };
         private static readonly int[] ZoomScales = { 130, 150, 160, 180, 200 };
         private static readonly int[] PreviewDelays = { 200, 400, 700, 1000 };
-        private int row = 110;
+        private int row;
+        // Sidebar-page layout (lumbak-style Settings panel, our backend):
+        // helpers add controls to `page` while it is set, else to the form.
+        private Panel page;
+        private Panel sidebar, content;
+        private readonly System.Collections.Generic.List<Panel> pages = new System.Collections.Generic.List<Panel>();
+        private readonly System.Collections.Generic.List<Button> navButtons = new System.Collections.Generic.List<Button>();
+
+        private Control HostControl { get { return page != null ? (Control)page : this; } }
 
         public SettingsForm()
         {
@@ -51,7 +59,7 @@ namespace ZLag
             Font = new Font("Segoe UI", 9f);
             AutoScaleDimensions = new SizeF(96f, 96f);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(460, 844);
+            ClientSize = new Size(740, 560);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -81,7 +89,7 @@ namespace ZLag
             title.Text = "Customise the taskbar, Start menu, notifications and File Explorer";
             title.ForeColor = Color.White;
             title.Font = new Font("Segoe UI Semibold", 11.5f);
-            title.SetBounds(76, 14, 364, 48);
+            title.SetBounds(76, 14, 640, 48);
             Controls.Add(title);
 
             // The real software version, stamped into the executable at build
@@ -91,50 +99,119 @@ namespace ZLag
             // and got clipped at the right edge.
             version.Text = "Version " + AppVersion.Display + "   \u00B7   Windows 10 and 11\nthe same Start menu on both";
             version.ForeColor = Color.FromArgb(195, 195, 220);
-            version.SetBounds(76, 64, 364, 40);
+            version.SetBounds(76, 64, 640, 40);
             Controls.Add(version);
 
-            Heading("Taskbar");
+            // Panel chrome, in the manner of modern settings apps: a header,
+            // a category sidebar on the left and one scrolling page at a
+            // time on the right. Same settings, same backend keys, same
+            // OK/Cancel behaviour -- only the presentation changed.
+            Panel headerLine = new Panel();
+            headerLine.BackColor = Color.FromArgb(70, 50, 140);
+            headerLine.SetBounds(0, 96, 740, 1);
+            Controls.Add(headerLine);
+
+            sidebar = new Panel();
+            sidebar.BackColor = Color.FromArgb(18, 9, 48);
+            sidebar.SetBounds(0, 97, 180, 419);
+            sidebar.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Bottom;
+            Controls.Add(sidebar);
+            Panel sideLine = new Panel();
+            sideLine.BackColor = Color.FromArgb(43, 26, 110);
+            sideLine.SetBounds(180, 97, 1, 419);
+            sideLine.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Bottom;
+            Controls.Add(sideLine);
+
+            content = new Panel();
+            content.BackColor = BackColor;
+            content.SetBounds(181, 97, 559, 419);
+            content.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right | AnchorStyles.Bottom;
+            content.AutoScroll = true;
+            Controls.Add(content);
+
+            // -- Look & designs: the design preview card on top, then the
+            // design itself and the two dock-wide choices. Fresh installs
+            // default to the Dock design (9), lumbak's own default look.
+            Panel lookPage = Page("Look & designs");
+            page = lookPage;
+            row = 14;
+            TemplatePreview designPreview = new TemplatePreview();
+            designPreview.SetBounds(16, row, 528, 54);
+            page.Controls.Add(designPreview);
+            row += 62;
+            Heading("Dock design");
+            dockTemplate = Choice("Design (template)", new string[] { "Z Neon", "Glass", "Aero", "Minimal", "Windows 11", "Windows 10", "Windows 7", "Windows 8.1", "Liquid Glass", "Dock (default)", "Bar", "Islands" }, new int[] { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 }, Settings.Get("docktemplate", 9));
+            designPreview.Template = dockTemplate.SelectedIndex;
+            dockTemplate.SelectedIndexChanged += delegate { designPreview.Template = dockTemplate.SelectedIndex; designPreview.Invalidate(); };
             size = Choice("Size", new string[] { "Small", "Medium", "Large" }, Sizes, Settings.Get("size", 100));
             bg = Choice("Dock background", new string[] { "Soft", "Normal", "Dark" }, Bgs, Settings.Get("bgalpha", 165));
+            FinishPage();
+
+            // -- Taskbar
+            page = Page("Taskbar");
+            row = 14;
+            Heading("Taskbar");
             alwaysHide = Tick("Always hide (show at the bottom edge of the screen)", Settings.Get("alwayshide", 0) == 1);
             tray = Tick("Show app icons (tray)", Settings.Get("showtray", 1) == 1);
             status = Tick("Show network, volume and battery", Settings.Get("showstatus", 1) == 1);
             clock = Tick("Show clock and date", Settings.Get("showclock", 1) == 1);
-            widgetSys = Tick("Widgets: CPU and memory load", Settings.Get("widgetsys", 1) == 1);
-            widgetNet = Tick("Widgets: network download/upload speed", Settings.Get("widgetnet", 1) == 1);
-            widgetBat = Tick("Widgets: battery level", Settings.Get("widgetbat", 1) == 1);
-            widgetWx = Tick("Widgets: weather", Settings.Get("widgetwx", 1) == 1);
             hoverZoom = Tick("Animate icon zoom on hover", Settings.Get("hoverzoom", 1) == 1);
             zoomScale = Choice("Zoom size", new string[] { "1.3x", "1.5x", "1.6x", "1.8x", "2.0x" }, ZoomScales, Settings.Get("zoomscale", 160));
             previews = Tick("Window previews on hover", Settings.Get("previews", 1) == 1);
             previewDelay = Choice("Preview delay", new string[] { "0.2 seconds", "0.4 seconds", "0.7 seconds", "1 second" }, PreviewDelays, Settings.Get("previewdelay", 400));
             peek = Tick("Peek window while hovering its preview", Settings.Get("peek", 1) == 1);
-            dockTemplate = Choice("Dock design (template)", new string[] { "Z Neon", "Glass", "Aero", "Minimal", "Windows 11", "Windows 10", "Windows 7", "Windows 8.1", "Liquid Glass" }, new int[] { 0, 1, 2, 3, 4, 5, 6, 7, 8 }, Settings.Get("docktemplate", 0));
-            TemplatePreview designPreview = new TemplatePreview();
-            designPreview.Template = dockTemplate.SelectedIndex;
-            designPreview.SetBounds(36, row, 384, 48);
-            Controls.Add(designPreview);
-            row += 56;
-            dockTemplate.SelectedIndexChanged += delegate { designPreview.Template = dockTemplate.SelectedIndex; designPreview.Invalidate(); };
-            row += 8;
+            FinishPage();
+
+            // -- Widgets in the dock row
+            page = Page("Widgets");
+            row = 14;
+            Heading("Widgets");
+            widgetSys = Tick("CPU and memory load", Settings.Get("widgetsys", 1) == 1);
+            widgetNet = Tick("Network download/upload speed", Settings.Get("widgetnet", 1) == 1);
+            widgetBat = Tick("Battery level", Settings.Get("widgetbat", 1) == 1);
+            widgetWx = Tick("Weather", Settings.Get("widgetwx", 1) == 1);
+            FinishPage();
+
+            // -- Start menu
+            page = Page("Start menu");
+            row = 14;
             Heading("Start menu");
             recent = Tick("Show recently opened files", Settings.Get("showrecent", 1) == 1);
-            row += 8;
+            FinishPage();
+
+            // -- File Explorer
+            page = Page("File Explorer");
+            row = 14;
             Heading("File Explorer");
             glass = Choice("See-through windows", new string[] { "Off", "Light", "Medium", "Strong" }, Alphas, Settings.Get("glass", 226));
+            FinishPage();
+
+            // -- Notifications
+            page = Page("Notifications");
+            row = 14;
             Heading("Notifications");
             popup = Choice("Popups stay for", new string[] { "5 seconds", "7 seconds", "10 seconds", "20 seconds" }, Seconds, Settings.Get("popup", 7));
+            FinishPage();
 
+            // -- Updates
+            page = Page("Updates");
+            row = 14;
             Heading("Updates");
             autoUpdate = Tick("Automatically check for updates on startup", Settings.Get("autoupdate", 1) == 1);
-            Button check = Push("Check now", 36, row);
+            Button check = Push("Check now", 16, row);
             check.Width = 140;
             Label updateStatus = new Label();
             updateStatus.ForeColor = Color.FromArgb(195, 195, 220);
-            updateStatus.SetBounds(188, row + 4, 252, 22);
-            Controls.Add(updateStatus);
+            updateStatus.SetBounds(168, row + 4, 340, 22);
+            page.Controls.Add(updateStatus);
             row += 36;
+            FinishPage();
+
+            // The content area scrolls as one: its scroll height is the
+            // tallest page (no scrollbars while everything fits).
+            int tallest = 0;
+            foreach (Panel p in pages) { if (p.Height > tallest) { tallest = p.Height; } }
+            content.AutoScrollMinSize = new Size(0, tallest);
             check.Click += delegate
             {
                 check.Enabled = false;
@@ -190,9 +267,11 @@ namespace ZLag
                 thread.Start();
             };
 
-            // Four equally spaced buttons along the bottom. (They used to
-            // be squeezed together with OK overlapping Uninstall.)
-            int buttonsY = row + 8;
+            // Utility buttons at the bottom-left, OK/Cancel at the
+            // bottom-right, under every page. (They used to be squeezed
+            // together with OK overlapping Uninstall.) Anchored to the
+            // bottom so the small-screen shrink below keeps them visible.
+            int buttonsY = ClientSize.Height - 36;
             Button reset = Push("Reset Start pins", 20, buttonsY);
             reset.Click += delegate
             {
@@ -202,7 +281,7 @@ namespace ZLag
                                     Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) { return; }
                 try { File.Delete(Path.Combine(Settings.Folder, "start-pins.txt")); } catch (IOException) { }
             };
-            Button remove = Push("Uninstall...", 128, buttonsY);
+            Button remove = Push("Uninstall...", 140, buttonsY);
             remove.Click += delegate
             {
                 if (MessageBox.Show(this, "Remove Z LAG Dock and go back to the Windows taskbar, popups and File Explorer look?",
@@ -210,33 +289,80 @@ namespace ZLag
                 try { Process.Start(Path.Combine(Application.StartupPath, "Remove Z LAG Dock.cmd")); Close(); }
                 catch (System.ComponentModel.Win32Exception) { }
             };
-            Button ok = Push("OK", 236, buttonsY), cancel = Push("Cancel", 344, buttonsY);
+            Button ok = Push("OK", 520, buttonsY), cancel = Push("Cancel", 624, buttonsY);
             ok.Width = 96;
             ok.BackColor = Color.FromArgb(0, 150, 215);
             cancel.Width = 96;
             ok.Click += delegate { Save(); Close(); };
             cancel.Click += delegate { Close(); };
+            reset.Anchor = remove.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            ok.Anchor = cancel.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
             AcceptButton = ok;
             CancelButton = cancel;
 
-            // Fit the window to the content (buttons right under the last
-            // row, never at a stale fixed Y), and never taller than the
-            // screen: on small displays at high DPI a fixed-height page
-            // runs off the bottom and hides OK/Cancel below the edge.
-            // If it still cannot fit, the page scrolls instead of clipping.
-            int neededHeight = buttonsY + 44;
+            // Never taller than the screen: on small displays at high DPI
+            // a fixed-height page runs off the bottom and hides OK/Cancel
+            // below the edge. The sidebar and content area are anchored
+            // (following the shrink), and the content scrolls instead of
+            // clipping; the bottom buttons are anchored too.
             float dpi;
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) { dpi = g.DpiX; }
             int screenHeight = (int)(Screen.PrimaryScreen.WorkingArea.Height * 96f / dpi);
-            if (neededHeight > screenHeight - 8)
+            if (560 > screenHeight - 8)
             {
-                AutoScrollMinSize = new Size(0, neededHeight);
-                ClientSize = new Size(460, Math.Max(240, screenHeight - 8));
+                ClientSize = new Size(740, Math.Max(420, screenHeight - 8));
             }
-            else
+            ShowPage(lookPage);
+        }
+
+        // One settings page in the content area, with its sidebar button.
+        private Panel Page(string title)
+        {
+            Panel panel = new Panel();
+            panel.BackColor = BackColor;
+            panel.SetBounds(0, 0, 559, 100);
+            panel.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
+            panel.Visible = false;
+            content.Controls.Add(panel);
+            pages.Add(panel);
+            NavButton(title, panel);
+            return panel;
+        }
+
+        private void NavButton(string text, Panel target)
+        {
+            Button button = new Button();
+            button.Text = text;
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = 0;
+            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(36, 22, 92);
+            button.FlatAppearance.MouseDownBackColor = Color.FromArgb(36, 22, 92);
+            button.BackColor = Color.FromArgb(18, 9, 48);
+            button.ForeColor = Color.FromArgb(205, 205, 230);
+            button.Font = new Font("Segoe UI", 9.5f);
+            button.TextAlign = ContentAlignment.MiddleLeft;
+            button.Padding = new Padding(12, 0, 0, 0);
+            button.SetBounds(8, 12 + navButtons.Count * 36, 164, 32);
+            button.Tag = target;
+            button.Click += delegate { ShowPage(target); };
+            sidebar.Controls.Add(button);
+            navButtons.Add(button);
+        }
+
+        private void ShowPage(Panel target)
+        {
+            foreach (Panel p in pages) { p.Visible = (p == target); }
+            foreach (Button b in navButtons)
             {
-                ClientSize = new Size(460, neededHeight);
+                bool on = (b.Tag == target);
+                b.BackColor = on ? Color.FromArgb(0, 120, 195) : Color.FromArgb(18, 9, 48);
+                b.ForeColor = on ? Color.White : Color.FromArgb(205, 205, 230);
             }
+        }
+
+        private void FinishPage()
+        {
+            if (page != null) { page.Height = row + 12; page = null; }
         }
 
         private void Heading(string text)
@@ -245,12 +371,12 @@ namespace ZLag
             label.Text = text;
             label.ForeColor = Color.FromArgb(110, 215, 255);
             label.Font = new Font("Segoe UI Semibold", 9.5f);
-            label.SetBounds(20, row, 400, 22);
-            Controls.Add(label);
+            label.SetBounds(16, row, 500, 22);
+            HostControl.Controls.Add(label);
             Panel line = new Panel();
             line.BackColor = Color.FromArgb(70, 50, 140);
-            line.SetBounds(20, row + 22, 420, 1);
-            Controls.Add(line);
+            line.SetBounds(16, row + 22, 528, 1);
+            HostControl.Controls.Add(line);
             row += 26;
         }
 
@@ -260,8 +386,8 @@ namespace ZLag
             box.Text = text;
             box.ForeColor = Color.FromArgb(235, 235, 245);
             box.Checked = on;
-            box.SetBounds(36, row, 400, 24);
-            Controls.Add(box);
+            box.SetBounds(32, row, 500, 24);
+            HostControl.Controls.Add(box);
             row += 28;
             return box;
         }
@@ -271,16 +397,16 @@ namespace ZLag
             Label label = new Label();
             label.Text = text;
             label.ForeColor = Color.FromArgb(220, 220, 235);
-            label.SetBounds(36, row + 3, 170, 22);
+            label.SetBounds(16, row + 3, 170, 22);
             ComboBox box = new ComboBox();
             box.DropDownStyle = ComboBoxStyle.DropDownList;
             box.BackColor = Color.FromArgb(52, 40, 110);
             box.ForeColor = Color.White;
             box.Items.AddRange(names);
             box.SelectedIndex = Math.Max(0, Array.IndexOf(values, current));
-            box.SetBounds(214, row, 206, 24);
-            Controls.Add(label);
-            Controls.Add(box);
+            box.SetBounds(196, row, 320, 24);
+            HostControl.Controls.Add(label);
+            HostControl.Controls.Add(box);
             row += 36;
             return box;
         }
@@ -297,11 +423,11 @@ namespace ZLag
             button.FlatAppearance.MouseOverBackColor = Color.FromArgb(92, 64, 190);
             button.FlatAppearance.MouseDownBackColor = Color.FromArgb(48, 32, 120);
             button.SetBounds(x, y, 112, 28);
-            Controls.Add(button);
+            HostControl.Controls.Add(button);
             return button;
         }
 
-        // A live paint sample of the dock design above: the same fills,
+        // A live paint sample of the dock design: the same fills,
         // edges and gloss as the dock's templates, drawn on demand only
         // (nothing here polls or animates; OK still saves, as before).
         private sealed class TemplatePreview : Control
@@ -331,11 +457,14 @@ namespace ZLag
                 if (template == 1) { return new LinearGradientBrush(body, Color.FromArgb(150, 58, 62, 78), Color.FromArgb(175, 24, 26, 36), LinearGradientMode.Vertical); }
                 if (template == 2) { return new LinearGradientBrush(body, Color.FromArgb(205, 96, 150, 205), Color.FromArgb(215, 38, 78, 130), LinearGradientMode.Vertical); }
                 if (template == 3) { return new SolidBrush(Color.FromArgb(165, 18, 18, 22)); }
-                if (template == 4) { return new SolidBrush(Color.FromArgb(165, 36, 36, 40)); }
+                if (template == 4) { return new SolidBrush(Color.FromArgb(165, 8, 13, 31)); }
                 if (template == 5) { return new SolidBrush(Color.FromArgb(165, 10, 10, 10)); }
                 if (template == 6) { return new LinearGradientBrush(body, Color.FromArgb(214, 120, 165, 215), Color.FromArgb(224, 45, 95, 165), LinearGradientMode.Vertical); }
-                if (template == 7) { return new SolidBrush(Color.FromArgb(255, 92, 46, 145)); }
+                if (template == 7) { return new SolidBrush(Color.FromArgb(235, 70, 23, 180)); }
                 if (template == 8) { return new LinearGradientBrush(body, Color.FromArgb(56, 210, 225, 245), Color.FromArgb(38, 160, 190, 225), LinearGradientMode.Vertical); }
+                if (template == 9) { return new SolidBrush(Color.FromArgb(52, 255, 255, 255)); }
+                if (template == 10) { return new SolidBrush(Color.FromArgb(205, 20, 22, 28)); }
+                if (template == 11) { return new LinearGradientBrush(body, Color.FromArgb(66, 217, 224, 242), Color.FromArgb(50, 185, 195, 220), LinearGradientMode.Vertical); }
                 return new SolidBrush(Color.FromArgb(165, 22, 10, 58));
             }
 
@@ -344,13 +473,13 @@ namespace ZLag
                 Graphics g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 RectangleF body = new RectangleF(2, 2, Width - 4, Height - 4);
-                int corner = Template == 7 ? 2 : Template == 5 ? 4 : Template == 3 ? 10 : Template == 4 ? 16 : Template == 2 ? 20 : Template == 6 ? 24 : Template == 1 ? 42 : Template == 8 ? 44 : 38;
+                int corner = Template == 7 ? 2 : Template == 5 ? 4 : Template == 10 ? 8 : Template == 3 ? 10 : Template == 4 ? 16 : Template == 2 ? 20 : Template == 6 ? 24 : Template == 1 ? 42 : Template == 9 ? 40 : Template == 11 ? 40 : Template == 8 ? 44 : 38;
                 using (GraphicsPath path = Rounded(body, corner))
                 {
                     using (Brush fill = FillFor(Template, body)) { g.FillPath(fill, path); }
-                    if (Template == 1 || Template == 2 || Template == 6 || Template == 8)
+                    if (Template == 1 || Template == 2 || Template == 6 || Template == 8 || Template == 9 || Template == 11)
                     {
-                        int ga = Template == 6 ? 110 : Template == 8 ? 70 : Template == 2 ? 64 : 28;
+                        int ga = Template == 6 ? 110 : Template == 8 ? 70 : Template == 11 ? 44 : Template == 2 ? 64 : 28;
                         using (GraphicsPath clip = (GraphicsPath)path.Clone())
                         {
                             g.SetClip(clip);
@@ -369,14 +498,16 @@ namespace ZLag
                     }
                     else
                     {
-                        Color edgeColor = Template == 8 ? Color.FromArgb(200, 255, 255, 255) : Template == 6 ? Color.FromArgb(190, 220, 240, 255) : Template == 1 ? Color.FromArgb(110, 255, 255, 255) : Template == 2 ? Color.FromArgb(140, 190, 220, 255) : Color.FromArgb(60, 255, 255, 255);
-                        using (Pen edge = new Pen(edgeColor, Template == 8 ? 2f : 1.2f)) { g.DrawPath(edge, path); }
+                        Color edgeColor = Template == 11 ? Color.FromArgb(130, 255, 255, 255) : Template == 9 ? Color.FromArgb(80, 255, 255, 255) : Template == 8 ? Color.FromArgb(200, 255, 255, 255) : Template == 6 ? Color.FromArgb(190, 220, 240, 255) : Template == 1 ? Color.FromArgb(110, 255, 255, 255) : Template == 2 ? Color.FromArgb(140, 190, 220, 255) : Color.FromArgb(60, 255, 255, 255);
+                        using (Pen edge = new Pen(edgeColor, (Template == 8 || Template == 11) ? 2f : 1.2f)) { g.DrawPath(edge, path); }
                     }
-                    // Five little app icons; the first is the Z start button.
+                    // Five little app icons, spread over the card width;
+                    // the first is the Z start button.
                     float cy = body.Y + body.Height / 2;
+                    float step = Math.Max(52f, (Width - 90) / 4f);
                     for (int i = 0; i < 5; i++)
                     {
-                        float cx = body.X + 36 + i * 52;
+                        float cx = body.X + 36 + i * step;
                         float s = i == 0 ? 30 : 24;
                         using (SolidBrush iconBrush = new SolidBrush(i == 0 ? Color.FromArgb(0, 150, 215) : Color.FromArgb(120, 235, 235, 245)))
                         { g.FillEllipse(iconBrush, cx - s / 2, cy - s / 2, s, s); }
