@@ -581,7 +581,7 @@ fn stock_hwnd() -> Option<HWND> {
 /// tracked handle gone and starts over: no timer, no polling here.
 fn stock_volume_close_if_open() -> bool {
     if let Some(h) = stock_hwnd() {
-        unsafe { _ = PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0)); }
+        unsafe { _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); }
         if let Ok(mut g) = STOCK_VOLUME.lock() {
             *g = None;
         }
@@ -642,7 +642,7 @@ fn volume_flyout_window() -> Option<HWND> {
 }
 
 fn exe_name(pid: u32) -> Option<String> {
-    let p = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, BOOL(0), pid) }.ok()?;
+    let p = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
     let mut buf = [0u16; 260];
     let mut n = buf.len() as u32;
     let ok = unsafe { QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n) }.is_ok();

@@ -27,7 +27,7 @@ jobs:
           cargo test -p zlagdock-core -p zlagdock-dock 2>&1 | Tee-Object -FilePath cargo-test.log
           $rc = $LASTEXITCODE
           if ($rc -ne 0) {
-            Get-Content cargo-test.log | Select-String -Pattern 'error|FAILED|failures:|panicked' | Select-Object -First 40 | ForEach-Object { Write-Host "::error title=cargo-test::$($_.Line.Trim())" }
+            Get-Content cargo-test.log | Select-String -Pattern 'error|FAILED|failures:|panicked|-->' | Select-Object -First 40 | ForEach-Object { Write-Host "::error title=cargo-test::$($_.Line.Trim())" }
           }
           exit $rc
 
@@ -38,7 +38,7 @@ jobs:
           cargo build --release -p zlagdock-dock 2>&1 | Tee-Object -FilePath cargo-build.log
           $rc = $LASTEXITCODE
           if ($rc -ne 0) {
-            Get-Content cargo-build.log | Select-String -Pattern 'error' | Select-Object -First 40 | ForEach-Object { Write-Host "::error title=cargo-build::$($_.Line.Trim())" }
+            Get-Content cargo-build.log | Select-String -Pattern 'error|-->' | Select-Object -First 40 | ForEach-Object { Write-Host "::error title=cargo-build::$($_.Line.Trim())" }
           }
           exit $rc
 
