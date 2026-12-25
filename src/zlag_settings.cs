@@ -452,7 +452,7 @@ namespace ZLag
             if (q.Length == 0) { weatherStatus.Text = "Type a place name first (city or town)."; return; }
             weatherStatus.Text = "Searching\u2026";
             weatherSearchBox.Enabled = false;
-            Thread t = new Thread(delegate
+            Thread t = new Thread(delegate()
             {
                 List<string[]> hits = null;
                 string error = null;
@@ -486,7 +486,7 @@ namespace ZLag
         private void WeatherAutoGo()
         {
             weatherStatus.Text = "Detecting where this PC is\u2026";
-            Thread t = new Thread(delegate
+            Thread t = new Thread(delegate()
             {
                 string place = null, coords = null, error = null;
                 try
@@ -835,7 +835,7 @@ namespace ZLag
                 "showrecent=" + (recent.Checked ? 1 : 0),
                 "glass=" + Alphas[glass.SelectedIndex], "popup=" + Seconds[popup.SelectedIndex],
                 "autoupdate=" + (autoUpdate.Checked ? 1 : 0),
-                "weatherloc=" + weatherLoc.Text.Trim()
+                "weatherloc=" + weatherLoc.Text.Trim(),
                 "weatherplace=" + weatherPlaceName,
             });
         }
