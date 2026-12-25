@@ -608,7 +608,8 @@ try {
         Save-Screen 'hosted-after-restart'
         Record 'hostedExplorerRestart' ($back -and $trayHidden2 -and $loaderGone2) "oldPid=$oldPid newPid=$newPid dockBack=$back trayHidden=$trayHidden2 loaderGone=$loaderGone2"
         # Zero visible pixels: the recreated tray window is
-        # parked at the sliver and layered at alpha 0.
+        # layered at alpha 0 and either parked at the sliver
+        # or hidden in place (park-strip-blocked fallback).
         $trayH = [ZT]::ExplorerTray()
         $trayAlpha = if ($trayH -ne [IntPtr]::Zero) { [ZT]::TrayAlpha($trayH) } else { -1 }
         $trayRect2 = [ZT+R]::new()
@@ -616,7 +617,8 @@ try {
         if ($trayH -ne [IntPtr]::Zero -and [ZT]::GetWindowRect($trayH, [ref]$trayRect2)) {
             $trayParked = ($trayRect2.T -ge ([ZT]::GetSystemMetrics(1) - 3))
         }
-        Record 'hostedTrayInvisible' (($trayAlpha -eq 0) -and $trayParked) "alpha=$trayAlpha parked=$trayParked top=$($trayRect2.T) visible=$([ZT]::IsWindowVisible($trayH))"
+        $trayVisible = ($trayH -ne [IntPtr]::Zero) -and [ZT]::IsWindowVisible($trayH)
+        Record 'hostedTrayInvisible' (($trayAlpha -eq 0) -and ($trayParked -or -not $trayVisible)) "alpha=$trayAlpha parked=$trayParked top=$($trayRect2.T) visible=$trayVisible"
     } catch { Record 'hostedExplorerRestart' $false "ERROR: $_" }
 
 } catch {
