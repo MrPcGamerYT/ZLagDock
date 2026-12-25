@@ -1118,7 +1118,7 @@ namespace ZLag
                     int foundPid = 0; float foundPeak = -1f; float[] foundPeaks = null;
                     try
                     {
-                        IAudioSessionEnumeration sessions;
+                        IAudioSessionEnumeration sessions = null;
                         int enumHr = -1;
                         if (manager != null) { enumHr = manager.GetSessionEnumeration(out sessions); }
                         if (manager == null || enumHr != 0 || sessions == null)
