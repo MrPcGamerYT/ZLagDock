@@ -43,6 +43,9 @@ internal static class Injector
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi)] private static extern IntPtr LoadLibrary(string name);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi)] private static extern IntPtr GetProcAddress(IntPtr mod, string name);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi)] private static extern IntPtr GetModuleHandle(string name);
+    [DllImport("user32.dll")] private static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll")] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr childAfter, string cls, string title);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr w, int cmd);
 
     // GUIDs per the CoreCLR IDL headers (dotnet/runtime src/coreclr/inc),
     // forked from the Framework SDK mscoree.h/metahost.h. The host
@@ -370,6 +373,33 @@ internal static class Injector
         catch (Exception e) { Log("probe err " + e.Message); }
     }
 
+    // Hide the stock taskbar(s) the instant the loader runs,
+    // so the sign-in flash shrinks to whatever painted
+    // before this process even launched. Restored when
+    // injection fails (nothing else will hide it then); on
+    // success the in-process dock owns the bar from there.
+    private static void HideTaskbars()
+    {
+        try { IntPtr w = FindWindow("Shell_TrayWnd", null); if (w != IntPtr.Zero) { ShowWindow(w, 0); } } catch (Exception) { }
+        try
+        {
+            IntPtr w = FindWindow("Shell_SecondaryTrayWnd", null);
+            while (w != IntPtr.Zero) { ShowWindow(w, 0); w = FindWindowEx(w, IntPtr.Zero, "Shell_SecondaryTrayWnd", null); }
+        }
+        catch (Exception) { }
+    }
+
+    private static void RestoreTaskbars()
+    {
+        try { IntPtr w = FindWindow("Shell_TrayWnd", null); if (w != IntPtr.Zero) { ShowWindow(w, 5); } } catch (Exception) { }
+        try
+        {
+            IntPtr w = FindWindow("Shell_SecondaryTrayWnd", null);
+            while (w != IntPtr.Zero) { ShowWindow(w, 5); w = FindWindowEx(w, IntPtr.Zero, "Shell_SecondaryTrayWnd", null); }
+        }
+        catch (Exception) { }
+    }
+
     private static int Main(string[] args)
     {
         // One-shot loader: inject once, confirm, exit. A legacy
@@ -387,11 +417,12 @@ internal static class Injector
             Process explorer = null;
             for (int i = 0; i < 30 && explorer == null; i++)
             {
+                HideTaskbars();
                 Process[] found = Process.GetProcessesByName("explorer");
                 if (found.Length > 0) { explorer = found[0]; }
                 else { Thread.Sleep(1000); }
             }
-            if (explorer == null) { Log("no explorer process"); return 2; }
+            if (explorer == null) { Log("no explorer process"); RestoreTaskbars(); return 2; }
             using (explorer)
             {
                 // At sign-in Explorer may still be settling;
@@ -402,7 +433,7 @@ internal static class Injector
                     if (attempt > 0) { Thread.Sleep(2000); }
                     rc = InjectOnce(dllPath, explorer);
                 }
-                if (rc != 0) { return rc; }
+                if (rc != 0) { RestoreTaskbars(); return rc; }
                 // Confirm the module is really inside Explorer
                 // before exiting, so this process never leaves
                 // before the dock is up.
@@ -414,7 +445,7 @@ internal static class Injector
                 return 0;
             }
         }
-        catch (Exception e) { Log("ERR " + e); return 1; }
+        catch (Exception e) { Log("ERR " + e); RestoreTaskbars(); return 1; }
     }
 
     private static string DefaultDllPath()

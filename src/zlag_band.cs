@@ -130,6 +130,7 @@ namespace ZLag
         public DeskBand()
         {
             keepAlive = this;
+            Log("DeskBand created");
             // Whichever shell host creates us first -- deskband,
             // shell service object, or browser helper object --
             // starts the dock. Explorer creates all of these on its
@@ -248,6 +249,12 @@ namespace ZLag
                 Taskbar.Hide();
                 LogTrayState("after first hide");
                 Banners.SuppressGlobal();
+                // Create the dock before the watcher/timer:
+                // if this throws (shell still initializing
+                // when an SSO creates us), a retry starts
+                // clean with nothing leaked.
+                dock = new Dock();
+                dock.Open();
                 ManualResetEvent stop = new ManualResetEvent(false);
                 bool watchErrLogged = false;
                 int watchIterations = 0;
@@ -312,8 +319,6 @@ namespace ZLag
                 watcher.Name = "ZLagDockTaskbarWatch";
                 watcher.Start();
 
-                dock = new Dock();
-                dock.Open();
                 DateTime settingsStamp = DateTime.MinValue;
                 try { settingsStamp = Settings.Stamp; } catch (Exception) { }
                 System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
@@ -358,7 +363,18 @@ namespace ZLag
                 timer.Start();
                 Log("hosted dock open");
             }
-            catch (Exception e) { Log(e); }
+            catch (Exception e)
+            {
+                Log(e);
+                // A failed first attempt must not poison the
+                // guard: the next create/OPEN retries clean.
+                lock (Gate) { started = false; }
+                try
+                {
+                    if (dock != null) { Dock broken = dock; dock = null; broken.Retire(); }
+                }
+                catch (Exception) { }
+            }
         }
 
         // The band window must be our own top-level dock, not a child

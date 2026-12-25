@@ -175,6 +175,9 @@ if ($toolArguments) {
             # scheduled loader above covers shells that ignore it
             # and starts the dock right away on this install.
             if (Test-Path -LiteralPath $regasm) { & $regasm /codebase /nologo $hostDll 2>$null | Out-Null }
+            # Canonical shell-service-object threading model
+            # (RegAsm writes "Both"; SSOs are Apartment).
+            Set-ThemeValue "HKLM:\SOFTWARE\Classes\CLSID\$bandGuid\InProcServer32" 'ThreadingModel' 'Apartment' 'String'
             Set-ThemeValue "$ssoKey\$bandGuid" 'AutoStart' '' 'String'
             Set-ThemeValue $ssoDelayKey 'ZLagDock' $bandGuid 'String'
             Set-ThemeValue $ZLagKey 'Hosted' 1

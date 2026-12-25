@@ -579,6 +579,15 @@ try {
             if ($exList.Count -eq 0) { Start-Process explorer.exe -ErrorAction SilentlyContinue }
         }
         foreach ($candidate in $layoutCandidates) { if (Test-Path -LiteralPath $candidate) { Set-Content -LiteralPath $candidate '' } }
+        # Diagnostic (notice only): does the shell service
+        # object recreate the dock by itself after an Explorer
+        # restart, with no loader involved?
+        $ssoBack = $false
+        foreach ($i in 1..12) {
+            if (Get-Spot 'net') { $ssoBack = $true; break }
+            Start-Sleep -Seconds 1
+        }
+        Write-Host "::notice title=ssoRestart::ssoRecreated=$ssoBack"
         # Stand in for sign-in: run the one-shot loader task so it
         # injects into the new Explorer (a no-op where the shell
         # service object already recreated the dock).
