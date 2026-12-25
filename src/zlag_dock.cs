@@ -257,19 +257,12 @@ namespace ZLag
         {
             get
             {
-                // Prefer the bar with a notification area inside it.
-                // During shell startup that child can lag the bar
-                // itself by seconds, so fall back to the first
-                // Shell_TrayWnd owned by explorer.exe (never our own
-                // standalone-mode tray window of the same name).
                 IntPtr w = IntPtr.Zero;
-                IntPtr explorerOwned = IntPtr.Zero;
                 while ((w = Native.FindWindowEx(IntPtr.Zero, w, "Shell_TrayWnd", null)) != IntPtr.Zero)
                 {
                     if (Native.FindWindowEx(w, IntPtr.Zero, "TrayNotifyWnd", null) != IntPtr.Zero) { return w; }
-                    if (explorerOwned == IntPtr.Zero && OwnedByExplorer(w)) { explorerOwned = w; }
                 }
-                return explorerOwned;
+                return IntPtr.Zero;
             }
         }
 
