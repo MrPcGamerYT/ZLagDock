@@ -89,6 +89,7 @@ namespace ZLag
             SetProcessDPIAware();
         }
         [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr w, int key, byte alpha, int flags);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr w, int index);
         [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr w, out int key, out byte alpha, out int flags);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int RegisterWindowMessage(string name);
         [DllImport("user32.dll")] public static extern bool UpdateLayeredWindow(IntPtr w, IntPtr screen, ref Pt position, ref Sz size, IntPtr source, ref Pt sourcePosition, int key, ref Blend blend, int flags);
@@ -290,6 +291,43 @@ namespace ZLag
         // to show). Returns false when another monitor occupies the
         // strip below the primary screen (parking there would put
         // the bar on that monitor); callers then hide in place.
+        // Zero visible pixels: a parked bar keeps its window
+        // shown for Explorer's tray realization, but layered
+        // at alpha 0 it paints nothing -- not even the 2px
+        // park sliver. IsWindowVisible still returns true
+        // in the shown state, so shell-state checks pass.
+        private const int GwlExStyle = -20;
+        private const int WsExLayered = 0x00080000;
+
+        internal static void MakeInvisible(IntPtr w)
+        {
+            try
+            {
+                if (w == IntPtr.Zero) { return; }
+                IntPtr ex = Native.GetWindowLongPtr(w, GwlExStyle);
+                if ((ex.ToInt64() & WsExLayered) == 0)
+                {
+                    Native.SetWindowLongPtr(w, GwlExStyle, new IntPtr(ex.ToInt64() | WsExLayered));
+                }
+                Native.SetLayeredWindowAttributes(w, 0, 0, 2);   // LWA_ALPHA
+            }
+            catch (Exception) { }
+        }
+
+        internal static void MakeVisible(IntPtr w)
+        {
+            try
+            {
+                if (w == IntPtr.Zero) { return; }
+                IntPtr ex = Native.GetWindowLongPtr(w, GwlExStyle);
+                if ((ex.ToInt64() & WsExLayered) != 0)
+                {
+                    Native.SetWindowLongPtr(w, GwlExStyle, new IntPtr(ex.ToInt64() & ~WsExLayered));
+                }
+            }
+            catch (Exception) { }
+        }
+
         internal static bool ParkBelow(IntPtr w, bool hideWindow)
         {
             try
@@ -315,6 +353,7 @@ namespace ZLag
                     Native.SetWindowPos(w, new IntPtr(-1), r.Left, parkY, 0, 0, hideWindow ? 0x91u : 0x11u);   // TOPMOST, NOSIZE|NOACTIVATE[|HIDEWINDOW]
                 }
                 else if (hideWindow && Native.IsWindowVisible(w)) { Native.ShowWindow(w, 0); }
+                MakeInvisible(w);
                 return true;
             }
             catch (Exception) { return false; }
@@ -419,6 +458,7 @@ namespace ZLag
                     Native.Rect r;
                     int h = 48, left = bounds.Left;
                     if (Native.GetWindowRect(w, out r) && r.Bottom > r.Top) { h = r.Bottom - r.Top; left = r.Left; }
+                    MakeVisible(w);
                     Native.SetWindowPos(w, new IntPtr(-1), left, bounds.Bottom - h, 0, 0, 0x11);   // TOPMOST, NOSIZE|NOACTIVATE
                     Native.ShowWindow(w, 5);
                 }
@@ -428,6 +468,7 @@ namespace ZLag
                     Native.Rect r2;
                     int h2 = 48, left2 = bounds.Left;
                     if (Native.GetWindowRect(s, out r2) && r2.Bottom > r2.Top) { h2 = r2.Bottom - r2.Top; left2 = r2.Left; }
+                    MakeVisible(s);
                     Native.SetWindowPos(s, new IntPtr(-1), left2, bounds.Bottom - h2, 0, 0, 0x11);
                     Native.ShowWindow(s, 5);
                 }
@@ -597,7 +638,7 @@ namespace ZLag
                         if (!HasEntry(h))
                         {
                             IntPtr orig = SetProc(h);
-                            if (orig != IntPtr.Zero) { entries.Add(new Entry { Hwnd = h, Original = orig }); }
+                            if (orig != IntPtr.Zero) { entries.Add(new Entry { Hwnd = h, Original = orig }); Taskbar.MakeInvisible(h); }
                         }
                     }
                     ok = primary != IntPtr.Zero && HasEntry(primary);
@@ -664,6 +705,7 @@ namespace ZLag
             if (r.Top < parkY)
             {
                 Native.SetWindowPos(hWnd, new IntPtr(-1), r.Left, parkY, 0, 0, 0x11u);
+                Taskbar.MakeInvisible(hWnd);
             }
         }
 
@@ -933,8 +975,21 @@ namespace ZLag
                 try
                 {
                     if (idObject != 0 || hwnd == IntPtr.Zero) { return; }
+                    if (TraySubclass.Retired) { return; }
                     string cls = Native.ClassOf(hwnd);
                     if (cls != "Shell_TrayWnd" && cls != "Shell_SecondaryTrayWnd") { return; }
+                    if (ev == 0x8000 || ev == 0x8002)
+                    {
+                        // Tray window (re)created or shown: re-clamp
+                        // this instant. Ensure() prunes dead
+                        // handles and subclasses the new HWND
+                        // (hosted); the park below covers
+                        // standalone and the gap before Ensure.
+                        if (TraySubclass.Ensure() && ev == 0x8000)
+                        {
+                            try { TrayHost.LogTray("tray recreation detected; re-clamped"); } catch (Exception) { }
+                        }
+                    }
                     if (Taskbar.HeldActive)
                     {
                         // Parked show only; never leave Explorer's
@@ -945,19 +1000,30 @@ namespace ZLag
                 }
                 catch (Exception) { }
             };
-            trayShowHook = Native.SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, trayShowHookProc, 0, 0, 2);
-            // EVENT_OBJECT_SHOW above; moving the bar counts too:
-            // Explorer repositions it to full size to host a flyout,
-            // and that must re-park in the same instant instead of
-            // flashing on screen for a second.
+            // EVENT_OBJECT_CREATE..EVENT_OBJECT_SHOW
+            // (0x8000..0x8002): recreation handling runs at ALL
+            // times, subclass or not; the hosted timer no
+            // longer removes this hook (it removes only the
+            // location-change one below, whose re-park the
+            // subclass clamp makes redundant).
+            trayShowHook = Native.SetWinEventHook(0x8000, 0x8002, IntPtr.Zero, trayShowHookProc, 0, 0, 2);
+            // EVENT_OBJECT_LOCATIONCHANGE: moving the bar counts
+            // too -- Explorer repositions it to full size to
+            // host a flyout, and that must re-park in the same
+            // instant instead of flashing on screen.
             trayLocHook = Native.SetWinEventHook(0x800B, 0x800B, IntPtr.Zero, trayShowHookProc, 0, 0, 2);
         }
-        // Once the in-process subclass is live the WinEventHook
-        // re-park is redundant; the hosted timer removes it.
+        // Location-change re-park only: redundant once the
+        // subclass clamps every move (hosted timer).
+        internal static void RemoveTrayLocHook()
+        {
+            try { if (trayLocHook != IntPtr.Zero) { Native.UnhookWinEvent(trayLocHook); trayLocHook = IntPtr.Zero; } } catch (Exception) { }
+        }
+        // Both hooks: genuine restore paths.
         internal static void RemoveTrayShowHook()
         {
             try { if (trayShowHook != IntPtr.Zero) { Native.UnhookWinEvent(trayShowHook); trayShowHook = IntPtr.Zero; } } catch (Exception) { }
-            try { if (trayLocHook != IntPtr.Zero) { Native.UnhookWinEvent(trayLocHook); trayLocHook = IntPtr.Zero; } } catch (Exception) { }
+            RemoveTrayLocHook();
         }
 
         private Notifications notifications;
@@ -1019,7 +1085,8 @@ namespace ZLag
             // race left. The WinEventHook re-park stays for
             // standalone mode (and as fallback if subclassing
             // ever failed).
-            if (!TraySubclass.Ensure() && !TraySubclass.Retired) { InstallTrayShowHook(); }
+            TraySubclass.Ensure();
+            if (!TraySubclass.Retired) { InstallTrayShowHook(); }
             zoomTimer.Interval = 16;
             zoomTimer.Tick += ZoomTick;
             previews = new PreviewController(this);
@@ -1831,7 +1898,7 @@ namespace ZLag
             zoomTimer.Stop();
             if (previews != null) { previews.Dispose(); previews = null; }
             if (volumeFlyout != null) { try { volumeFlyout.Dispose(); } catch (Exception) { } volumeFlyout = null; }
-            if (uninstalling) { Taskbar.RestoreOnScreen(); }
+            if (uninstalling) { RemoveTrayShowHook(); Taskbar.RestoreOnScreen(); }
             if (host != null) { host.Dispose(); host = null; }
             if (notifications != null) { notifications.Dispose(); notifications = null; }
             UseOwnStart(false);

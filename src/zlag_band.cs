@@ -120,6 +120,7 @@ namespace ZLag
         private static DeskBand keepAlive;
         private static readonly object Gate = new object();
         private static bool started;
+        private static int hostedStartTick;   // TickCount of (last) StartDock claim
         private static Dock dock;
         private static IntPtr site;
 
@@ -129,6 +130,7 @@ namespace ZLag
 
         public DeskBand()
         {
+            LogSso("ctor enter");
             keepAlive = this;
             Log("DeskBand created");
             // Whichever shell host creates us first -- deskband,
@@ -171,6 +173,7 @@ namespace ZLag
                 if (pguidCmdGroup == IntPtr.Zero) { return OLECMDERR_UNKNOWNGROUP; }
                 Guid group = (Guid)Marshal.PtrToStructure(pguidCmdGroup, typeof(Guid));
                 if (group != CgidShellServiceObject) { return OLECMDERR_UNKNOWNGROUP; }
+                LogSso("Exec id=" + nCmdID);
                 if (nCmdID == 2) { Log("sso: OPEN"); StartDock(); return S_OK; }
                 if (nCmdID == 3) { Log("sso: CLOSE"); return S_OK; }
                 return OLECMDERR_NOTSUPPORTED;
@@ -193,6 +196,24 @@ namespace ZLag
         }
 
         private static void Log(Exception e) { Log("ERR " + e); }
+
+        // SSO lifecycle log: ctor/Exec/StartDock steps, so a
+        // sign-in log shows whether Explorer created us at
+        // all, called OPEN, or we failed during early shell
+        // startup. Never throws (called from the ctor).
+        internal static void LogSso(string text)
+        {
+            try
+            {
+                string line = DateTime.Now.ToString("HH:mm:ss.fff") + " " + text + "\r\n";
+                foreach (string dir in TempDirs())
+                {
+                    if (string.IsNullOrEmpty(dir)) { continue; }
+                    try { File.AppendAllText(Path.Combine(dir, "zlagdock-sso.log"), line); } catch (Exception) { }
+                }
+            }
+            catch (Exception) { }
+        }
 
         internal static string[] TempDirs()
         {
@@ -230,8 +251,10 @@ namespace ZLag
                 if (started) { return; }
                 started = true;
             }
+            hostedStartTick = Environment.TickCount;
             try
             {
+                LogSso("StartDock enter");
                 Log("hosted start (pid " + System.Diagnostics.Process.GetCurrentProcess().Id + ")");
                 // The loader's job is done the moment we exist:
                 // clear any straggler so no separate ZLagDockLoader
@@ -327,8 +350,31 @@ namespace ZLag
                 {
                     try
                     {
+                        // Fast cadence for the first seconds:
+                        // while the shell is still starting
+                        // (SSO created us before Shell_TrayWnd
+                        // exists), re-Ensure at 25 ms so the
+                        // clamp lands the instant the tray
+                        // window appears; then relax to 500 ms.
+                        timer.Interval = Environment.TickCount - hostedStartTick < 5000 ? 25 : 500;
                         try { TraySubclass.Ensure(); } catch (Exception) { }
-                        try { if (TraySubclass.Active) { Dock.RemoveTrayShowHook(); } } catch (Exception) { }
+                        try { if (TraySubclass.Active) { Dock.RemoveTrayLocHook(); } } catch (Exception) { }
+                        // Self-heal: a dead/disposed dock form is
+                        // recreated while the subclass clamp
+                        // (static, independent of the form) stays
+                        // installed -- never leave the user with
+                        // no taskbar at all.
+                        if ((dock == null || dock.IsDisposed) && !TraySubclass.Retired)
+                        {
+                            try
+                            {
+                                dock = new Dock();
+                                dock.Open();
+                                Banners.SuppressGlobal();
+                                Log("hosted dock recreated (self-heal)");
+                            }
+                            catch (Exception e) { Log(e); }
+                        }
                         // Settings reload: standalone restarts its child
                         // on a stamp change; hosted must recreate the
                         // dock, whose settings are read once at
@@ -366,6 +412,7 @@ namespace ZLag
             catch (Exception e)
             {
                 Log(e);
+                LogSso("StartDock FAILED");
                 // A failed first attempt must not poison the
                 // guard: the next create/OPEN retries clean.
                 lock (Gate) { started = false; }

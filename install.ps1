@@ -17,6 +17,56 @@ function Set-ThemeValue {
     if (-not (Test-Path -LiteralPath $Path)) { New-Item -Path $Path -Force | Out-Null }
     New-ItemProperty -LiteralPath $Path -Name $Name -Value $Value -PropertyType $Type -Force -ErrorAction SilentlyContinue | Out-Null
 }
+# Park+hide+layer the stock taskbar cross-process (used around
+# the Explorer restart below so the reinstall window never
+# shows the stock bar; the loader repeats this the moment it
+# starts and the hosted clamp owns it after).
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class ZLagTrayPark {
+    private struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] private class MonitorInfo { public int CbSize; public Rect Monitor; public Rect Work; public uint Flags; }
+    [DllImport("user32.dll")] private static extern IntPtr FindWindow(string c, string t);
+    [DllImport("user32.dll")] private static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr w, out Rect r);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr w, IntPtr a, int x, int y, int cx, int cy, uint f);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr w, int c);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr w, int i);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] private static extern IntPtr SetWindowLongPtr(IntPtr w, int i, IntPtr v);
+    [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(IntPtr w, uint k, byte a, uint f);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr w, uint f);
+    [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern bool GetMonitorInfo(IntPtr m, MonitorInfo i);
+    private static void One(IntPtr w) {
+        if (w == IntPtr.Zero) { return; }
+        Rect r; if (!GetWindowRect(w, out r)) { return; }
+        int parkY = r.Bottom - 2;
+        try {
+            IntPtr mon = MonitorFromWindow(w, 2);
+            MonitorInfo mi = new MonitorInfo(); mi.CbSize = Marshal.SizeOf(mi);
+            if (mon != IntPtr.Zero && GetMonitorInfo(mon, mi)) { parkY = mi.Monitor.Bottom - 2; }
+        } catch { }
+        try { if (r.Top < parkY) { SetWindowPos(w, new IntPtr(-1), r.Left, parkY, 0, 0, 0x91u); } else { ShowWindow(w, 0); } } catch { }
+        try {
+            IntPtr ex = GetWindowLongPtr(w, -20);
+            if ((ex.ToInt64() & 0x80000) == 0) { SetWindowLongPtr(w, -20, new IntPtr(ex.ToInt64() | 0x80000)); }
+            SetLayeredWindowAttributes(w, 0, 0, 2);
+        } catch { }
+    }
+    public static void ParkAll() {
+        try { One(FindWindow("Shell_TrayWnd", null)); } catch { }
+        try {
+            IntPtr w = FindWindow("Shell_SecondaryTrayWnd", null);
+            while (w != IntPtr.Zero) { One(w); w = FindWindowEx(w, IntPtr.Zero, "Shell_SecondaryTrayWnd", null); }
+        } catch { }
+    }
+}
+'@
+
+function Park-StockTray {
+    try { [ZLagTrayPark]::ParkAll() } catch { }
+}
+
 
 $fxTaskbar = -not $NoDock
 $fxExplorer = -not $NoExplorer
@@ -89,10 +139,14 @@ Remove-ItemProperty -LiteralPath $ssoDelayKey -Name 'ZLagDock' -Force -ErrorActi
 Remove-Item -LiteralPath "$bhoKey\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "HKLM:\SOFTWARE\Classes\CLSID\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
 if ($wasHosted) {
+    Park-StockTray
     Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 3
     Start-Process explorer.exe
-    Start-Sleep -Seconds 3
+    # Park the new shell's bar the instant it exists; the
+    # dock takes over when registration + the loader run
+    # below finish (never release it to the screen).
+    for ($i = 0; $i -lt 20; $i++) { Park-StockTray; Start-Sleep -Milliseconds 250 }
 }
 for ($try = 1; $try -le 3; $try++) {
     Remove-Item -LiteralPath $toolDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -145,6 +199,16 @@ if ($toolArguments) {
         }
         if ($action) {
         $trigger = New-ScheduledTaskTrigger -AtLogOn
+        if ($Hosted) {
+        # Watchdog: where Explorer ignores the shell service
+        # object, a restarted/crashed Explorer gets its dock
+        # back within a minute instead of at next sign-in.
+        # The loader exits at once (no side effects) when
+        # the dock is already hosted in this Explorer.
+        $repeatTrigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(1)) `
+            -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration (New-TimeSpan -Days 3650)
+        $trigger = @($trigger, $repeatTrigger)
+        }
         $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
         # Highest priority and run-as-soon-as-missed: the dock must start
         # at sign-in ahead of other logon tasks, so the Windows taskbar

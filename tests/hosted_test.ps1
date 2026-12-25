@@ -88,6 +88,7 @@ public static class ZT {
     [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, int f, IntPtr e);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool GetLayeredWindowAttributes(IntPtr w, out int key, out byte alpha, out int flags);
+    public static int TrayAlpha(IntPtr w) { int k; byte a; int f; return GetLayeredWindowAttributes(w, out k, out a, out f) ? a : -1; }
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w, StringBuilder t, int m);
@@ -606,6 +607,16 @@ try {
         }
         Save-Screen 'hosted-after-restart'
         Record 'hostedExplorerRestart' ($back -and $trayHidden2 -and $loaderGone2) "oldPid=$oldPid newPid=$newPid dockBack=$back trayHidden=$trayHidden2 loaderGone=$loaderGone2"
+        # Zero visible pixels: the recreated tray window is
+        # parked at the sliver and layered at alpha 0.
+        $trayH = [ZT]::ExplorerTray()
+        $trayAlpha = if ($trayH -ne [IntPtr]::Zero) { [ZT]::TrayAlpha($trayH) } else { -1 }
+        $trayRect2 = [ZT+R]::new()
+        $trayParked = $false
+        if ($trayH -ne [IntPtr]::Zero -and [ZT]::GetWindowRect($trayH, [ref]$trayRect2)) {
+            $trayParked = ($trayRect2.T -ge ([ZT]::GetSystemMetrics(1) - 3))
+        }
+        Record 'hostedTrayInvisible' (($trayAlpha -eq 0) -and $trayParked) "alpha=$trayAlpha parked=$trayParked top=$($trayRect2.T) visible=$([ZT]::IsWindowVisible($trayH))"
     } catch { Record 'hostedExplorerRestart' $false "ERROR: $_" }
 
 } catch {

@@ -46,6 +46,13 @@ internal static class Injector
     [DllImport("user32.dll")] private static extern IntPtr FindWindow(string cls, string title);
     [DllImport("user32.dll")] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr childAfter, string cls, string title);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr w, int cmd);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr w, out Rect r);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr w, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] private static extern IntPtr SetWindowLongPtr(IntPtr w, int index, IntPtr value);
+    [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(IntPtr w, uint key, byte alpha, uint flags);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr w, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern bool GetMonitorInfo(IntPtr mon, MonitorInfo info);
 
     // GUIDs per the CoreCLR IDL headers (dotnet/runtime src/coreclr/inc),
     // forked from the Framework SDK mscoree.h/metahost.h. The host
@@ -373,29 +380,97 @@ internal static class Injector
         catch (Exception e) { Log("probe err " + e.Message); }
     }
 
-    // Hide the stock taskbar(s) the instant the loader runs,
-    // so the sign-in flash shrinks to whatever painted
-    // before this process even launched. Restored when
-    // injection fails (nothing else will hide it then); on
-    // success the in-process dock owns the bar from there.
-    private static void HideTaskbars()
+    private struct Rect { public int Left; public int Top; public int Right; public int Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private class MonitorInfo
     {
-        try { IntPtr w = FindWindow("Shell_TrayWnd", null); if (w != IntPtr.Zero) { ShowWindow(w, 0); } } catch (Exception) { }
+        public int CbSize;
+        public Rect Monitor;
+        public Rect Work;
+        public uint Flags;
+    }
+
+    private sealed class Parked
+    {
+        public IntPtr Hwnd;
+        public Rect Orig;
+    }
+
+    private static readonly List<Parked> parked = new List<Parked>();
+
+    // Park and hide the stock taskbar(s) cross-process the
+    // instant the loader runs, so the sign-in flash shrinks to
+    // whatever painted before this process even launched: move
+    // to the auto-hide sliver (hidden in the same SetWindowPos)
+    // and layer it at alpha 0 -- zero visible pixels even if
+    // Explorer shows it again before the in-process clamp owns
+    // it. Restored when injection fails; on success the dock
+    // inside Explorer takes over and this process exits.
+    private static void ParkTaskbars()
+    {
+        try { ParkOne(FindWindow("Shell_TrayWnd", null)); } catch (Exception) { }
         try
         {
             IntPtr w = FindWindow("Shell_SecondaryTrayWnd", null);
-            while (w != IntPtr.Zero) { ShowWindow(w, 0); w = FindWindowEx(w, IntPtr.Zero, "Shell_SecondaryTrayWnd", null); }
+            while (w != IntPtr.Zero) { ParkOne(w); w = FindWindowEx(w, IntPtr.Zero, "Shell_SecondaryTrayWnd", null); }
         }
         catch (Exception) { }
     }
 
-    private static void RestoreTaskbars()
+    private static void ParkOne(IntPtr w)
     {
-        try { IntPtr w = FindWindow("Shell_TrayWnd", null); if (w != IntPtr.Zero) { ShowWindow(w, 5); } } catch (Exception) { }
+        if (w == IntPtr.Zero) { return; }
+        Rect r;
+        if (!GetWindowRect(w, out r)) { return; }
+        for (int i = 0; i < parked.Count; i++) { if (parked[i].Hwnd == w) { return; } }
+        int parkY = r.Bottom - 2;
         try
         {
-            IntPtr w = FindWindow("Shell_SecondaryTrayWnd", null);
-            while (w != IntPtr.Zero) { ShowWindow(w, 5); w = FindWindowEx(w, IntPtr.Zero, "Shell_SecondaryTrayWnd", null); }
+            IntPtr mon = MonitorFromWindow(w, 2);
+            MonitorInfo mi = new MonitorInfo();
+            mi.CbSize = Marshal.SizeOf(mi);
+            if (mon != IntPtr.Zero && GetMonitorInfo(mon, mi)) { parkY = mi.Monitor.Bottom - 2; }
+        }
+        catch (Exception) { }
+        parked.Add(new Parked { Hwnd = w, Orig = r });
+        if (r.Top < parkY) { SetWindowPos(w, new IntPtr(-1), r.Left, parkY, 0, 0, 0x91u); }
+        else { ShowWindow(w, 0); }
+        MakeInvisible(w);
+    }
+
+    private static void RestoreTaskbars()
+    {
+        foreach (Parked p in parked)
+        {
+            try
+            {
+                MakeVisible(p.Hwnd);
+                SetWindowPos(p.Hwnd, new IntPtr(-1), p.Orig.Left, p.Orig.Top, 0, 0, 0x11u);
+                ShowWindow(p.Hwnd, 5);
+            }
+            catch (Exception) { }
+        }
+        parked.Clear();
+    }
+
+    private static void MakeInvisible(IntPtr w)
+    {
+        try
+        {
+            IntPtr ex = GetWindowLongPtr(w, -20);
+            if ((ex.ToInt64() & 0x80000) == 0) { SetWindowLongPtr(w, -20, new IntPtr(ex.ToInt64() | 0x80000)); }
+            SetLayeredWindowAttributes(w, 0, 0, 2);
+        }
+        catch (Exception) { }
+    }
+
+    private static void MakeVisible(IntPtr w)
+    {
+        try
+        {
+            IntPtr ex = GetWindowLongPtr(w, -20);
+            if ((ex.ToInt64() & 0x80000) != 0) { SetWindowLongPtr(w, -20, new IntPtr(ex.ToInt64() & ~0x80000)); }
         }
         catch (Exception) { }
     }
@@ -417,14 +492,22 @@ internal static class Injector
             Process explorer = null;
             for (int i = 0; i < 30 && explorer == null; i++)
             {
-                HideTaskbars();
                 Process[] found = Process.GetProcessesByName("explorer");
                 if (found.Length > 0) { explorer = found[0]; }
-                else { Thread.Sleep(1000); }
+                else { ParkTaskbars(); Thread.Sleep(1000); }
             }
             if (explorer == null) { Log("no explorer process"); RestoreTaskbars(); return 2; }
             using (explorer)
             {
+                // Idempotent watchdog firings (the repeating
+                // task trigger): dock already hosted in this
+                // Explorer -- exit at once, no side effects.
+                if (RemoteModuleBase(explorer, "ZLagDockHost.dll") != IntPtr.Zero)
+                {
+                    Log("host already loaded; loader exiting");
+                    return 0;
+                }
+                ParkTaskbars();
                 // At sign-in Explorer may still be settling;
                 // retry a failed injection before giving up.
                 int rc = 1;
