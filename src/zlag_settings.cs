@@ -32,8 +32,8 @@ namespace ZLag
 
     internal sealed class SettingsForm : Form
     {
-        private readonly ComboBox size, glass, popup, bg, zoomScale, previewDelay;
-        private readonly CheckBox alwaysHide, tray, status, clock, hoverZoom, recent, autoUpdate, previews;
+        private readonly ComboBox size, glass, popup, bg, zoomScale, previewDelay, dockTemplate;
+        private readonly CheckBox alwaysHide, tray, status, clock, hoverZoom, recent, autoUpdate, previews, peek;
         private readonly CheckBox widgetSys, widgetNet, widgetBat, widgetWx;
         private static readonly int[] Sizes = { 85, 100, 120 };
         private static readonly int[] Alphas = { 255, 240, 226, 205 };
@@ -46,11 +46,11 @@ namespace ZLag
         public SettingsForm()
         {
             Text = "Z LAG Dock";
-            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            Icon = Icon.ExtractAssociatedIcon(TrayHost.ToolExe());
             Font = new Font("Segoe UI", 9f);
             AutoScaleDimensions = new SizeF(96f, 96f);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(460, 780);
+            ClientSize = new Size(460, 844);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -64,8 +64,8 @@ namespace ZLag
             icon.SetBounds(20, 16, 44, 44);
             icon.SizeMode = PictureBoxSizeMode.Zoom;
             icon.BackColor = BackColor;
-            string logoPath = Path.Combine(Application.StartupPath, "zlogo.png");
-            if (File.Exists(logoPath))
+            string logoPath = Native.LogoPath();
+            if (logoPath != null && File.Exists(logoPath))
             {
                 try
                 {
@@ -108,6 +108,8 @@ namespace ZLag
             zoomScale = Choice("Zoom size", new string[] { "1.3x", "1.5x", "1.6x", "1.8x", "2.0x" }, ZoomScales, Settings.Get("zoomscale", 160));
             previews = Tick("Window previews on hover", Settings.Get("previews", 1) == 1);
             previewDelay = Choice("Preview delay", new string[] { "0.2 seconds", "0.4 seconds", "0.7 seconds", "1 second" }, PreviewDelays, Settings.Get("previewdelay", 400));
+            peek = Tick("Peek window while hovering its preview", Settings.Get("peek", 1) == 1);
+            dockTemplate = Choice("Dock template", new string[] { "Z Neon", "Glass", "Aero", "Minimal" }, new int[] { 0, 1, 2, 3 }, Settings.Get("docktemplate", 0));
             row += 8;
             Heading("Start menu");
             recent = Tick("Show recently opened files", Settings.Get("showrecent", 1) == 1);
@@ -303,6 +305,7 @@ namespace ZLag
                 "showclock=" + (clock.Checked ? 1 : 0), "hoverzoom=" + (hoverZoom.Checked ? 1 : 0),
                 "zoomscale=" + ZoomScales[zoomScale.SelectedIndex], "previews=" + (previews.Checked ? 1 : 0),
                 "previewdelay=" + PreviewDelays[previewDelay.SelectedIndex],
+                "peek=" + (peek.Checked ? 1 : 0), "docktemplate=" + dockTemplate.SelectedIndex,
                 "widgetsys=" + (widgetSys.Checked ? 1 : 0), "widgetnet=" + (widgetNet.Checked ? 1 : 0),
                 "widgetbat=" + (widgetBat.Checked ? 1 : 0), "widgetwx=" + (widgetWx.Checked ? 1 : 0),
                 "showrecent=" + (recent.Checked ? 1 : 0),

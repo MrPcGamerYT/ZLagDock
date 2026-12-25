@@ -261,7 +261,7 @@ namespace ZLag
                         catch (ObjectDisposedException) { return; }
                         if (stopped) { return; }
                         watchIterations++;
-                        try { if (!TraySubclass.Active) { if (Taskbar.HeldActive) { Taskbar.ShowLight(); } else { Taskbar.Hide(); } } }
+                        try { if (!TraySubclass.Active && !TraySubclass.Retired) { if (Taskbar.HeldActive) { Taskbar.ShowLight(); } else { Taskbar.Hide(); } } }
                         catch (Exception e)
                         {
                             if (!watchErrLogged) { watchErrLogged = true; Log("watcher err " + e); }
@@ -323,6 +323,7 @@ namespace ZLag
                     try
                     {
                         try { TraySubclass.Ensure(); } catch (Exception) { }
+                        try { if (TraySubclass.Active) { Dock.RemoveTrayShowHook(); } } catch (Exception) { }
                         // Settings reload: standalone restarts its child
                         // on a stamp change; hosted must recreate the
                         // dock, whose settings are read once at
