@@ -1,16 +1,4 @@
-.DS_Store
-.env
-.env.*
-!.env.example
-
-# Rust: the workspace's build output (and any old per-crate one)
-target/
-
-# promo video sources: local only (licensed music and images)
-/assets/promo/
-/kinetic/
-/promo/
-/showcase/
-
-# Local research notes and reference captures
-/docs/*-research/
+ZLagDock.exe
+ZLagDock.zip*
+ZLagDockSetup.exe
+payload.zip
