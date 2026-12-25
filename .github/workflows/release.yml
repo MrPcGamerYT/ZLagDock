@@ -39,25 +39,25 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Test
-        shell: bash
+        shell: pwsh
         run: |
-          set +e
-          cargo test -p zlagdock-core -p zlagdock-dock 2>&1 | tee cargo-test.log
-          rc=${PIPESTATUS[0]}
-          if [ "$rc" -ne 0 ]; then
-            grep -E '^error|FAILED|failures:|panicked' cargo-test.log | head -40 | while IFS= read -r line; do echo "::error title=cargo-test::$line"; done
-          fi
+          $ErrorActionPreference = 'Continue'
+          cargo test -p zlagdock-core -p zlagdock-dock 2>&1 | Tee-Object -FilePath cargo-test.log
+          $rc = $LASTEXITCODE
+          if ($rc -ne 0) {
+            Get-Content cargo-test.log | Select-String -Pattern 'error|FAILED|failures:|panicked' | Select-Object -First 40 | ForEach-Object { Write-Host "::error title=cargo-test::$($_.Line.Trim())" }
+          }
           exit $rc
 
       - name: Build ZLagDock.exe
-        shell: bash
+        shell: pwsh
         run: |
-          set +e
-          cargo build --release -p zlagdock-dock 2>&1 | tee cargo-build.log
-          rc=${PIPESTATUS[0]}
-          if [ "$rc" -ne 0 ]; then
-            grep -E '^error' cargo-build.log | head -40 | while IFS= read -r line; do echo "::error title=cargo-build::$line"; done
-          fi
+          $ErrorActionPreference = 'Continue'
+          cargo build --release -p zlagdock-dock 2>&1 | Tee-Object -FilePath cargo-build.log
+          $rc = $LASTEXITCODE
+          if ($rc -ne 0) {
+            Get-Content cargo-build.log | Select-String -Pattern 'error' | Select-Object -First 40 | ForEach-Object { Write-Host "::error title=cargo-build::$($_.Line.Trim())" }
+          }
           exit $rc
 
       # The build gate: the released version must be the real version in the EXE.

@@ -674,10 +674,11 @@ impl App {
                         if !(matches!(ev, WIn::Up(Button::Left, ..)) && sys == Some("volume") && self.tray.out_stock_volume(a.as_ref().map(|a| a.card))) {
                             self.widgets.input(d.hwnd(), slot, a, ev);
                         }
+                        let card = a.as_ref().map(|a| a.card);
                         self.tray.out_hover(sys.zip(a).map(|(n, a)| (n, a.card, d.tray_ctx())));
                         match (ev, sys) {
                             (WIn::Down(Button::Left, ..), Some(_)) => self.tray.out_press(),
-                            (WIn::Up(Button::Left, ..), Some(n)) => self.tray.out_click(n),
+                            (WIn::Up(Button::Left, ..), Some(n)) => self.tray.out_click(n, card),
                             (WIn::Wheel(z, ..), Some(n)) => self.tray.out_wheel(n, z),
                             (WIn::Up(Button::Right, ..), Some(n)) => {
                                 if let Some(s) = tray::System::named(n) {
