@@ -26,7 +26,7 @@ namespace ZLag
         private const float PAD = 16f;      // shadow margin inside the window
         private const float CARD_W = 262f;  // widest thumbnail
         private const float SIDE = 6f;
-        private const float GAP = 2f;
+        private const float GAP = 8f;
         private const float EDGE = 5f;
         private const float HEAD = 30f;
         private const float FOOT = 6f;
@@ -490,7 +490,7 @@ namespace ZLag
                     }
                     Bitmap icon = null;
                     try { App a0 = FindApp(shownKey); if (a0 != null) { icon = dock.AppIcon(a0); } } catch (Exception) { }
-                    using (Font font = new Font("Segoe UI Variable Text", 9f * dock.UiScale, FontStyle.Regular, GraphicsUnit.Point))
+                    using (Font font = new Font("Segoe UI Variable Text", 9f * dock.UiScale, FontStyle.Bold, GraphicsUnit.Point))
                     using (StringFormat fmt = new StringFormat())
                     {
                         fmt.Trimming = StringTrimming.EllipsisCharacter;
@@ -502,10 +502,15 @@ namespace ZLag
                             float cx = CardX(i);
                             float cardW = cw + 2f * SIDE;
                             RectangleF cr = new RectangleF(Px(cx), Px(PAD + EDGE), Px(cardW), Px(CardH));
-                            if (i == hot)
+                            // Each card is its own dark tile (the
+                            // lumbak preview spec); the hovered one
+                            // lightens and alone carries the close X.
+                            using (GraphicsPath cp = Rounded(cr, Px(8f)))
+                            using (SolidBrush cb = new SolidBrush(i == hot ? Color.FromArgb(150, 44, 36, 58) : Color.FromArgb(125, 22, 18, 34)))
+                            using (Pen ce = new Pen(i == hot ? Color.FromArgb(130, 255, 255, 255) : Color.FromArgb(60, 255, 255, 255), Math.Max(1f, Px(1f))))
                             {
-                                using (GraphicsPath hp = Rounded(cr, Math.Max(1f, Px(4f))))
-                                using (SolidBrush hb = new SolidBrush(Color.FromArgb(23, 255, 255, 255))) { g.FillPath(hb, hp); }
+                                g.FillPath(cb, cp);
+                                g.DrawPath(ce, cp);
                             }
                             if (icon != null)
                             {

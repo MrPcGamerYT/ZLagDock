@@ -44,7 +44,7 @@ namespace ZLag
 
     internal sealed class SettingsForm : Form
     {
-        private readonly ComboBox size, glass, popup, bg, zoomScale, previewDelay, dockTemplate;
+        private readonly ComboBox size, glass, popup, bg, zoomScale, previewDelay, dockTemplate, startStyle;
         private readonly CheckBox alwaysHide, tray, status, clock, hoverZoom, recent, autoUpdate, previews, peek;
         private readonly CheckBox widgetSys, widgetNet, widgetBat, widgetWx, widgetMedia;
         private static readonly int[] Sizes = { 85, 100, 120 };
@@ -199,6 +199,7 @@ namespace ZLag
             row = 14;
             Heading("Start menu");
             recent = Tick("Show recently opened files", Settings.Get("showrecent", 1) == 1);
+            startStyle = Choice("Start menu style", new string[] { "Grid (default)", "Windows 11", "Classic", "Full", "Search", "Board", "Side", "Bento", "Windows 10", "Windows 8" }, new int[] { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 }, Settings.Get("startstyle", 0));
             FinishPage();
 
             // -- File Explorer
@@ -834,6 +835,7 @@ namespace ZLag
                 "widgetsys=" + (widgetSys.Checked ? 1 : 0), "widgetnet=" + (widgetNet.Checked ? 1 : 0),
                 "widgetbat=" + (widgetBat.Checked ? 1 : 0), "widgetwx=" + (widgetWx.Checked ? 1 : 0), "widgetmedia=" + (widgetMedia.Checked ? 1 : 0),
                 "showrecent=" + (recent.Checked ? 1 : 0),
+                "startstyle=" + startStyle.SelectedIndex,
                 "glass=" + Alphas[glass.SelectedIndex], "popup=" + Seconds[popup.SelectedIndex],
                 "autoupdate=" + (autoUpdate.Checked ? 1 : 0),
                 "weatherloc=" + weatherLoc.Text.Trim(),

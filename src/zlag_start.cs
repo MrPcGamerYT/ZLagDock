@@ -374,6 +374,7 @@ namespace ZLag
         }
 
         [DllImport("user32.dll")] private static extern bool LockWorkStation();
+        [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
         private readonly float scale;
         private readonly TextBox search = new TextBox();
@@ -415,6 +416,7 @@ namespace ZLag
             search.TextChanged += delegate { scroll = 0; selected = 0; Invalidate(); };
             search.KeyDown += OnSearchKey;
             Controls.Add(search);
+            search.HandleCreated += delegate { SetCue(); };
             focusRetry.Interval = 150;
             focusRetry.Tick += OnFocusRetryTick;
             // The stock Start menu shows the user's account picture in
@@ -613,6 +615,20 @@ namespace ZLag
             }
         }
 
+        // Placeholder ("Search apps") drawn by the edit control
+        // itself via EM_SETCUEBANNER, so it shows inside the box
+        // while empty (lumbak grid spec) without a fake label.
+        private void SetCue()
+        {
+            try
+            {
+                IntPtr ptr = System.Runtime.InteropServices.Marshal.StringToHGlobalUni("Search apps");
+                try { SendMessage(search.Handle, 0x1501, (IntPtr)1, ptr); }
+                finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(ptr); }
+            }
+            catch (Exception) { }
+        }
+
         public void Toggle()
         {
             if (Visible) { Hide(); return; }
@@ -646,11 +662,19 @@ namespace ZLag
             catch (Exception) { }
             Load_();
             ReadRecent();
-            all = false; scroll = 0; selected = 0;
+            int st = Style;
+            all = (st == 2 || st == 6 || st == 8);   // classic / side / win10 open on the app list
+            scroll = 0; selected = 0;
             search.Text = "";
             Rectangle area = Look.AboveDock(scale);
-            Size = new Size(Math.Min(S(640), area.Width), Math.Min(S(700), area.Height - S(16)));
-            Location = new Point(area.Left + (area.Width - Width) / 2, area.Bottom - Height - S(8));
+            int wSpec = S(640), hSpec = S(700);
+            if (st == 6) { wSpec = S(400); }                                   // side: narrow panel
+            else if (st == 9) { wSpec = S(980); hSpec = area.Height - S(16); } // win8: near-fullscreen
+            else if (st == 8) { hSpec = area.Height - S(16); }                 // win10: full height
+            Size = new Size(Math.Min(wSpec, area.Width), Math.Min(hSpec, area.Height - S(16)));
+            int locX = area.Left + (area.Width - Width) / 2;
+            if (st == 6) { locX = area.Right - Width - S(8); }
+            Location = new Point(locX, area.Bottom - Height - S(8));
             using (GraphicsPath path = Look.Round(new RectangleF(0, 0, Width, Height), 12 * scale)) { Region = new Region(path); }
             search.SetBounds(S(72), S(34), Width - S(112), S(22));
             Show();
@@ -814,8 +838,9 @@ namespace ZLag
             else if (e.KeyCode == Keys.Down || e.KeyCode == Keys.Up)
             {
                 e.SuppressKeyPress = true;
-                selected = Math.Max(0, Math.Min(Matches().Count - 1, selected + (e.KeyCode == Keys.Down ? 1 : -1)));
-                scroll = Math.Max(0, selected - 7);
+                int stepK = GridStyle(Style) ? GridCols(Style) : 1;
+                selected = Math.Max(0, Math.Min(Matches().Count - 1, selected + (e.KeyCode == Keys.Down ? stepK : -stepK)));
+                scroll = GridStyle(Style) ? Math.Max(0, (selected / GridCols(Style) - 3) * GridCols(Style)) : Math.Max(0, selected - 7);
                 Invalidate();
             }
             else if (e.KeyCode == Keys.Enter)
@@ -832,8 +857,8 @@ namespace ZLag
             if (!entry.Loaded)
             {
                 entry.Loaded = true;
-                entry.Icon = entry.File.Length == 0 ? AppList.IconOf("shell:AppsFolder\\" + entry.Id, S(32))
-                             : (File.Exists(entry.File) ? AppList.IconOf(entry.File, S(32)) : null);
+                entry.Icon = entry.File.Length == 0 ? AppList.IconOf("shell:AppsFolder\\" + entry.Id, S(48))
+                             : (File.Exists(entry.File) ? AppList.IconOf(entry.File, S(48)) : null);
             }
             return entry.Icon;
         }
@@ -845,7 +870,7 @@ namespace ZLag
             if (spots.Count == hover)
             {
                 using (GraphicsPath path = Look.Round(area, S(6)))
-                using (SolidBrush light = new SolidBrush(Color.FromArgb(46, 190, 170, 255))) { g.FillPath(light, path); }
+                using (SolidBrush light = new SolidBrush(Color.FromArgb(30, 255, 255, 255))) { g.FillPath(light, path); }
             }
             spots.Add(spot);
             return spot;
@@ -885,6 +910,66 @@ namespace ZLag
             g.DrawString(entry.Name, font, Brushes.White, new RectangleF(area.X + S(50), area.Y, area.Width - S(56), area.Height), left);
         }
 
+        // Start styles (Settings "startstyle", default 0 = the
+        // lumbak grid): 0 grid, 1 win11, 2 classic, 3 full,
+        // 4 search, 5 board, 6 side, 7 bento, 8 win10, 9 win8.
+        private int Style { get { return Settings.Get("startstyle", 0); } }
+
+        private static bool GridStyle(int st) { return st == 0 || st == 5 || st == 7 || st == 9; }
+        private static int GridCols(int st) { return st == 5 ? 4 : (st == 9 ? 8 : 6); }
+        private int GridIcon(int st) { return st == 5 ? S(56) : S(44); }
+        private int GridCellH(int st) { return st == 5 ? S(124) : S(98); }
+
+        private void DrawTile(Graphics g, StartEntry entry, Rectangle area, int iconPx, bool marked, Font font)
+        {
+            if (marked)
+            {
+                using (GraphicsPath path = Look.Round(area, S(8)))
+                using (SolidBrush fill = new SolidBrush(Color.FromArgb(70, 120, 90, 255))) { g.FillPath(fill, path); }
+            }
+            Add("app", area, entry, g);
+            Picture(g, entry, new Rectangle(area.X + (area.Width - iconPx) / 2, area.Y + S(8), iconPx, iconPx));
+            using (StringFormat lab = new StringFormat())
+            {
+                lab.Alignment = StringAlignment.Center;
+                lab.Trimming = StringTrimming.EllipsisCharacter;
+                g.DrawString(entry.Name, font, Brushes.White, new RectangleF(area.X + S(4), area.Y + S(10) + iconPx, area.Width - S(8), area.Height - iconPx - S(12)), lab);
+            }
+        }
+
+        // Icon-tile grid of `list` from item `scroll`, between the
+        // search pill and the footer. Bento (st 7) opens with a 2x2
+        // block of large tiles, then the same grid for the rest.
+        private void DrawGrid(Graphics g, List<StartEntry> list, int cols, int iconPx, int cellH, int topY, int bottomY, bool bento, bool keyboardMark, Font font)
+        {
+            int gridW = Width - S(64);
+            int cellW = gridW / cols;
+            int y = topY;
+            int start = Math.Max(0, Math.Min(scroll, Math.Max(0, list.Count - 1)));
+            if (bento && start == 0 && list.Count > 0)
+            {
+                int bigW = gridW / 2, bigH = S(118), idx = 0;
+                for (int r2 = 0; r2 < 2 && idx < list.Count; r2++)
+                {
+                    for (int c2 = 0; c2 < 2 && idx < list.Count; c2++, idx++)
+                    {
+                        Rectangle area = new Rectangle(S(32) + c2 * bigW, y + r2 * bigH, bigW, bigH);
+                        DrawTile(g, list[idx], area, S(56), keyboardMark && idx == selected, font);
+                    }
+                }
+                y += 2 * bigH;
+                start = 4;
+            }
+            for (int i = start; i < list.Count; i++)
+            {
+                int col = i % cols, row = (i - start) / cols;
+                int cy = y + row * cellH;
+                if (cy + cellH > bottomY) { break; }
+                Rectangle area = new Rectangle(S(32) + col * cellW, cy, cellW, cellH);
+                DrawTile(g, list[i], area, iconPx, keyboardMark && i == selected, font);
+            }
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
@@ -892,6 +977,7 @@ namespace ZLag
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             spots.Clear();
+            int st = Style;
             int bottom = Height - S(64);
             using (Font head = new Font("Segoe UI Semibold", 10f))
             using (Font text = new Font("Segoe UI", 9f))
@@ -916,18 +1002,26 @@ namespace ZLag
 
                 if (search.Text.Trim().Length > 0)
                 {
-                    g.DrawString("Best match", head, Brushes.White, S(40), S(84));
                     List<StartEntry> found = Matches();
-                    for (int i = scroll, y = S(110); i < found.Count && y + S(44) <= bottom; i++, y += S(46))
+                    if (GridStyle(st))
                     {
-                        Row(g, found[i], new Rectangle(S(32), y, Width - S(64), S(44)), text, left, i == selected);
+                        DrawGrid(g, found, GridCols(st), GridIcon(st), GridCellH(st), S(92), bottom, st == 7, true, text);
+                        if (found.Count == 0) { g.DrawString("No results", text, soft, S(56), S(110)); }
                     }
-                    if (found.Count == 0) { g.DrawString("No results", text, soft, S(40), S(110)); }
+                    else
+                    {
+                        g.DrawString("Best match", head, Brushes.White, S(40), S(84));
+                        for (int i2 = scroll, y2 = S(110); i2 < found.Count && y2 + S(44) <= bottom; i2++, y2 += S(46))
+                        {
+                            Row(g, found[i2], new Rectangle(S(32), y2, Width - S(64), S(44)), text, left, i2 == selected);
+                        }
+                        if (found.Count == 0) { g.DrawString("No results", text, soft, S(40), S(110)); }
+                    }
                 }
                 else if (all)
                 {
                     g.DrawString("All apps", head, Brushes.White, S(56), S(92));
-                    Pill(g, "back", "\u2039  Back", new Rectangle(Width - S(140), S(88), S(84), S(26)), text, center);
+                    if (st != 2 && st != 6 && st != 8) { Pill(g, "back", "\u2039  Back", new Rectangle(Width - S(140), S(88), S(84), S(26)), text, center); }
                     scroll = Math.Max(0, Math.Min(scroll, apps.Count - 1));
                     char group = '\0';
                     for (int i = scroll, y = S(122); i < apps.Count && y + S(40) <= bottom; i++)
@@ -947,33 +1041,59 @@ namespace ZLag
                 }
                 else
                 {
-                    g.DrawString("Pinned", head, Brushes.White, S(56), S(92));
-                    Pill(g, "all", "All apps  \u203A", new Rectangle(Width - S(146), S(88), S(90), S(26)), text, center);
-                    int cell = (Width - S(64)) / 6, shown = 0;
-                    foreach (string pin in pins)
+                    if (GridStyle(st))
                     {
-                        StartEntry app = apps.Find(delegate(StartEntry a) { return a.Id == pin; });
-                        if (app == null) { continue; }
-                        Rectangle area = new Rectangle(S(32) + shown % 6 * cell, S(126) + shown / 6 * S(94), cell, S(88));
-                        Add("app", area, app, g);
-                        Picture(g, app, new Rectangle(area.X + (cell - S(32)) / 2, area.Y + S(12), S(32), S(32)));
-                        g.DrawString(app.Name, text, Brushes.White, new RectangleF(area.X + S(2), area.Y + S(50), cell - S(4), S(32)), center);
-                        if (++shown == 18) { break; }
+                        // lumbak grid family: every app as an icon
+                        // tile, search pill above, footer below.
+                        scroll = Math.Max(0, Math.Min(scroll, Math.Max(0, apps.Count - 1)));
+                        DrawGrid(g, apps, GridCols(st), GridIcon(st), GridCellH(st), S(92), bottom, st == 7, false, text);
+                        if (apps.Count == 0) { g.DrawString("Loading apps\u2026", text, soft, S(56), S(110)); }
                     }
-                    if (apps.Count == 0) { g.DrawString("Loading apps\u2026", text, soft, S(56), S(130)); }
-
-                    int top = S(420);
-                    g.DrawString("Recommended", head, Brushes.White, S(56), top);
-                    int half = (Width - S(96)) / 2;
-                    for (int i = 0; i < recent.Count && top + S(32) + i / 2 * S(54) + S(48) <= bottom; i++)
+                    else if (st == 4)
                     {
-                        Rectangle area = new Rectangle(S(46) + i % 2 * half, top + S(32) + i / 2 * S(54), half, S(48));
-                        Add("recent", area, recent[i], g);
-                        Picture(g, recent[i], new Rectangle(area.X + S(8), area.Y + S(8), S(32), S(32)));
-                        g.DrawString(recent[i].Name, text, Brushes.White, new RectangleF(area.X + S(48), area.Y, half - S(52), S(48)), left);
+                        // Search style: recent files as full rows;
+                        // typing switches to the match list above.
+                        g.DrawString("Recent", head, Brushes.White, S(56), S(92));
+                        int shownR = 0;
+                        foreach (StartEntry entryR in recent)
+                        {
+                            int ry = S(122) + shownR * S(48);
+                            if (ry + S(48) > bottom) { break; }
+                            Row(g, entryR, new Rectangle(S(46), ry, Width - S(92), S(46)), text, left, false);
+                            shownR++;
+                        }
+                        if (recent.Count == 0) { g.DrawString("Type to search your apps.", text, soft, S(56), S(126)); }
                     }
-                    if (recent.Count == 0) { g.DrawString("Files you open will appear here.", text, soft, S(56), top + S(34)); }
-                }
+                    else
+                    {
+                        g.DrawString("Pinned", head, Brushes.White, S(56), S(92));
+                        Pill(g, "all", "All apps  \u203A", new Rectangle(Width - S(146), S(88), S(90), S(26)), text, center);
+                        int cap = st == 3 ? 24 : 18;   // full: four pinned rows
+                        int cell = (Width - S(64)) / 6, shown = 0;
+                        foreach (string pin in pins)
+                        {
+                            StartEntry app = apps.Find(delegate(StartEntry a) { return a.Id == pin; });
+                            if (app == null) { continue; }
+                            Rectangle area = new Rectangle(S(32) + shown % 6 * cell, S(126) + shown / 6 * S(94), cell, S(88));
+                            Add("app", area, app, g);
+                            Picture(g, app, new Rectangle(area.X + (cell - S(32)) / 2, area.Y + S(12), S(32), S(32)));
+                            g.DrawString(app.Name, text, Brushes.White, new RectangleF(area.X + S(2), area.Y + S(50), cell - S(4), S(32)), center);
+                            if (++shown == cap) { break; }
+                        }
+                        if (apps.Count == 0) { g.DrawString("Loading apps\u2026", text, soft, S(56), S(130)); }
+                        int top = S(126) + ((shown + 5) / 6) * S(94) + S(18);
+                        g.DrawString("Recommended", head, Brushes.White, S(56), top);
+                        int half = (Width - S(96)) / 2;
+                        for (int i = 0; i < recent.Count && top + S(32) + i / 2 * S(54) + S(48) <= bottom; i++)
+                        {
+                            Rectangle area = new Rectangle(S(46) + i % 2 * half, top + S(32) + i / 2 * S(54), half, S(48));
+                            Add("recent", area, recent[i], g);
+                            Picture(g, recent[i], new Rectangle(area.X + S(8), area.Y + S(8), S(32), S(32)));
+                            g.DrawString(recent[i].Name, text, Brushes.White, new RectangleF(area.X + S(48), area.Y, half - S(52), S(48)), left);
+                        }
+                        if (recent.Count == 0) { g.DrawString("Files you open will appear here.", text, soft, S(56), top + S(34)); }
+                    }
+                    }
 
                 using (SolidBrush bar = new SolidBrush(Color.FromArgb(12, 8, 32))) { g.FillRectangle(bar, 0, bottom, Width, Height - bottom); }
                 Rectangle user = new Rectangle(S(48), bottom + S(12), S(200), S(40));
@@ -1000,9 +1120,26 @@ namespace ZLag
                     g.DrawString(Environment.UserName.Substring(0, 1).ToUpper(), head, Brushes.White, face, center);
                 }
                 g.DrawString(Environment.UserName, text, Brushes.White, new RectangleF(user.X + S(46), user.Y, S(150), S(40)), left);
-                Rectangle power = new Rectangle(Width - S(88), bottom + S(12), S(40), S(40));
-                Add("power", power, null, g);
-                g.DrawString("\uE7E8", glyph, Brushes.White, power, center);
+                if (GridStyle(st))
+                {
+                    // lumbak grid footer: lock / sleep / restart /
+                    // power, right-aligned like the reference shot.
+                    string[] kinds = new string[] { "lock", "sleep", "restart", "power" };
+                    string[] glyphs = new string[] { "\uE72E", "\uE708", "\uE72C", "\uE7E8" };
+                    int px = Width - S(48) - 4 * S(40);
+                    for (int k = 0; k < 4; k++)
+                    {
+                        Rectangle btn = new Rectangle(px + k * S(40), bottom + S(12), S(40), S(40));
+                        Add(kinds[k], btn, null, g);
+                        g.DrawString(glyphs[k], glyph, Brushes.White, btn, center);
+                    }
+                }
+                else
+                {
+                    Rectangle power = new Rectangle(Width - S(88), bottom + S(12), S(40), S(40));
+                    Add("power", power, null, g);
+                    g.DrawString("\uE7E8", glyph, Brushes.White, power, center);
+                }
                 using (Pen edge = new Pen(Color.FromArgb(110, 90, 230), S(2)))
                 using (GraphicsPath path = Look.Round(new RectangleF(1, 1, Width - 3, Height - 3), 12 * scale)) { g.DrawPath(edge, path); }
             }
@@ -1054,7 +1191,12 @@ namespace ZLag
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
-            if (all || search.Text.Length > 0) { scroll = Math.Max(0, scroll - Math.Sign(e.Delta) * 3); Invalidate(); }
+            if (all || search.Text.Length > 0 || GridStyle(Style))
+            {
+                int step = GridStyle(Style) && !all ? GridCols(Style) : 3;
+                scroll = Math.Max(0, scroll - Math.Sign(e.Delta) * step);
+                Invalidate();
+            }
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
@@ -1101,8 +1243,12 @@ namespace ZLag
                 menu.Items.Add("Lock", null, delegate { Hide(); LockWorkStation(); });
                 menu.Items.Add("Sign out", null, delegate { Power("/l"); });
             }
+            else if (spot.Kind == "lock") { Hide(); LockWorkStation(); return; }
+            else if (spot.Kind == "sleep") { if (!PolicyFlag("NoClose") && !PolicyFlag("NoSleep")) { Hide(); Application.SetSuspendState(PowerState.Suspend, false, false); } return; }
+            else if (spot.Kind == "restart") { if (!PolicyFlag("NoClose")) { Power("/r /t 0"); } return; }
             else if (spot.Kind == "power")
             {
+                if (GridStyle(Style)) { if (!PolicyFlag("NoClose")) { Power("/s /t 0"); } return; }   // grid footer: direct shut down
                 // Mirror what the stock menu shows on this machine: the
                 // NoClose policy removes every power command, and Sleep
                 // also disappears when a policy or optimizer removed it
