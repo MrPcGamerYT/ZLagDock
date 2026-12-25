@@ -2006,7 +2006,10 @@ namespace ZLag
             return r.Left <= s.Left && r.Top <= s.Top && r.Right >= s.Right && r.Bottom >= s.Bottom;
         }
 
-        // The front-most app window on the main screen is maximized.
+        // Any app window on the main screen is maximized. (Not just
+        // the front-most: a small floating window in front of a
+        // maximized app must not keep the dock showing over it --
+        // that read as the auto-hide feature missing entirely.)
         private static bool MaximizedApp()
         {
             bool maximized = false;
@@ -2016,20 +2019,34 @@ namespace ZLag
                 uint pid;
                 Native.GetWindowThreadProcessId(w, out pid);
                 if (IsOwnForm(w, pid) || !BelongsOnDock(w) || Native.IsIconic(w) || !Screen.FromHandle(w).Primary) { return true; }
-                maximized = Native.IsZoomed(w);
-                return false;
+                if (Native.IsZoomed(w)) { maximized = true; return false; }
+                return true;
             }, IntPtr.Zero);
             return maximized;
         }
 
-        // Something of ours is open, or the pointer is at the dock's place.
+        // Something of ours is open, or the dock was peeked at: the
+        // pointer touched the bottom screen edge since. The latch
+        // (not mere presence in the bottom band) is what makes the
+        // covered states read as a real dock: reaching for it always
+        // starts at the very edge, then it stays while the pointer
+        // is in the band above the edge and leaves when the pointer
+        // leaves the band or moves far from the dock horizontally.
+        // Merely working low in a maximized window (the old 84px-wide
+        // test) kept the dock up forever, so the auto-hide looked
+        // missing. Rides the existing 500ms Tick + 25ms edge timer;
+        // no new timers (section 6).
+        private bool edgeLatch;
+
         private bool Wanted()
         {
             if (menuOpen || (start != null && start.Visible) || (notifications != null && notifications.PanelOpen) || (volumeFlyout != null && volumeFlyout.Visible)) { return true; }
             Rectangle screen = Screen.PrimaryScreen.Bounds;
             Point pointer = Cursor.Position;
-            if (Math.Abs(pointer.X - (screen.Left + screen.Width / 2)) > dockWidth / 2 + S(60)) { return false; }
-            return pointer.Y >= screen.Bottom - (hidden ? 2 : S(84)) && pointer.Y < screen.Bottom;
+            if (Math.Abs(pointer.X - (screen.Left + screen.Width / 2)) > dockWidth / 2 + S(60)) { edgeLatch = false; return false; }
+            if (pointer.Y >= screen.Bottom - 2) { edgeLatch = true; }
+            else if (pointer.Y < screen.Bottom - S(84)) { edgeLatch = false; }
+            return edgeLatch;
         }
 
         private void SetHidden(bool value)

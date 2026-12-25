@@ -975,13 +975,28 @@ try {
     Save-Screen 'maximizededge'
     [void][ZT]::SetCursorPos(500, 100)
     $awayAgain = Wait-DockHidden 6
+    # A small window in front of the maximized app must not bring the
+    # dock back (the old front-most-only maximized test missed it)...
+    $small = New-Object Windows.Forms.Form
+    $small.Text = 'smallfront'; $small.ClientSize = [System.Drawing.Size]::new(220, 120)
+    $small.StartPosition = 'CenterScreen'; $small.Show(); $small.Activate()
+    foreach ($i in 1..10) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+    Start-Sleep -Seconds 2
+    $stillHiddenSmall = -not (Dock-Visible)
+    $small.Close()
+    Start-Sleep -Seconds 1
+    # ...and neither must the pointer merely sitting low in the
+    # maximized app, short of touching the very bottom edge (the old
+    # 84px-wide wanted band kept the dock up for that).
+    [void][ZT]::SetCursorPos([int]([ZT]::GetSystemMetrics(0) / 2), [ZT]::GetSystemMetrics(1) - 40)
+    $stillHiddenLow = Wait-DockHidden 6
     Stop-Process -Id $notepad.Id -Force -ErrorAction SilentlyContinue
     Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     $cur = [Windows.Forms.Cursor]::Position
     $dp = Dock-Process
     $drect = ''
     if ($dp) { $r = New-Object ZT+R; [void][ZT]::GetWindowRect([ZT]::Dock($dp.Id), [ref]$r); $drect = "pid=$($dp.Id) responding=$($dp.Responding) rect=$($r.L),$($r.T),$($r.Ri),$($r.B)" }
-    Record 'maximizedEdge' ($fills -and $away -and $onEdge -and $awayAgain) "fills=$fills hidden=$away atEdge=$onEdge hiddenAgain=$awayAgain cursor=$($cur.X),$($cur.Y) foreground=$([ZT]::ForegroundClass()) $drect"
+    Record 'maximizedEdge' ($fills -and $away -and $onEdge -and $awayAgain -and $stillHiddenSmall -and $stillHiddenLow) "fills=$fills hidden=$away atEdge=$onEdge hiddenAgain=$awayAgain hiddenSmall=$stillHiddenSmall hiddenLow=$stillHiddenLow cursor=$($cur.X),$($cur.Y) foreground=$([ZT]::ForegroundClass()) $drect"
 } catch {
     Record 'maximizedEdge' $false "ERROR: $_"
 }
