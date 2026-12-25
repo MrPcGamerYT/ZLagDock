@@ -58,6 +58,7 @@ namespace ZLag
         // the copies opens Explorer's stock notification centre).
         public bool HideSystemStatus;
         public IntPtr Handle { get { return window; } }
+        internal static IntPtr FakeHandle;   // our own Shell_TrayWnd-clone (never the real bar)
 
         public TrayHost()
         {
@@ -69,6 +70,7 @@ namespace ZLag
             RegisterClass(ref c);
             window = CreateWindowEx(0x80 | 0x8, c.Name, "", unchecked((int)0x80000000), 0, 0, 0, 0,
                                     IntPtr.Zero, IntPtr.Zero, c.Instance, IntPtr.Zero);
+            FakeHandle = window;
             Raise();
             Announce();
         }

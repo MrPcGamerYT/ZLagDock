@@ -257,12 +257,20 @@ namespace ZLag
         {
             get
             {
+                // Prefer the bar with a notification area inside it:
+                // in stock mode that child-check is the only reliable
+                // discriminator from our own fake Shell_TrayWnd host.
+                // Hosted mode only: during shell startup the child can
+                // lag the bar itself by seconds, so fall back to the
+                // first explorer-owned bar (never our fake host window).
                 IntPtr w = IntPtr.Zero;
+                IntPtr explorerOwned = IntPtr.Zero;
                 while ((w = Native.FindWindowEx(IntPtr.Zero, w, "Shell_TrayWnd", null)) != IntPtr.Zero)
                 {
                     if (Native.FindWindowEx(w, IntPtr.Zero, "TrayNotifyWnd", null) != IntPtr.Zero) { return w; }
+                    if (inExplorer && explorerOwned == IntPtr.Zero && w != TrayHost.FakeHandle && OwnedByExplorer(w)) { explorerOwned = w; }
                 }
-                return IntPtr.Zero;
+                return explorerOwned;
             }
         }
 
