@@ -527,6 +527,8 @@ namespace ZLag
         private int dockScreenLeft, dockScreenTop;   // where the dock was last drawn
         private int flyoutAnchorX, flyoutAnchorY;    // top-center of the last pressed status icon
         private bool flyoutAnchored;
+        private DateTime anchorUntil = DateTime.MinValue;   // flyout anchoring window (independent of any bar hold)
+        private IntPtr flyoutHwnd = IntPtr.Zero;          // flyout window being glued to our icon
 
         // The stock taskbar must never be seen, not even for the
         // frames Explorer shows it on hover/appbar changes. This
@@ -538,6 +540,7 @@ namespace ZLag
         private static Native.WinEventDelegate trayShowHookProc;
         private static IntPtr trayShowHook;
 
+        private IntPtr trayLocHook;
         private void InstallTrayShowHook()
         {
             if (trayShowHook != IntPtr.Zero) { return; }
@@ -553,7 +556,12 @@ namespace ZLag
                 }
                 catch (Exception) { }
             };
-            trayShowHook = Native.SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, trayShowHookProc, 0, 0, 2);   // EVENT_OBJECT_SHOW, OUTOFCONTEXT
+            trayShowHook = Native.SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, trayShowHookProc, 0, 0, 2);
+            // EVENT_OBJECT_SHOW above; moving the bar counts too:
+            // Explorer repositions it to full size to host a flyout,
+            // and that must re-park in the same instant instead of
+            // flashing on screen for a second.
+            trayLocHook = Native.SetWinEventHook(0x800B, 0x800B, IntPtr.Zero, trayShowHookProc, 0, 0, 2);
         }
         private Notifications notifications;
         private StartMenu start;         // Windows 10 only
@@ -1775,13 +1783,61 @@ namespace ZLag
         // Poll every few ms for the flyout and move it onto our icon
         // the instant it appears, before the edge watcher would even
         // tick: it is never seen at the stock position first.
+        // Any window class a stock tray flyout might wear on this
+        // Windows vintage: modern XAML flyouts, the classic volume
+        // popup, menus.
+        private static bool IsFlyoutClass(string cls)
+        {
+            return cls == "Windows.UI.Core.CoreWindow" || cls == "ControlCenterWindow" || cls == "#32768" || cls == "VolumeControl";
+        }
+
+        // Locate the stock flyout opened by the last press, whatever
+        // its window class: first the known classes, then any
+        // visible top-level window sitting on the bottom-right edge
+        // (where the shell parks flyouts) that is neither the
+        // taskbar nor a window of our own. The classic (pre-XAML)
+        // volume popup is such a window; modern flyouts are caught
+        // by class above.
+        private IntPtr FindFlyout()
+        {
+            foreach (string cls in new string[] { "ControlCenterWindow", "Windows.UI.Core.CoreWindow", "VolumeControl" })
+            {
+                IntPtr h = Native.FindWindow(cls, null);
+                if (h != IntPtr.Zero && h != Handle && Native.IsWindowVisible(h)) { return h; }
+            }
+            IntPtr found = IntPtr.Zero;
+            try
+            {
+                var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                IntPtr tray = Taskbar.Window;
+                Native.EnumWindows(delegate(IntPtr h, IntPtr p)
+                {
+                    if (found != IntPtr.Zero) { return false; }
+                    if (h == Handle || h == tray || !Native.IsWindowVisible(h)) { return true; }
+                    string cls = Native.ClassOf(h);
+                    if (cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") { return true; }
+                    if (cls.StartsWith("WindowsForms")) { return true; }
+                    Native.Rect r;
+                    if (!Native.GetWindowRect(h, out r)) { return true; }
+                    int w = r.Right - r.Left, hh = r.Bottom - r.Top;
+                    bool bottomRight = r.Left >= bounds.Left + bounds.Width * 55 / 100
+                        && Math.Abs(r.Bottom - bounds.Bottom) <= 40;
+                    if (bottomRight && w >= 180 && w <= 1500 && hh >= 150 && hh <= 1100) { found = h; return false; }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch (Exception) { }
+            return found;
+        }
+
         private void AnchorFlyoutBriefly()
         {
-            for (int i = 0; i < 80; i++)
+            for (int i = 0; i < 120; i++)
             {
                 IntPtr fh = Native.GetForegroundWindow();
-                string fc = Native.ClassOf(fh);
-                if (fc == "Windows.UI.Core.CoreWindow" || fc == "ControlCenterWindow") { RepositionFlyout(fh); return; }
+                if (IsFlyoutClass(Native.ClassOf(fh))) { flyoutHwnd = fh; RepositionFlyout(fh); return; }
+                fh = FindFlyout();
+                if (fh != IntPtr.Zero) { flyoutHwnd = fh; RepositionFlyout(fh); return; }
                 Thread.Sleep(4);
             }
         }
@@ -1822,14 +1878,17 @@ namespace ZLag
             flyoutAnchorX = dockScreenLeft + item.Area.X + item.Area.Width / 2;
             flyoutAnchorY = dockScreenTop + item.Area.Y;
             flyoutAnchored = true;
-            // Hold the stock taskbar up for the whole attempt: searches
-            // and clicks on it need it shown, and its flyout/menu is
-            // anchored to it. The edge watcher releases the hold once
-            // the flyout has been seen and dismissed again.
-            holdTaskbarUntil = DateTime.Now.AddSeconds(8);
-            holdTaskbarSince = DateTime.Now;
+            // The anchoring window runs for the whole attempt, but
+            // the stock bar itself is only held up (shown parked at
+            // the edge) for the button-click fallbacks below: the
+            // protocol paths (ms-availablenetworks:, ms-controlcenter:,
+            // synthesized Win+A) never touch the bar, so holding it
+            // there only flashed it on screen for a second. The edge
+            // watcher releases everything once the flyout has been
+            // seen and dismissed again.
+            anchorUntil = DateTime.Now.AddSeconds(8);
             holdSawFlyout = false;
-            Taskbar.HoldFor(TimeSpan.FromSeconds(8));
+            flyoutHwnd = IntPtr.Zero;
             if (!right && (item.Kind == "net" || item.Kind == "wnet"))
             {
                 // Proven on Windows 10 and 11 alike: the shell protocol
@@ -1883,7 +1942,12 @@ namespace ZLag
             }
             // Fallbacks against the parked (off-screen) bar: realized
             // for delivery, never visible. Every success anchors the
-            // flyout onto our icon immediately.
+            // flyout onto our icon immediately. Only these searches
+            // and clicks need the bar held up; the protocol paths
+            // above returned without ever touching it.
+            holdTaskbarUntil = DateTime.Now.AddSeconds(8);
+            holdTaskbarSince = DateTime.Now;
+            Taskbar.HoldFor(TimeSpan.FromSeconds(8));
             if (host != null && host.ClickSystemButton(guid, right)) { AnchorFlyoutBriefly(); return; }
             if (host != null && host.ClickAccessibleButton(guid, right)) { AnchorFlyoutBriefly(); return; }
             if (host != null && host.ClickToolbarButton(guid, right)) { AnchorFlyoutBriefly(); return; }
@@ -2050,40 +2114,43 @@ namespace ZLag
                 // flyout is re-anchored onto our icon within a frame
                 // or two of appearing (never visibly at the stock
                 // bottom-right position first).
-                edge.Interval = DateTime.Now < holdTaskbarUntil ? 10 : 25;
-                if (DateTime.Now >= holdTaskbarUntil) { Taskbar.Hide(); }
-                else if (holdTaskbarSince != DateTime.MinValue && DateTime.Now - holdTaskbarSince > TimeSpan.FromMilliseconds(800))
+                edge.Interval = DateTime.Now < holdTaskbarUntil || DateTime.Now < anchorUntil ? 10 : 25;
+                if (DateTime.Now >= holdTaskbarUntil && DateTime.Now >= anchorUntil) { Taskbar.Hide(); }
+                else if (DateTime.Now < anchorUntil)
                 {
-                    // Once a flyout/menu has been seen, release the hold
-                    // as soon as the foreground leaves it again, instead
-                    // of waiting for holdTaskbarUntil. (Before any flyout
-                    // was seen the hold must stay: the button search
+                    // Once a flyout/menu has been seen, release as soon
+                    // as the foreground leaves it again, instead of
+                    // waiting for the deadlines. (Before any flyout was
+                    // seen a fallback hold must stay: the button search
                     // itself needs the taskbar shown.)
                     IntPtr fgH = Native.GetForegroundWindow();
-                    string fg = Native.ClassOf(fgH);
-                    bool flyout = fg == "Windows.UI.Core.CoreWindow" || fg == "ControlCenterWindow" || fg == "#32768";
+                    bool flyout = IsFlyoutClass(Native.ClassOf(fgH)) || (flyoutHwnd != IntPtr.Zero && fgH == flyoutHwnd);
                     if (flyout)
                     {
                         holdSawFlyout = true;
-                        if (fg == "Windows.UI.Core.CoreWindow" || fg == "ControlCenterWindow") { RepositionFlyout(fgH); }
+                        flyoutHwnd = fgH;
+                        RepositionFlyout(fgH);
                     }
                     else if (holdSawFlyout)
                     {
                         holdTaskbarUntil = DateTime.MinValue;
                         holdTaskbarSince = DateTime.MinValue;
+                        anchorUntil = DateTime.MinValue;
+                        flyoutHwnd = IntPtr.Zero;
                         holdSawFlyout = false;
                         Taskbar.ReleaseHold();
                         Taskbar.Hide();
                     }
                     // Even while the flyout is not foreground (its
-                    // open animation), keep it glued to our icon by
-                    // class lookup -- it must not appear at the
-                    // bottom edge, not even for a few frames.
-                    if (flyoutAnchored && DateTime.Now < holdTaskbarUntil)
+                    // open animation), keep it glued to our icon -- it
+                    // must not appear at the bottom edge, not even for
+                    // a few frames. Tracked by handle once seen, so a
+                    // flyout of any window class stays anchored.
+                    if (flyoutAnchored && DateTime.Now < anchorUntil)
                     {
-                        IntPtr fh = Native.FindWindow("ControlCenterWindow", null);
-                        if (fh == IntPtr.Zero) { fh = Native.FindWindow("Windows.UI.Core.CoreWindow", null); }
-                        if (fh != IntPtr.Zero) { RepositionFlyout(fh); }
+                        IntPtr fh = flyoutHwnd;
+                        if (fh == IntPtr.Zero || !Native.IsWindowVisible(fh)) { fh = FindFlyout(); }
+                        if (fh != IntPtr.Zero) { flyoutHwnd = fh; RepositionFlyout(fh); }
                     }
                 }
                 if (covered && hidden && Wanted()) { covered = false; SetHidden(false); }
