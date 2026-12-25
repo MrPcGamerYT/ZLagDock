@@ -81,6 +81,7 @@ $startMenu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'
 $toolLink = Join-Path $startMenu 'Z LAG Dock.lnk'
 $undoLink = Join-Path $startMenu 'Remove Z LAG Dock.lnk'
 $taskName = 'Z-LAG Dock'
+$eventTaskName = 'Z-LAG Dock (explorer-restart)'
 # Hosted mode: the dock lives inside explorer.exe (StartAllBack-style).
 # Explorer creates it via a COM shell service object where supported
 # (Windows 10); a one-shot loader injects once and exits elsewhere.
@@ -110,6 +111,7 @@ function Copy-WithRetry {
 # Start clean, so unticking an effect on a reinstall removes it.
 Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
 Unregister-ScheduledTask -TaskName 'Z-LAG Dock (watch)' -Confirm:$false -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName $eventTaskName -Confirm:$false -ErrorAction SilentlyContinue
 # Any earlier loader (watch-era or hung) ends now, wherever it
 # was started from -- replacing files alone never restarts a
 # running process, and no separate loader may outlive an install.
@@ -192,8 +194,11 @@ if ($toolArguments) {
         # injection is a guarded no-op that exits at once; where the
         # shell ignores that enrollment (Windows 11) the loader
         # injects once and exits -- there is no repetition, no retry
-        # chain and no resident helper of any kind, and mid-session
-        # Explorer restarts are picked up again at the next sign-in.
+        # chain and no resident helper of any kind. Mid-session
+        # Explorer crashes are covered by the event-triggered task
+        # below (Application Error 1000 for explorer.exe) firing the
+        # same one-shot starter; clean restarts without a fault rely
+        # on the shell-service-object enrollment.
         # Stock mode: the task launches the standalone tool itself.
         if ($Hosted) {
             $action = New-ScheduledTaskAction -Execute $loaderExe -Argument ('"' + $hostDll + '"')
@@ -212,6 +217,61 @@ if ($toolArguments) {
                 # A rejected registration must never abort the install.
                 try { Register-ScheduledTask -TaskName $taskName -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn) -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null } catch { }
             }
+        }
+
+        # Explorer-crash start, once, still no watchdog: a plain
+        # event-triggered task (nothing resident) runs the same
+        # one-shot starter when Explorer faults -- Application Error
+        # 1000 for explorer.exe. The loader parks the new shell's
+        # bar and injects, or exits at once where the shell already
+        # recreated the band itself. A clean restart produces no
+        # fault event and relies on the enrollment below.
+        if ($action) {
+            try {
+                $escExe = $action.Execute.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;')
+                $escArgs = $action.Arguments.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;')
+                $eventTaskXml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Name>Z-LAG Dock (explorer-restart)</Name>
+    <Description>One-shot: fires the Z-LAG Dock starter when Explorer crashes (Application Error 1000). Nothing resident; the starter exits after its single run.</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <EventTrigger>
+      <Enabled>true</Enabled>
+      <Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="Application"&gt;&lt;Select Path="Application"&gt;*[System[Provider[@Name='Application Error'] and (EventID=1000)] and EventData[Data[@Name='AppName']='explorer.exe']]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
+    </EventTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <GroupId>S-1-5-32-545</GroupId>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>false</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+    <Priority>0</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>$escExe</Command>
+      <Arguments>$escArgs</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+"@
+                Register-ScheduledTask -Xml $eventTaskXml -Force -ErrorAction Stop | Out-Null
+            } catch { }
         }
 
         if ($Hosted) {
@@ -248,6 +308,7 @@ if ($toolArguments) {
             'fltmc >nul 2>&1 || (powershell -NoProfile -Command "Start-Process -Verb RunAs -FilePath ''%~f0''" & exit /b)',
             ('schtasks /delete /tn "' + $taskName + '" /f >nul 2>&1'),
             'schtasks /delete /tn "Z-LAG Dock (watch)" /f >nul 2>&1',
+            ('schtasks /delete /tn "' + $eventTaskName + '" /f >nul 2>&1'),
             '"%~dp0ZLagDock.exe" --stop',
             'timeout /t 2 /nobreak >nul',
             'taskkill /f /im ZLagDock.exe >nul 2>&1',
