@@ -2007,7 +2007,7 @@ namespace ZLag
         {
             int m = slice.IndexOf(marker);
             if (m < 0) { return null; }
-            int v = slice.IndexOf("\"value"\", m);
+            int v = slice.IndexOf("\"value\"", m);
             if (v < 0) { return null; }
             int q1 = slice.IndexOf('"', v + 7);
             if (q1 < 0) { return null; }
@@ -2111,12 +2111,12 @@ namespace ZLag
                         // location): shown in the widget so the temperature always
                         // says where it is. Settings can override with a searched,
                         // confirmed place (weatherplace).
-                        int na = json.IndexOf("\"nearest_area"\");
+                        int na = json.IndexOf("\"nearest_area\"");
                         if (na >= 0)
                         {
                             string slice = json.Substring(na, Math.Min(600, json.Length - na));
-                            string area = JsonSliceValue(slice, "\"areaName"\");
-                            string country = JsonSliceValue(slice, "\"country"\");
+                            string area = JsonSliceValue(slice, "\"areaName\"");
+                            string country = JsonSliceValue(slice, "\"country\"");
                             string place = area;
                             if (place != null && country != null && country.Length > 0 && country != place) { place = place + ", " + country; }
                             if (place != null) { weatherPlace = place; }

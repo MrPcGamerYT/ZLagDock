@@ -492,16 +492,16 @@ namespace ZLag
                 try
                 {
                     string json = FetchText("https://wttr.in/?format=j1");
-                    int na = json.IndexOf("\"nearest_area"\");
+                    int na = json.IndexOf("\"nearest_area\"");
                     if (na >= 0)
                     {
                         string slice = json.Substring(na, Math.Min(600, json.Length - na));
-                        string area = JsonValueAfter(slice, "\"areaName"\");
-                        string country = JsonValueAfter(slice, "\"country"\");
+                        string area = JsonValueAfter(slice, "\"areaName\"");
+                        string country = JsonValueAfter(slice, "\"country\"");
                         place = area;
                         if (place != null && country != null && country.Length > 0 && country != place) { place = place + ", " + country; }
-                        string lat = JsonNumValue(slice, "\"latitude"\");
-                        string lon = JsonNumValue(slice, "\"longitude"\");
+                        string lat = JsonNumValue(slice, "\"latitude\"");
+                        string lon = JsonNumValue(slice, "\"longitude\"");
                         if (lat != null && lon != null) { coords = lat + "," + lon; }
                     }
                     if (place == null || coords == null) { error = "no position in the reply"; }
@@ -549,7 +549,7 @@ namespace ZLag
             List<string[]> hits = new List<string[]>();
             string url = "https://geocoding-api.open-meteo.com/v1/search?name=" + Uri.EscapeDataString(query) + "&count=6&language=en&format=json";
             string json = FetchText(url);
-            int at = json.IndexOf("\"results"\");
+            int at = json.IndexOf("\"results\"");
             if (at < 0) { return hits; }
             int i = at;
             while (hits.Count < 6)
@@ -559,13 +559,13 @@ namespace ZLag
                 int close = ScanObject(json, open);
                 if (close < 0) { break; }
                 string obj = json.Substring(open, close - open + 1);
-                string name = JsonStrValue(obj, "\"name"\");
-                string lat = JsonNumValue(obj, "\"latitude"\");
-                string lon = JsonNumValue(obj, "\"longitude"\");
+                string name = JsonStrValue(obj, "\"name\"");
+                string lat = JsonNumValue(obj, "\"latitude\"");
+                string lon = JsonNumValue(obj, "\"longitude\"");
                 if (name != null && lat != null && lon != null)
                 {
-                    string admin1 = JsonStrValue(obj, "\"admin1"\");
-                    string country = JsonStrValue(obj, "\"country"\");
+                    string admin1 = JsonStrValue(obj, "\"admin1\"");
+                    string country = JsonStrValue(obj, "\"country\"");
                     string display = name;
                     if (!string.IsNullOrEmpty(admin1) && admin1 != name && admin1 != country) { display += ", " + admin1; }
                     if (!string.IsNullOrEmpty(country) && country != name) { display += ", " + country; }
@@ -614,7 +614,7 @@ namespace ZLag
         {
             int m = s.IndexOf(marker);
             if (m < 0) { return null; }
-            int v = s.IndexOf("\"value"\", m);
+            int v = s.IndexOf("\"value\"", m);
             if (v < 0) { return null; }
             int q1 = s.IndexOf('"', v + 7);
             if (q1 < 0) { return null; }
