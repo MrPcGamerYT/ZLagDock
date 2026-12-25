@@ -869,6 +869,7 @@ namespace ZLag
                                 }
                             }
                         }
+                        x += clockWidth + gap;
                     }
 
                     // Widgets in the dock row (the live-info strip the
@@ -1697,7 +1698,7 @@ namespace ZLag
                 }
                 else { Focus(app.Windows[0]); }
             }
-            else if (item.Kind == "wsys") { Start("taskmgr.exe"); }
+            else if (item.Kind == "wsys") { try { TrayHost.LogTray("widget sys click"); } catch (Exception) { } Start("taskmgr.exe"); }
             else if (item.Kind == "wbat") { Start("ms-settings:power"); }
             else if (item.Kind == "wwx") { try { Process.Start("msnweather:"); } catch (Exception) { Start("https://www.msn.com/en-us/weather"); } }
             else if (notifications != null) { notifications.ShowPanel(); }

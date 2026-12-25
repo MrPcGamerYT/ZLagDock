@@ -461,6 +461,7 @@ try {
         )) {
             if (Test-Path -LiteralPath $candidate) { $trayLog2 = (Get-Content -LiteralPath $candidate -Tail 200) -join ' / '; break }
         }
+        $detail += " sysClickLog=$($trayLog2 -match 'widget sys click');"
         $netStateOk = $trayLog2 -match 'networkState=(wifi|ethernet|none)'
         $detail += " netState=$netStateOk;"
         if (-not $netStateOk) { $allOk = $false }
