@@ -205,7 +205,8 @@ namespace ZLag
             IntPtr w = IntPtr.Zero;
             while ((w = Native.FindWindowEx(IntPtr.Zero, w, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
             {
-                ParkBelow(w, !show);
+                bool parked = ParkBelow(w, !show);
+                if (show && !parked) { continue; }   // never show an unparked bar full-size
                 if (Native.IsWindowVisible(w) != show) { Native.ShowWindow(w, show ? 5 : 0); }
             }
         }
@@ -247,7 +248,10 @@ namespace ZLag
         {
             IntPtr w = Window;
             if (w == IntPtr.Zero) { return; }
-            ParkBelow(w, false);
+            // Only ever show a successfully parked bar: showing an
+            // unparked one puts the full stock taskbar on screen
+            // for the whole attempt (the flash users reported).
+            if (!ParkBelow(w, false)) { return; }
             if (!Native.IsWindowVisible(w)) { Native.ShowWindow(w, 5); }   // SW_SHOW (already parked)
         }
 
@@ -271,9 +275,8 @@ namespace ZLag
         {
             Others(true);
             IntPtr w = Window;
-            if (w != IntPtr.Zero)
+            if (w != IntPtr.Zero && ParkBelow(w, false))
             {
-                ParkBelow(w, false);
                 Native.ShowWindow(w, 5);   // SW_SHOW (already parked)
             }
         }
@@ -551,7 +554,12 @@ namespace ZLag
                     if (idObject != 0 || hwnd == IntPtr.Zero) { return; }
                     string cls = Native.ClassOf(hwnd);
                     if (cls != "Shell_TrayWnd" && cls != "Shell_SecondaryTrayWnd") { return; }
-                    if (Taskbar.HeldActive) { Taskbar.ParkBelow(hwnd, false); }
+                    if (Taskbar.HeldActive)
+                    {
+                        // Parked show only; never leave Explorer's
+                        // own full-size show standing on screen.
+                        if (!Taskbar.ParkBelow(hwnd, false) && Native.IsWindowVisible(hwnd)) { Native.ShowWindow(hwnd, 0); }
+                    }
                     else { Taskbar.Hide(); }
                 }
                 catch (Exception) { }
@@ -1863,6 +1871,19 @@ namespace ZLag
             }
         }
 
+        // Delivery already happened: the flyout is on its way and
+        // is an independent top-level window, so the bar goes
+        // straight back to sleep instead of staying shown-parked
+        // (visible for a second on shells that restore its full
+        // rect while shown) until the flyout is dismissed.
+        // Anchoring continues on its own deadline.
+        private void ReleaseBarHold()
+        {
+            holdTaskbarUntil = DateTime.MinValue;
+            holdTaskbarSince = DateTime.MinValue;
+            Taskbar.ReleaseHold();
+        }
+
         private void SystemTrayClickInner(Item item, bool right)
         {
             // Right-click: our own menu, immediately. No stock-bar
@@ -1948,10 +1969,10 @@ namespace ZLag
             holdTaskbarUntil = DateTime.Now.AddSeconds(8);
             holdTaskbarSince = DateTime.Now;
             Taskbar.HoldFor(TimeSpan.FromSeconds(8));
-            if (host != null && host.ClickSystemButton(guid, right)) { AnchorFlyoutBriefly(); return; }
-            if (host != null && host.ClickAccessibleButton(guid, right)) { AnchorFlyoutBriefly(); return; }
-            if (host != null && host.ClickToolbarButton(guid, right)) { AnchorFlyoutBriefly(); return; }
-            if (host != null && host.ClickByGuid(guid, right, Cursor.Position)) { AnchorFlyoutBriefly(); return; }
+            if (host != null && host.ClickSystemButton(guid, right)) { ReleaseBarHold(); AnchorFlyoutBriefly(); return; }
+            if (host != null && host.ClickAccessibleButton(guid, right)) { ReleaseBarHold(); AnchorFlyoutBriefly(); return; }
+            if (host != null && host.ClickToolbarButton(guid, right)) { ReleaseBarHold(); AnchorFlyoutBriefly(); return; }
+            if (host != null && host.ClickByGuid(guid, right, Cursor.Position)) { ReleaseBarHold(); AnchorFlyoutBriefly(); return; }
             if (!right && notifications != null) { notifications.ShowPanel(); }
         }
 
