@@ -2308,7 +2308,6 @@ namespace ZLag
                     if (widgetNetW > 0) { DrawWidget(g, "wnet", x, top, widgetNetW, "DOWN \u00B7 UP", NetSpeedText(), 1f); x += widgetNetW + (widgetBatW > 0 ? S(10) : grpSep); }
                     if (widgetBatW > 0) { DrawWidget(g, "wbat", x, top, widgetBatW, "BATTERY", BatteryText(), 1f); x += widgetBatW + grpSep; }
                     if (widgetWxW > 0) { DrawWidget(g, "wwx", x, top, widgetWxW, "WEATHER", WeatherText(), 1f); x += widgetWxW + pillGap; }
-                    if (widgetWxW > 0) { DrawWidget(g, "wwx", x, top, widgetWxW, "WEATHER", WeatherText(), 1f); x += widgetWxW + S(10); }
                     if (extDragKey != null && extDragApp != null)
                     {
                         int target = DragTargetIndex(extDragPoint.X);
