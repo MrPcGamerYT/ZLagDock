@@ -40,7 +40,8 @@ you when a new version is out and updates itself in one click.
   Settings pages, files and folders.
 - **Tray and notifications.** Every tray icon (including the ones Windows
   11 draws itself), notification banners with quick reply, a volume
-  indicator, and the dock's own notification panel.
+  indicator, and the dock's own notification panel. On Windows 10 the volume
+  icon first tries the real stock flyout (`sndvol.exe -f`), falling back to this panel.
 - **Widgets.** Clock, music, volume, system, battery, network, weather
   and more, on the bar or in bubbles, each with its own options.
 - **Settings panel.** The full native Settings app (`ZLagDock.exe

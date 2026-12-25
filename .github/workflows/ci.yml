@@ -114,3 +114,74 @@ jobs:
           if (-not $alive) { throw 'ZLagDock.exe exited during the 10 s startup window' }
           if ($zWSMB -gt 250) { throw "ZLagDock.exe working set $zWSMB MB exceeds the 250 MB budget" }
           if ($delta -gt 80) { throw "explorer.exe grew by $delta MB (budget 80 MB)" }
+  # Windows 10 stock volume flyout: `sndvol.exe -f 49825268` shows it directly (no
+  # mouse, no taskbar), and the dock anchors it above the speaker icon. This record
+  # runs the same command + anchoring math on the runner: assert the VolumeControl
+  # window appears and lands centered above the anchor point. A runner with no
+  # flyout window at all is reported as unsupported (warning + summary), loudly.
+  volume-flyout:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - name: Stock volume flyout via sndvol -f, anchored
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public struct RECT { public int Left, Top, Right, Bottom; }
+          public static class VolNative {
+            public delegate bool EnumProc(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+            [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+            [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+            [DllImport("user32.dll")] public static extern int GetSystemMetrics(int n);
+            public static IntPtr FindVolumeControl() {
+              IntPtr found = IntPtr.Zero;
+              EnumWindows((h, l) => {
+                if (!IsWindowVisible(h)) { return true; }
+                var sb = new StringBuilder(64);
+                GetClassName(h, sb, 64);
+                if (sb.ToString().Equals("VolumeControl", StringComparison.OrdinalIgnoreCase)) { found = h; return false; }
+                return true;
+              }, IntPtr.Zero);
+              return found;
+            }
+          }
+          '@
+          $sw = [VolNative]::GetSystemMetrics(0); $sh = [VolNative]::GetSystemMetrics(1)
+          $p = Start-Process "$env:SystemRoot\System32\sndvol.exe" -ArgumentList '-f', '49825268' -PassThru
+          $hwnd = [IntPtr]::Zero
+          for ($i = 0; $i -lt 20 -and $hwnd -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 250; $hwnd = [VolNative]::FindVolumeControl() }
+          if ($hwnd -eq [IntPtr]::Zero) {
+            Write-Host "::warning title=VolumeFlyout::no VolumeControl window appeared after sndvol.exe -f 49825268 on this runner (unsupported here)"
+            @("", "## Volume flyout", "", "No stock VolumeControl window on this runner — recorded as unsupported, not passed silently.") | Add-Content $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
+          $r = New-Object RECT
+          [void][VolNative]::GetWindowRect($hwnd, [ref]$r)
+          $fw = $r.Right - $r.Left; $fh = $r.Bottom - $r.Top
+          $ax = $sw - 320; $aTop = $sh - 28
+          $x = [math]::Max(0, [math]::Min($ax - [int]($fw / 2), $sw - $fw))
+          $y = [math]::Max(0, $aTop - $fh - 8)
+          [void][VolNative]::SetWindowPos($hwnd, [IntPtr]::new(-1), $x, $y, 0, 0, 0x11)
+          Start-Sleep -Milliseconds 300
+          $r2 = New-Object RECT
+          [void][VolNative]::GetWindowRect($hwnd, [ref]$r2)
+          $cx = [int](($r2.Left + $r2.Right) / 2)
+          $centered = [math]::Abs($cx - $ax) -le 3
+          $above = $r2.Bottom -le ($aTop - 4)
+          Write-Host "::notice title=VolumeFlyout::found=true anchored=true rect=$($r2.Left),$($r2.Top)-$($r2.Right),$($r2.Bottom) centerX=$cx anchorX=$ax centered=$centered above=$above"
+          @("", "## Volume flyout", "", "| | |", "|---|---|", "| Window | VolumeControl appeared after `sndvol.exe -f 49825268` |", "| Anchored rect | $($r2.Left),$($r2.Top)-$($r2.Right),$($r2.Bottom) |", "| Centered over anchor | $centered |", "| Above anchor | $above |") | Add-Content $env:GITHUB_STEP_SUMMARY
+          [void][VolNative]::PostMessage($hwnd, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+          Start-Sleep -Milliseconds 300
+          $gone = -not [VolNative]::IsWindow($hwnd)
+          Write-Host "::notice title=VolumeFlyout::closedOnWmClose=$gone"
+          if (-not $centered) { throw "flyout not centered over anchor: centerX=$cx anchorX=$ax" }
+          if (-not $above) { throw "flyout not above anchor: bottom=$($r2.Bottom) anchorTop=$aTop" }

@@ -667,10 +667,13 @@ impl App {
                     Some(Action::Widget(slot, ev)) => {
                         let ev = if self.menu.is_open() && matches!(ev, WIn::Move(..)) { WIn::Leave } else { ev };
                         let a = slot.and_then(|s| d.widget_anchor(s));
-                        self.widgets.input(d.hwnd(), slot, a, ev);
                         // A tray icon taken out onto the bar: its tooltip, clicks, wheel and menu are
                         // the tray's, as on the row (its panel is the card's, above).
                         let sys = slot.and_then(|s| self.widgets.sys(s));
+                        // Windows 10 volume, panel-on-click route: stock flyout first.
+                        if !(matches!(ev, WIn::Up(Button::Left, ..)) && sys == Some("volume") && self.tray.out_stock_volume(a.as_ref().map(|a| a.card))) {
+                            self.widgets.input(d.hwnd(), slot, a, ev);
+                        }
                         self.tray.out_hover(sys.zip(a).map(|(n, a)| (n, a.card, d.tray_ctx())));
                         match (ev, sys) {
                             (WIn::Down(Button::Left, ..), Some(_)) => self.tray.out_press(),

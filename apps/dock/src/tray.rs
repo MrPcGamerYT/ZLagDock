@@ -761,10 +761,21 @@ impl Tray {
     }
 
     /// A left click on an icon taken out: what the user set for it, as on the row.
-    pub fn out_click(&mut self, name: &str) {
+    pub fn out_click(&mut self, name: &str, anchor: Option<RECT>) {
         if let Some(s) = System::named(name).filter(|_| !self.opens_on_click(name)) {
-            self.system_click(s);
+            self.system_click(s, anchor);
         }
+    }
+
+    /// Windows 10 volume taken out, on the panel-on-click route (which never reaches
+    /// `system_click`): the stock flyout first. False: not that route, not Windows 10,
+    /// or no flyout window in ~500 ms; the press then opens our own panel as before.
+    pub fn out_stock_volume(&mut self, anchor: Option<RECT>) -> bool {
+        if !self.opens_on_click("volume") {
+            return false;
+        }
+        let click = self.sys.get("volume").map(|c| c.click.clone()).unwrap_or_default();
+        self.win10_volume(&click, anchor)
     }
 
     /// The wheel over an icon taken out, as on the row.

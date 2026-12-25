@@ -1,5 +1,13 @@
 //! The tray's input: hovering, clicking and dragging icons, on the bar and in the panel.
 use super::*;
+use std::sync::Mutex;
+use windows::Win32::Foundation::{BOOL, CloseHandle, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetClassNameW, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST, IsWindow, IsWindowVisible, PostMessageW, SetWindowPos,
+    SWP_NOACTIVATE, SWP_NOSIZE, WM_CLOSE,
+};
 
 impl Tray {
     pub(super) fn slot_at(&self, x: f32) -> Option<&Slot> {
@@ -324,6 +332,24 @@ impl Tray {
 
     pub(super) fn left_click(&mut self, id: &str, from_panel: bool, ctx: &TrayCtx) {
         if let Some(s) = System::of(id) {
+            // Windows 10 volume: a press closes the stock flyout if it is up; on the
+            // panel-on-click route, show it here (the other route tries in run_click).
+            if s == System::Volume && zlagdock_core::shell::is_win10() {
+                let click = self.sys.get(s.name()).map(|c| c.click.clone()).unwrap_or_default();
+                if matches!(click.as_str(), "panel" | "flyout" | "outputs") {
+                    if stock_volume_close_if_open() {
+                        if from_panel { self.close(); }
+                        return;
+                    }
+                    if self.opens_on_click(s.name()) {
+                        if let Some(r) = self.rect_of(id, ctx) && try_stock_volume(r) {
+                            if from_panel { self.close(); }
+                            return;
+                        }
+                        // Fall through: opens_on_click below opens our own panel.
+                    }
+                }
+            }
             if self.opens_on_click(s.name()) {
                 if !from_panel {
                     // Its panel, over it (app.rs, `take_click_panel`); the next click closes it.
@@ -333,10 +359,10 @@ impl Tray {
                 }
                 // From the hidden icons, which close: its own click, or what it does by default.
                 let c = self.sys.get(s.name()).cloned().unwrap_or_default();
-                self.run_click(s, if c.click == "panel" { "flyout" } else { &c.click }, &c.command);
+                self.run_click(s, if c.click == "panel" { "flyout" } else { &c.click }, &c.command, self.rect_of(id, ctx));
                 return self.close();
             }
-            self.system_click(s);
+            self.system_click(s, self.rect_of(id, ctx));
             if from_panel {
                 self.close();
             }
@@ -369,16 +395,30 @@ impl Tray {
     /// A left click on one of Windows' icons (or one taken out): what the user set for it (Windows'
     /// panel by default).
     /// The microphone's always mutes or unmutes it.
-    pub(super) fn system_click(&mut self, s: System) {
+    pub(super) fn system_click(&mut self, s: System, anchor: Option<RECT>) {
         if s == System::Mic {
             return set_mic_muted(!self.mic_muted);
         }
         let c = self.sys.get(s.name()).cloned().unwrap_or_default();
-        self.run_click(s, &c.click, &c.command);
+        self.run_click(s, &c.click, &c.command, anchor);
     }
 
     /// Click `click` (a `SysIcon::click`) on Windows' icon `s`; `command` for "custom".
-    pub(super) fn run_click(&mut self, s: System, click: &str, command: &str) {
+    pub(super) fn run_click(&mut self, s: System, click: &str, command: &str, anchor: Option<RECT>) {
+        // Windows 10 volume: the stock flyout first (sndvol, no mouse, no taskbar);
+        // when it does not appear, our own panel (the flyout ms-controlcenter: would
+        // open on Windows 11 does not exist here). A second press closes it.
+        if s == System::Volume {
+            if self.win10_volume(click, anchor) {
+                return;
+            }
+            if zlagdock_core::shell::is_win10() && matches!(click, "panel" | "flyout" | "outputs") {
+                if let Some(r) = anchor {
+                    self.click_panel = Some((s.name(), r));
+                    return;
+                }
+            }
+        }
         let open = |u: &str| zlagdock_core::shell::apps::launch(u.into());
         // This click's press closed Windows' Quick Settings (flyouts::press): don't open it again.
         let qs_closed = flyouts::pressed() == Some(Flyout::QuickSettings);
@@ -502,5 +542,143 @@ impl Tray {
         }
     }
 
+    /// Windows 10 volume press (the clicks that open a panel or Windows' flyout):
+    /// close the stock flyout if it is up, else show it over `anchor`. False: nothing
+    /// was shown (not Windows 10, another click, or no window within ~500 ms).
+    pub(super) fn win10_volume(&mut self, click: &str, anchor: Option<RECT>) -> bool {
+        if !zlagdock_core::shell::is_win10() || !matches!(click, "panel" | "flyout" | "outputs") {
+            return false;
+        }
+        if stock_volume_close_if_open() {
+            return true;
+        }
+        anchor.is_some_and(try_stock_volume)
+    }
+
     /* ---------------- the panel ---------------- */
+}
+
+/* ---------------- Windows 10 stock volume flyout (sndvol) ---------------- */
+
+/// The stock flyout window we opened (as `usize`, for `Send`), while it is up.
+static STOCK_VOLUME: Mutex<Option<usize>> = Mutex::new(None);
+
+fn stock_hwnd() -> Option<HWND> {
+    let mut g = STOCK_VOLUME.lock().unwrap_or_else(|e| e.into_inner());
+    let v = (*g)?;
+    let h = HWND(v as *mut std::ffi::c_void);
+    if unsafe { IsWindow(Some(h)) }.as_bool() && unsafe { IsWindowVisible(h) }.as_bool() {
+        Some(h)
+    } else {
+        *g = None;
+        None
+    }
+}
+
+/// A press while the stock flyout is up: close it (WM_CLOSE, as its own Esc would).
+/// Esc, click-away and idle are the flyout's own doing, and the next press finds the
+/// tracked handle gone and starts over: no timer, no polling here.
+fn stock_volume_close_if_open() -> bool {
+    if let Some(h) = stock_hwnd() {
+        unsafe { _ = PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0)); }
+        if let Ok(mut g) = STOCK_VOLUME.lock() {
+            *g = None;
+        }
+        true
+    } else {
+        false
+    }
+}
+
+/// `sndvol.exe -f 49825268` shows Windows 10's real volume flyout (SndVolSSO's window)
+/// directly: no cursor move, no taskbar. Wait up to ~500 ms for its window (25 ms
+/// steps, only right after the spawn), topmost it centered above the speaker icon.
+fn try_stock_volume(anchor: RECT) -> bool {
+    let exe = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()))
+        .join(r"System32\sndvol.exe");
+    if std::process::Command::new(&exe).arg("-f").arg("49825268").spawn().is_err() {
+        return false;
+    }
+    for _ in 0..20 {
+        if let Some(h) = volume_flyout_window() {
+            anchor_volume_flyout(h, anchor);
+            if let Ok(mut g) = STOCK_VOLUME.lock() {
+                *g = Some(h.0 as usize);
+            }
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    false
+}
+
+/// The flyout's window: a visible top-level window of class `VolumeControl`, or any
+/// visible window of sndvol.exe / SndVolSSO.exe but the #-32770 volume mixer dialog.
+fn volume_flyout_window() -> Option<HWND> {
+    struct Q(Option<HWND>);
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        let q = unsafe { &mut *(l.0 as *mut Q) };
+        if q.0.is_some() || !unsafe { IsWindowVisible(h) }.as_bool() {
+            return true.into();
+        }
+        let mut buf = [0u16; 64];
+        let n = unsafe { GetClassNameW(h, &mut buf) };
+        let class = if n > 0 { String::from_utf16_lossy(&buf[..n as usize]) } else { String::new() };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+        let exe = exe_name(pid).unwrap_or_default();
+        let flyout = class.eq_ignore_ascii_case("VolumeControl")
+            || (class != "#32770" && (exe.eq_ignore_ascii_case("sndvol.exe") || exe.eq_ignore_ascii_case("sndvolsso.exe")));
+        if flyout {
+            q.0 = Some(h);
+            return false.into();
+        }
+        true.into()
+    }
+    let mut q = Q(None);
+    unsafe { _ = EnumWindows(Some(each), LPARAM(&raw mut q as isize)); }
+    q.0
+}
+
+fn exe_name(pid: u32) -> Option<String> {
+    let p = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, BOOL(0), pid) }.ok()?;
+    let mut buf = [0u16; 260];
+    let mut n = buf.len() as u32;
+    let ok = unsafe { QueryFullProcessImageNameW(p, PROCESS_NAME_FORMAT(0), windows::PWSTR(buf.as_mut_ptr()), &mut n) }.is_ok();
+    unsafe { _ = CloseHandle(p); }
+    if !ok {
+        return None;
+    }
+    let s = String::from_utf16_lossy(&buf[..n as usize]);
+    s.rsplit('\\').next().map(str::to_string)
+}
+
+/// Centered above the speaker icon (below it for a top bar), inside the icon's
+/// monitor work area, topmost, without activating it.
+fn anchor_volume_flyout(h: HWND, a: RECT) {
+    let mut r = RECT::default();
+    if unsafe { GetWindowRect(h, &mut r) }.is_err() {
+        return;
+    }
+    let (w, ht) = (r.right - r.left, r.bottom - r.top);
+    if w <= 0 || ht <= 0 {
+        return;
+    }
+    let mut work = a;
+    let mon = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) };
+    let mut mi = MONITORINFOEXW {
+        monitorInfo: MONITORINFO { cbSize: std::mem::size_of::<MONITORINFOEXW>() as u32, ..Default::default() },
+        ..Default::default()
+    };
+    let _ = unsafe { GetMonitorInfoW(mon, &raw mut mi as *mut MONITORINFO) };
+    if mi.monitorInfo.rcWork.right > mi.monitorInfo.rcWork.left {
+        work = mi.monitorInfo.rcWork;
+    }
+    let x = ((a.left + a.right) / 2 - w / 2).clamp(work.left, (work.right - w).max(work.left));
+    let mut y = a.top - ht - 8;
+    if y < work.top {
+        y = a.bottom + 8;
+    }
+    let y = y.clamp(work.top, (work.bottom - ht).max(work.top));
+    unsafe { _ = SetWindowPos(h, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE); }
 }
