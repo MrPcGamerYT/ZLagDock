@@ -1,0 +1,38 @@
+{
+  "show": { "type": "enum", "default": "both", "values": ["time", "both", "date"] },
+  "hours": { "type": "enum", "default": "auto", "values": ["auto", "12", "24"] },
+  "seconds": { "type": "bool", "default": false },
+  "blink": { "type": "bool", "default": false },
+  "dateStyle": { "type": "enum", "default": "short", "values": ["short", "long", "numeric", "dayMonth", "dayMonthNum", "day"] },
+  "weekday": { "type": "bool", "default": true },
+  "layout": { "type": "enum", "default": "stack", "values": ["stack", "stackUp", "inline"] },
+  "align": { "type": "enum", "default": "right", "values": ["left", "center", "right"] },
+  "weight": { "type": "enum", "default": "medium", "values": ["normal", "medium", "bold"] },
+  "scale": { "type": "number", "default": 1, "min": 0.8, "max": 1.5, "step": 0.05 },
+  "highlight": { "type": "bool", "default": true },
+  "click": { "type": "bool", "default": true },
+  "tz2": { "type": "string", "default": "" },
+  "tz2Label": { "type": "string", "default": "" },
+  "hover": {
+    "type": "object",
+    "fields": {
+      "calendar": { "type": "bool", "default": true },
+      "title": { "type": "bool", "default": true },
+      "weekNumbers": { "type": "bool", "default": false },
+      "firstDay": { "type": "enum", "default": "auto", "values": ["auto", "mon", "sun", "sat"] },
+      "highlightToday": { "type": "bool", "default": true },
+      "todayColor": { "type": "string", "default": "" },
+      "dimWeekends": { "type": "bool", "default": false },
+      "dateLine": { "type": "enum", "default": "long", "values": ["none", "short", "long", "numeric", "dayMonth", "dayMonthNum", "day"] },
+      "time": { "type": "bool", "default": true },
+      "hours": { "type": "enum", "default": "auto", "values": ["auto", "12", "24"] },
+      "seconds": { "type": "bool", "default": false },
+      "zones": { "type": "list", "default": [] },
+      "weekNumber": { "type": "bool", "default": true },
+      "dayOfYear": { "type": "bool", "default": true },
+      "progress": { "type": "bool", "default": false },
+      "scale": { "type": "number", "default": 1, "min": 0.8, "max": 1.4, "step": 0.05 }
+    }
+  },
+  "pop": { "type": "bool", "default": false }
+}

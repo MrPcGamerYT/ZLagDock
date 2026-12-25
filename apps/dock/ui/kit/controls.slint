@@ -1,0 +1,962 @@
+// The kit's controls, the same sizes, colours and motion in Settings and the quick editor. They
+// only show what they're given and report what the user does
+// (`toggled`, `picked`, `moved`...): the host writes it and gives the new value back.
+import { Kit } from "theme.slint";
+import { KitPop, KitPopKind, KitItem } from "overlay.slint";
+import { KitFocus } from "focus.slint";
+
+// A switch: 40 x 24, a white knob that overshoots a little as it slides and stretches toward
+// where it's going while pressed.
+export component KitSwitch inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    width: 40px;
+    height: 24px;
+    border-radius: 12px;
+    opacity: enabled ? 1 : 0.4;
+    background: checked ? Kit.accent : ta.has-hover ? #ffffff33 : #ffffff24;
+    animate background { duration: Kit.ms(200ms); easing: ease-out; }
+    // inset 0 0 0 1px rgb(255 255 255 / 0.06)
+    Rectangle {
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: #ffffff0f;
+    }
+    Rectangle {
+        property <length> w: ta.pressed ? 22px : 18px;
+        x: root.checked ? root.width - 3px - self.w : 3px;
+        y: 3px;
+        width: self.w;
+        height: 18px;
+        border-radius: 9px;
+        background: #ffffff;
+        drop-shadow-blur: 3px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #00000059;
+        animate x { duration: Kit.ms(280ms); easing: cubic-bezier(0.3, 1.5, 0.5, 1); }
+        animate width { duration: Kit.ms(150ms); easing: ease-out; }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.toggled(!root.checked);
+        }
+    }
+    KitFocus {
+        enabled: root.enabled;
+        radius: 12px;
+        press => {
+            root.toggled(!root.checked);
+        }
+    }
+}
+
+export enum KitVariant { normal, accent, ghost, danger }
+
+// A button: a soft fill with a hairline border; `accent` filled with the accent, `ghost` bare
+// until pointed at, `danger` turns red under the pointer. It sinks a little while pressed.
+// `progress`: a job under way fills it from the left (0..1) or, its length unknown (> 1), a sheen
+// sweeps it; it takes no clicks meanwhile, without the disabled look. Below 0: none.
+export component KitButton inherits Rectangle {
+    in property <string> text;
+    in property <KitVariant> variant: KitVariant.normal;
+    in property <bool> enabled: true;
+    in property <float> progress: -1;
+    callback clicked();
+    min-width: label.preferred-width + 30px;
+    preferred-width: label.preferred-width + 30px;
+    horizontal-stretch: 0;
+    height: 30px;
+    border-radius: 8px;
+    // Pressed, it dims a little (no press scale: the software renderer draws no transforms).
+    opacity: !enabled ? 0.4 : ta.pressed ? 0.82 : 1;
+    animate opacity { duration: Kit.ms(100ms); easing: ease-out; }
+    property <bool> busy: progress >= 0;
+    background: variant == KitVariant.accent && busy ? Kit.accent.with-alpha(0.35)
+        : busy ? #ffffff14
+        : variant == KitVariant.accent ? (ta.has-hover ? Kit.accent.brighter(0.1) : Kit.accent)
+        : variant == KitVariant.ghost ? (ta.has-hover ? #ffffff14 : transparent)
+        : variant == KitVariant.danger && ta.has-hover ? #d9433a
+        : ta.has-hover ? #ffffff21 : #ffffff14;
+    border-width: 1px;
+    border-color: variant == KitVariant.normal || (variant == KitVariant.danger && !ta.has-hover) ? Kit.stroke : transparent;
+    animate background, border-color { duration: Kit.ms(150ms); easing: ease-out; }
+    clip: busy;
+    // The share done, in the button's own colour; its length unknown, all of it with a sheen.
+    if root.busy: Rectangle {
+        x: 0;
+        width: root.progress > 1 ? parent.width : parent.width * max(0, min(1, root.progress));
+        animate width { duration: Kit.ms(200ms); easing: ease-out; }
+        background: root.variant == KitVariant.accent ? Kit.accent : #ffffff1f;
+    }
+    if root.busy && root.progress > 1 && !Kit.still: Rectangle {
+        property <float> t: mod(animation-tick() / 1300ms, 1);
+        x: (self.t * 2 - 1) * parent.width;
+        background: @linear-gradient(90deg, transparent 0%, #ffffff38 50%, transparent 100%);
+    }
+    label := Text {
+        x: 15px;
+        width: parent.width - 30px;
+        height: parent.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: Kit.control;
+        font-weight: 600;
+        color: root.variant == KitVariant.accent ? Kit.on-accent : root.variant == KitVariant.danger ? (ta.has-hover ? #ffffff : #ff8a80) : Kit.text;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        enabled: root.enabled && !root.busy;
+        clicked => {
+            root.clicked();
+        }
+    }
+    KitFocus {
+        enabled: root.enabled && !root.busy;
+        press => {
+            root.clicked();
+        }
+    }
+}
+
+// The ring Settings draws around a focused or open field (box-shadow 0 0 0 3px).
+component Ring inherits Rectangle {
+    in property <bool> on;
+    in property <float> strength: 0.3;
+    in property <length> radius: 8px;
+    // Its box: the field's, 3 px bigger each way (set where it's used).
+    border-radius: radius + 3px;
+    border-width: 3px;
+    border-color: on ? Kit.accent.with-alpha(strength) : transparent;
+    animate border-color { duration: Kit.ms(150ms); easing: ease-out; }
+}
+
+// A select's button: the picked label and a chevron that turns over while its list is open.
+// The list floats in the window's KitOverlay. Labels are given in order; `current` is an index
+// (-1 or past the end: none shows). With `items` instead, each has its mark (also on the button),
+// hint and group (KitItem).
+export component KitSelect inherits Rectangle {
+    in property <[string]> options;
+    in property <[KitItem]> items;
+    in property <int> current;
+    callback picked(int);
+    property <int> ticket: -1;
+    property <bool> open: KitPop.kind == KitPopKind.list && KitPop.ticket == ticket;
+    property <bool> rich: root.items.length > 0;
+    property <KitItem> item: root.items[root.current];
+    property <length> lead: root.rich && root.item.icon != "" ? 24px : 0px;
+    min-width: 140px;
+    preferred-width: max(140px, self.lead + label.preferred-width + 20px + 22px);
+    horizontal-stretch: 0;
+    height: 30px;
+    Ring {
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        on: root.open;
+    }
+    Rectangle {
+        border-radius: 8px;
+        background: ta.has-hover ? Kit.fill-hover : Kit.fill;
+        border-width: 1px;
+        border-color: root.open ? Kit.accent : Kit.stroke;
+        animate background, border-color { duration: Kit.ms(150ms); easing: ease-out; }
+    }
+    if root.lead > 0: Path {
+        x: 10px;
+        y: (parent.height - 16px) / 2;
+        width: 16px;
+        height: 16px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.item.icon;
+        fill: root.item.tint;
+        fill-rule: root.item.evenodd ? FillRule.evenodd : FillRule.nonzero;
+    }
+    label := Text {
+        x: 10px + root.lead;
+        width: parent.width - 20px - 22px - root.lead;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.rich ? root.item.label : root.options[root.current];
+        font-size: Kit.control;
+        color: Kit.text;
+        overflow: elide;
+    }
+    Path {
+        x: parent.width - 10px - 14px;
+        y: (parent.height - 14px) / 2;
+        width: 14px;
+        height: 14px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        // Up while its list is open (drawn so: no rotation on the software renderer).
+        commands: root.open ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6";
+        stroke: #ffffff99;
+        stroke-width: 2.2px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    function flip() {
+        if root.open {
+            KitPop.close();
+        } else {
+            if root.rich {
+                root.ticket = KitPop.open-rich(root.absolute-position.x, root.absolute-position.y, root.width, root.height, root.items, root.current);
+            } else {
+                root.ticket = KitPop.open-list(root.absolute-position.x, root.absolute-position.y, root.width, root.height, root.options, root.current);
+            }
+        }
+    }
+    ta := TouchArea {
+        clicked => {
+            root.flip();
+        }
+    }
+    // The open list has the arrows and Enter (KitKeys); closed, they open it.
+    KitFocus {
+        steps: true;
+        press => {
+            root.flip();
+        }
+        step(d) => {
+            root.flip();
+        }
+    }
+    // A pick in the list (overlay.slint): ours if it carries our ticket.
+    property <int> picks: KitPop.picks;
+    changed picks => {
+        if KitPop.picked-ticket == root.ticket {
+            root.picked(KitPop.picked-index);
+        }
+    }
+}
+
+// A segmented control: equal cells (the longest label's width), a pill that slides to the picked one
+// with a little spring. Where its labels don't fit whole, it's a select.
+export component KitSegmented inherits Rectangle {
+    in property <[string]> options;
+    in property <int> current;
+    // Options that can't be picked now (by index; missing: they can), dimmed.
+    in property <[bool]> off;
+    callback picked(int);
+    property <int> n: max(1, options.length);
+    // The longest label: a hidden column of them is as wide as it.
+    measure := VerticalLayout {
+        visible: false;
+        for o in root.options: Text {
+            text: o;
+            font-size: Kit.control;
+        }
+    }
+    property <length> cell: (root.width - 6px) / n;
+    min-width: n * 44px + 6px;
+    preferred-width: n * (measure.preferred-width + 28px) + 6px;
+    horizontal-stretch: 0;
+    height: 34px;
+    property <bool> fits: root.cell >= measure.preferred-width + 8px;
+    if !root.fits: KitSelect {
+        x: 0;
+        width: min(self.preferred-width, root.width);
+        options: root.options;
+        current: root.current;
+        picked(i) => {
+            if !root.off[i] {
+                root.picked(i);
+            }
+        }
+    }
+    if root.fits: Rectangle {
+        Rectangle {
+            border-radius: 9px;
+            background: Kit.sunken;
+            border-width: 1px;
+            border-color: #ffffff0f;
+        }
+        Rectangle {
+            x: 3px + max(0, root.current) * root.cell;
+            y: 3px;
+            width: root.cell;
+            height: root.height - 6px;
+            border-radius: 6px;
+            background: #ffffff26;
+            drop-shadow-blur: 3px;
+            drop-shadow-offset-y: 1px;
+            drop-shadow-color: #0000004d;
+            opacity: root.current >= 0 && root.current < root.options.length ? 1 : 0;
+            animate x { duration: Kit.ms(250ms); easing: cubic-bezier(0.3, 1.2, 0.5, 1); }
+            // inset 0 1px 0 rgb(255 255 255 / 0.08)
+            Rectangle {
+                x: 4px;
+                y: 0;
+                width: parent.width - 8px;
+                height: 1px;
+                background: #ffffff14;
+            }
+        }
+        for o[i] in root.options: ta := TouchArea {
+            x: 3px + i * root.cell;
+            y: 3px;
+            width: root.cell;
+            height: root.height - 6px;
+            enabled: !root.off[i];
+            clicked => {
+                root.picked(i);
+            }
+            Text {
+                x: 3px;
+                width: parent.width - 6px;
+                height: parent.height;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                text: o;
+                font-size: Kit.control;
+                color: Kit.text;
+                overflow: elide;
+                opacity: root.off[i] ? 0.3 : i == root.current || ta.has-hover ? 1 : 0.65;
+                animate opacity { duration: Kit.ms(150ms); easing: ease-out; }
+            }
+        }
+        // The arrows pick the option beside (past the ones that can't be picked).
+        KitFocus {
+            radius: 9px;
+            steps: true;
+            step(d) => {
+                let a = root.current + d;
+                let b = a >= 0 && a < root.options.length && root.off[a] ? a + d : a;
+                if b >= 0 && b < root.options.length && !root.off[b] {
+                    root.picked(b);
+                }
+            }
+        }
+    }
+}
+
+// A slider: a 168 px track filled with the accent up to a white thumb that grows under the
+// pointer and while dragged, and the value beside it (`value * factor`, rounded to `resolution`,
+// then `unit`). `moved` while dragging (on the step), `released` at the end.
+export component KitSlider inherits Rectangle {
+    in property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in property <float> factor: 1;
+    // What the value beside it is rounded to (0.5: "2.5 px").
+    in property <float> resolution: 1;
+    in property <string> unit;
+    // Shown instead of a 0 ("Never"), or of the minimum ("Auto").
+    in property <string> zero;
+    in property <string> least;
+    callback moved(float);
+    callback released(float);
+    property <float> drag;
+    property <float> shown: ta.pressed ? drag : value;
+    property <float> t: max(0, min(1, (shown - minimum) / max(0.000001, maximum - minimum)));
+    // Room for its longest value ("1500 ms"): the track stays put while dragging.
+    property <length> room: max(48px, longest.preferred-width + 12px);
+    min-width: 180px + root.room;
+    preferred-width: 180px + root.room;
+    horizontal-stretch: 0;
+    height: 22px;
+    longest := Text {
+        visible: false;
+        text: round(root.maximum * root.factor) + root.unit;
+        font-size: Kit.small;
+    }
+    pure function at(x: length) -> float {
+        root.minimum + round(max(0, min(1, x / track.width)) * (root.maximum - root.minimum) / root.step) * root.step
+    }
+    track := Rectangle {
+        x: 0;
+        y: (parent.height - 4px) / 2;
+        width: 168px;
+        height: 4px;
+        border-radius: 2px;
+        background: #ffffff24;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.t;
+            border-radius: 2px;
+            background: Kit.accent;
+        }
+    }
+    Rectangle {
+        property <length> k: ta.pressed ? 20px : ta.has-hover ? 18px : 16px;
+        x: track.width * root.t - self.k / 2;
+        y: (parent.height - self.k) / 2;
+        width: self.k;
+        height: self.k;
+        border-radius: self.k / 2;
+        background: #ffffff;
+        drop-shadow-blur: 4px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #00000066;
+        animate width, height { duration: Kit.ms(150ms); easing: ease-out; }
+    }
+    ta := TouchArea {
+        x: -8px;
+        width: track.width + 16px;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.drag = root.at(self.mouse-x - 8px);
+                root.moved(root.drag);
+            } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                root.released(root.drag);
+            }
+        }
+        moved => {
+            if self.pressed {
+                let v = root.at(self.mouse-x - 8px);
+                if v != root.drag {
+                    root.drag = v;
+                    root.moved(v);
+                }
+            }
+        }
+    }
+    KitFocus {
+        x: -10px;
+        width: track.width + 20px;
+        radius: 11px;
+        steps: true;
+        step(d) => {
+            let v = max(root.minimum, min(root.maximum, root.value + d * root.step));
+            if v != root.value {
+                root.moved(v);
+                root.released(v);
+            }
+        }
+    }
+    Rectangle {
+        x: track.width + 12px;
+        width: max(root.room, out.preferred-width + 12px);
+        height: 20px;
+        y: (parent.height - self.height) / 2;
+        border-radius: 6px;
+        background: Kit.fill;
+        out := Text {
+            width: parent.width;
+            height: parent.height;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            property <float> v: round(root.shown * root.factor / root.resolution) * root.resolution;
+            text: root.zero != "" && self.v == 0 ? root.zero : root.least != "" && root.shown <= root.minimum ? root.least : self.v + root.unit;
+            font-size: Kit.small;
+            color: Kit.text2;
+        }
+    }
+}
+
+// A text field: 220 px, sunken, the accent border and ring while typing in it. `value` is what
+// the host has (it shows unless the field is being typed in); `edited` with each change.
+export component KitTextField inherits Rectangle {
+    in property <string> value;
+    in property <string> placeholder;
+    // A search field (`type="search"`): a × to empty it while it has text.
+    in property <bool> clearable;
+    // A password field (`type="password"`): dots for what's typed.
+    in property <bool> password;
+    // An icon before the text (a search's magnifier: KitIcon's paths, 24 x 24).
+    in property <string> icon;
+    callback edited(string);
+    callback accepted(string);
+    // Its text, whatever has the focus (a search emptied once a result is picked).
+    public function set-text(t: string) {
+        input.text = t;
+    }
+    property <bool> clear: root.clearable && input.text != "";
+    property <length> left: root.icon != "" ? 32px : 10px;
+    forward-focus: input;
+    min-width: 80px;
+    preferred-width: 220px;
+    height: 30px;
+    Ring {
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        on: input.has-focus;
+        strength: 0.28;
+    }
+    ta := TouchArea {
+        clicked => {
+            input.focus();
+        }
+        Rectangle {
+            border-radius: 8px;
+            background: input.has-focus ? #00000047 : #00000033;
+            border-width: 1px;
+            border-color: input.has-focus ? Kit.accent : ta.has-hover ? #ffffff2e : Kit.stroke;
+            animate background, border-color { duration: Kit.ms(150ms); easing: ease-out; }
+        }
+        if root.icon != "": Path {
+            x: 10px;
+            y: (parent.height - 14px) / 2;
+            width: 14px;
+            height: 14px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: root.icon;
+            stroke: Kit.text3;
+            stroke-width: 1.8px * 14 / 24;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+        if input.text == "": Text {
+            x: root.left;
+            width: parent.width - root.left - 10px;
+            height: parent.height;
+            vertical-alignment: center;
+            text: root.placeholder;
+            font-size: Kit.control;
+            color: Kit.text3;
+            overflow: elide;
+        }
+        input := TextInput {
+            x: root.left;
+            width: parent.width - root.left - 10px - (root.clearable ? 18px : 0px);
+            height: parent.height;
+            vertical-alignment: center;
+            input-type: root.password ? InputType.password : InputType.text;
+            font-size: Kit.control;
+            color: Kit.text;
+            selection-background-color: Kit.accent.with-alpha(0.5);
+            selection-foreground-color: Kit.text;
+            edited => {
+                root.edited(self.text);
+            }
+            accepted => {
+                root.accepted(self.text);
+            }
+        }
+        if root.clear: x-ta := TouchArea {
+            x: parent.width - 26px;
+            y: (parent.height - 20px) / 2;
+            width: 20px;
+            height: 20px;
+            clicked => {
+                input.text = "";
+                root.edited("");
+                input.focus();
+            }
+            Rectangle {
+                border-radius: 4px;
+                background: x-ta.has-hover ? Kit.fill-hover : transparent;
+            }
+            Path {
+                x: 5px;
+                y: 5px;
+                width: 10px;
+                height: 10px;
+                viewbox-width: 10;
+                viewbox-height: 10;
+                commands: "M1 1L9 9M9 1L1 9";
+                stroke: x-ta.has-hover ? Kit.text : Kit.text2;
+                stroke-width: 1.4px;
+                stroke-line-cap: round;
+            }
+        }
+    }
+    init => {
+        input.text = root.value;
+    }
+    changed value => {
+        if root.value != input.text && !input.has-focus {
+            input.text = root.value;
+        }
+    }
+}
+
+// A colour picker's swatch: the colour, a soft ring under the pointer, the accent's while its
+// picker is open. The picker floats in the window's KitOverlay; `edited` with each change there.
+export component KitSwatch inherits Rectangle {
+    in property <color> value;
+    callback edited(color);
+    property <int> ticket: -1;
+    property <bool> open: KitPop.kind == KitPopKind.color && KitPop.ticket == ticket;
+    width: 40px;
+    height: 28px;
+    Ring {
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        on: root.open;
+        strength: 0.4;
+    }
+    Rectangle {
+        x: -2px;
+        y: -2px;
+        width: parent.width + 4px;
+        height: parent.height + 4px;
+        border-radius: 10px;
+        border-width: 2px;
+        border-color: ta.has-hover && !root.open ? #ffffff26 : transparent;
+        animate border-color { duration: Kit.ms(150ms); easing: ease-out; }
+    }
+    Rectangle {
+        border-radius: 8px;
+        background: root.value;
+        border-width: 1px;
+        border-color: #ffffff33;
+    }
+    function flip() {
+        if root.open {
+            KitPop.close();
+        } else {
+            root.ticket = KitPop.open-color(root.absolute-position.x, root.absolute-position.y, root.width, root.height, root.value);
+        }
+    }
+    ta := TouchArea {
+        clicked => {
+            root.flip();
+        }
+    }
+    KitFocus {
+        press => {
+            root.flip();
+        }
+    }
+    property <int> colors: KitPop.colors;
+    changed colors => {
+        if KitPop.color-ticket == root.ticket && root.ticket >= 0 {
+            root.edited(KitPop.color);
+        }
+    }
+}
+
+// One of KitDots' colours: 24 px, a faint rim, growing a little under the pointer; picked, a
+// white ring 2 px out.
+component Dot inherits Rectangle {
+    in property <brush> fill;
+    in property <bool> on;
+    callback clicked();
+    width: 24px;
+    height: 24px;
+    if root.on: Rectangle {
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: parent.height + 8px;
+        border-radius: self.width / 2;
+        border-width: 2px;
+        border-color: white;
+    }
+    // A little bigger under the pointer, from its centre.
+    Rectangle {
+        property <length> grow: ta.has-hover ? 3px : 0px;
+        animate grow { duration: Kit.ms(150ms); easing: ease-out; }
+        x: -self.grow / 2;
+        y: -self.grow / 2;
+        width: parent.width + self.grow;
+        height: parent.height + self.grow;
+        border-radius: self.width / 2;
+        background: root.fill;
+        border-width: 1px;
+        border-color: #ffffff33;
+    }
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+    KitFocus {
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: parent.height + 8px;
+        radius: self.width / 2;
+        press => {
+            root.clicked();
+        }
+    }
+}
+
+// A row of round colours to pick (Appearance's accents): the picked one (`current`, by index)
+// ringed, then a rainbow one that opens the colour picker on `value` (ringed while the colour is
+// none of them: `current` -1). `picked` one of them, `edited` the picker's.
+export component KitDots inherits HorizontalLayout {
+    in property <[color]> colors;
+    in property <int> current;
+    in property <color> value;
+    callback picked(int);
+    callback edited(color);
+    property <int> ticket: -1;
+    spacing: 8px;
+    for c[i] in root.colors: Dot {
+        fill: c;
+        on: i == root.current;
+        clicked => {
+            root.picked(i);
+        }
+    }
+    other := Dot {
+        fill: @linear-gradient(135deg, #ff4444 0%, #ffdd44 20%, #44ff66 40%, #44ddff 60%, #4466ff 80%, #ff44dd 100%);
+        on: root.current < 0;
+        clicked => {
+            if KitPop.kind == KitPopKind.color && KitPop.ticket == root.ticket {
+                KitPop.close();
+            } else {
+                root.ticket = KitPop.open-color(self.absolute-position.x, self.absolute-position.y, self.width, self.height, root.value);
+            }
+        }
+    }
+    property <int> colors-seen: KitPop.colors;
+    changed colors-seen => {
+        if KitPop.color-ticket == root.ticket && root.ticket >= 0 {
+            root.edited(KitPop.color);
+        }
+    }
+}
+
+// An icon button as KitMoveButtons' arrows (and a list's "Remove" beside them): 28 px, a 24×24
+// stroked path in the text's colour, a soft fill under the pointer; faded and inert when disabled.
+export component KitIconButton inherits Rectangle {
+    in property <string> commands;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    background: ta.has-hover && root.enabled ? #ffffff14 : transparent;
+    animate background { duration: Kit.ms(150ms); easing: ease-out; }
+    opacity: root.enabled ? 1 : 0.35;
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+    KitFocus {
+        enabled: root.enabled;
+        radius: 7px;
+        press => {
+            root.clicked();
+        }
+    }
+    Path {
+        x: (parent.width - 15px) / 2;
+        y: (parent.height - 15px) / 2;
+        width: 15px;
+        height: 15px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.commands;
+        stroke: ta.has-hover && root.enabled ? Kit.text : Kit.text2;
+        animate stroke { duration: Kit.ms(150ms); easing: ease-out; }
+        stroke-width: 2px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+}
+
+// Up / down arrows that reorder an item in a list (its first can't go up, its
+// last can't go down).
+export component KitMoveButtons inherits HorizontalLayout {
+    in property <bool> first;
+    in property <bool> last;
+    callback up();
+    callback down();
+    spacing: 4px;
+    alignment: start;
+    KitIconButton {
+        commands: "M6 15l6-6 6 6";
+        enabled: !root.first;
+        clicked => {
+            root.up();
+        }
+    }
+    KitIconButton {
+        commands: "M6 9l6 6 6-6";
+        enabled: !root.last;
+        clicked => {
+            root.down();
+        }
+    }
+}
+
+// Settings' small text button ("+ Add provider", a key's "Save"): 28 px, a soft
+// fill with a hairline border, the accent's text; faded and inert when disabled.
+export component KitTextButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+    min-width: max(28px, label.preferred-width + 18px);
+    preferred-width: self.min-width;
+    horizontal-stretch: 0;
+    height: 28px;
+    border-radius: 7px;
+    background: Kit.fill;
+    border-width: 1px;
+    border-color: Kit.stroke;
+    opacity: root.enabled ? 1 : 0.35;
+    animate opacity { duration: Kit.ms(150ms); easing: ease-out; }
+    label := Text {
+        x: 9px;
+        width: parent.width - 18px;
+        height: parent.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: Kit.control;
+        color: Kit.accent;
+        overflow: elide;
+    }
+    TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+    KitFocus {
+        enabled: root.enabled;
+        radius: 7px;
+        press => {
+            root.clicked();
+        }
+    }
+}
+
+// A secret the host keeps where it can't be read back (Windows' Credential
+// Manager): write-only. Saved: says so, and `remove`; else a password field and `save` (Enter
+// too) with what's typed. Goes in a `wide` KitRow (the row gives the label and the hint).
+export component KitSecretField inherits HorizontalLayout {
+    in property <bool> saved;
+    in property <string> placeholder;
+    in property <string> saved-label;
+    in property <string> remove-label;
+    in property <string> save-label;
+    callback save(string);
+    callback remove();
+    property <string> draft;
+    spacing: 6px;
+    // The field takes the room; saved, it says so at the right.
+    alignment: root.saved ? LayoutAlignment.end : LayoutAlignment.stretch;
+    if root.saved: Text {
+        vertical-alignment: center;
+        text: root.saved-label;
+        font-size: Kit.control;
+        color: #5fd28a;
+    }
+    if root.saved: KitTextButton {
+        text: root.remove-label;
+        clicked => {
+            root.remove();
+        }
+    }
+    if !root.saved: KitTextField {
+        horizontal-stretch: 1;
+        password: true;
+        placeholder: root.placeholder;
+        edited(t) => {
+            root.draft = t;
+        }
+        accepted(t) => {
+            if t != "" {
+                root.save(t);
+                root.draft = "";
+            }
+        }
+    }
+    if !root.saved: KitTextButton {
+        text: root.save-label;
+        enabled: root.draft != "";
+        clicked => {
+            root.save(root.draft);
+            root.draft = "";
+        }
+    }
+}
+
+// A 24 x 24 stroked icon (SVG path commands) at `size`, in `color`, round ends.
+export component KitIcon inherits Path {
+    in property <length> size: 16px;
+    in property <color> color: Kit.text2;
+    width: size;
+    height: size;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: color;
+    stroke-width: 1.8px * size / 24px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+}
+
+// A view's way back to its page (a widget's or a tray icon's editor: a ghost KitButton with
+// the chevron pointing back), as the ghost button looks.
+export component KitBack inherits Rectangle {
+    in property <string> text: Kit.t("Back", "Volver");
+    callback clicked();
+    width: row.preferred-width;
+    height: 30px;
+    border-radius: 8px;
+    background: ta.has-hover ? #ffffff14 : transparent;
+    animate background { duration: Kit.ms(150ms); easing: ease-out; }
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+    KitFocus {
+        press => {
+            root.clicked();
+        }
+    }
+    row := HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 14px;
+        spacing: 6px;
+        Path {
+            y: (parent.height - 14px) / 2;
+            width: 14px;
+            height: 14px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M15 6l-6 6 6 6";
+            stroke: Kit.text;
+            stroke-width: 2.2px * 14 / 24;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+        Text {
+            vertical-alignment: center;
+            text: root.text;
+            font-size: Kit.control;
+            font-weight: 600;
+            color: Kit.text;
+        }
+    }
+}
+
+// A group's last line: a button that lists `items` to add one (a list of its own things, not of
+// everything it could have).
+export component KitAdd inherits Rectangle {
+    in property <string> text;
+    in property <[KitItem]> items;
+    callback picked(int);
+    property <int> ticket: -1;
+    height: 49px;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Kit.line;
+    }
+    KitTextButton {
+        x: 16px;
+        y: 11px;
+        width: self.preferred-width;
+        text: "＋ " + root.text;
+        clicked => {
+            root.ticket = KitPop.open-rich(self.absolute-position.x, self.absolute-position.y, self.width, self.height, root.items, -1);
+        }
+    }
+    property <int> picks: KitPop.picks;
+    changed picks => {
+        if KitPop.picked-ticket == root.ticket {
+            root.picked(KitPop.picked-index);
+        }
+    }
+}

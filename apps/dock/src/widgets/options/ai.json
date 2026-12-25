@@ -1,0 +1,29 @@
+{
+  "sources": { "type": "list", "default": ["claude_cli", "codex_local"], "of": "string" },
+  "format": { "type": "enum", "default": "rings", "values": ["rings", "bars", "compact", "minimal", "line"] },
+  "hide": { "type": "list", "default": [], "of": "string" },
+  "emphasis": { "type": "enum", "default": "used", "values": ["used", "remaining"] },
+  "flip": { "type": "list", "default": [], "of": "string" },
+  "showLogo": { "type": "bool", "default": true },
+  "showNames": { "type": "bool", "default": true },
+  "showPct": { "type": "bool", "default": true },
+  "showReset": { "type": "bool", "default": true },
+  "resetStyle": { "type": "enum", "default": "relative", "values": ["relative", "absolute"] },
+  "meters": { "type": "enum", "default": "all", "values": ["all", "main", "first", "second"] },
+  "color": { "type": "enum", "default": "threshold", "values": ["threshold", "accent", "provider"] },
+  "warnAt": { "type": "number", "default": 60, "min": 0, "max": 100, "step": 5, "unit": "%" },
+  "critAt": { "type": "number", "default": 85, "min": 0, "max": 100, "step": 5, "unit": "%" },
+  "hover": {
+    "type": "object",
+    "fields": {
+      "hide": { "type": "list", "default": [], "of": "string" },
+      "style": { "type": "enum", "default": "bars", "values": ["bars", "rings"] },
+      "emphasis": { "type": "enum", "default": "remaining", "values": ["used", "remaining"] },
+      "meters": { "type": "enum", "default": "all", "values": ["all", "main", "first", "second"] },
+      "resetStyle": { "type": "enum", "default": "relative", "values": ["relative", "absolute"] },
+      "color": { "type": "enum", "default": "threshold", "values": ["threshold", "accent", "provider"] },
+      "account": { "type": "bool", "default": true },
+      "width": { "type": "number", "default": 320, "min": 240, "max": 420, "step": 10, "unit": "px" }
+    }
+  }
+}

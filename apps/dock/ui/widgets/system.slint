@@ -1,0 +1,476 @@
+// The system widget. Rust (widgets/system.rs) computes every
+// position, text and spark path once per sample; this only draws. Colour codes: 0 accent, 1 amber,
+// 2 red, 3 green, 4 none, >= 8 a custom colour (8 + rgb / 2).
+//   card: n[1] item count, n[2] ring px, n[3] font px, n[4] 1 = no sample yet, n[5] 1 = one line (labels beside), n[7] bars bar w,
+//         n[8] graph spark h, n[9] graph caption px;
+//         item i at n[10 + 9i] = [value 0-100, colour, x, w, a, b, format, top, block h],
+//         s[4i] = [label ("" = none), value text, spark line, spark fill]
+//           format: 0 rings, 1 bars, 2 text, 3 graph, 4 per processor; top: y inside the
+//           block, block h: height of the block it sits in (the item column or the item itself),
+//           centred in the bar
+//           a/b: rings inner font px / one line: the value's w beside it, s[4i + 2] (0: it's inside); bars label w / value col w; text label w / -;
+//           graph spark w / y of the newest point (< 0: none); columns: their w / -
+//           (columns: s = [label, -, values path, columns path], ring px tall)
+//   pop:  n[0] tile style (0 bar, 1 graph, 2 numbers), n[1] cols, n[2] tile w, n[3] tile h, n[4] tile count,
+//         n[5] spark w, n[6] bottom line count;
+//         tile i at n[8 + 5i] = [bar 0-100, colour, note colour, spark dot y, 1 = per-processor columns],
+//         s[2 + 6i] = [label, note, value, unit, spark line, spark fill] (columns: values path, columns path)
+//         bottom line j at s[2 + 6 * tile count + 2j] = [left text, right text] ("Loading…" is one such line)
+import { WData } from "card.slint";
+import { Ring } from "ring.slint";
+import { Fl } from "../fluent.slint";
+
+global Pal {
+    pure public function col(c: float, accent: color) -> color {
+        if (c < 0.5) {
+            return accent;
+        }
+        if (c < 1.5) {
+            return #f5b301;
+        }
+        if (c < 2.5) {
+            return #ff5a5f;
+        }
+        if (c < 3.5) {
+            return #4cd277;
+        }
+        if (c < 7.5) {
+            return transparent;
+        }
+        let v = Math.round((c - 8) * 2);
+        return Colors.rgb(Math.floor(v / 65536), Math.floor(Math.mod(v, 65536) / 256), Math.mod(v, 256));
+    }
+    // Text next to a number: no colour code means the plain text colour.
+    pure public function note(c: float, plain: color) -> color {
+        if (c > 3.5 && c < 7.5) {
+            return plain;
+        }
+        return col(c, plain);
+    }
+}
+
+// Thin horizontal meter that tweens to its value.
+component BarW inherits Rectangle {
+    in property <float> value;
+    in property <color> tint;
+    in property <color> track;
+    in property <length> h: 4px;
+    height: h;
+    border-radius: h / 2;
+    background: track;
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: root.width * Math.max(0, Math.min(100, root.value)) / 100;
+        height: parent.height;
+        border-radius: root.h / 2;
+        background: root.tint;
+        animate width { duration: 700ms; easing: cubic-bezier(0.2, 0.8, 0.3, 1); }
+        animate background { duration: 400ms; }
+    }
+}
+
+// Area chart: the paths are in px of this box.
+component SparkW inherits Rectangle {
+    in property <string> line;
+    in property <string> fill;
+    in property <color> tint;
+    in property <length> dot-y; // < 0: none
+    if fill != "": Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: parent.width / 1px;
+        viewbox-height: parent.height / 1px;
+        commands: root.fill;
+        fill: @linear-gradient(180deg, root.tint.with-alpha(0.45) 0%, root.tint.with-alpha(0) 100%);
+    }
+    if line != "": Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: parent.width / 1px;
+        viewbox-height: parent.height / 1px;
+        commands: root.line;
+        stroke: root.tint;
+        stroke-width: 1.5px;
+        fill: transparent;
+    }
+    if dot-y >= 0: Rectangle {
+        x: root.width - 2px;
+        y: root.dot-y - 2px;
+        width: 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: root.tint;
+    }
+}
+
+// A label under what it names, or beside it on one line.
+component Named inherits Text {
+    in property <bool> line;
+    in property <length> fs;
+    in property <length> lf;
+    font-size: line ? fs : lf;
+    letter-spacing: line ? 0px : lf * 0.04;
+    opacity: 0.6;
+    horizontal-alignment: line ? left : center;
+    vertical-alignment: line ? center : top;
+}
+
+export component SystemView inherits Rectangle {
+    in property <WData> d;
+    in property <color> fg;
+    in property <color> accent;
+    in property <length> icon;
+    in property <bool> top;
+    in property <bool> hot;
+    in property <bool> button; // hoverStyle button: Windows 7 button-style hover; draw it if it fits your card
+    property <length> fs: d.n[3] * 1px;
+    property <bool> line: d.n[5] > 0.5;
+    opacity: d.n[4] > 0.5 ? 0.5 : 1;
+    animate opacity { duration: 300ms; }
+    for i in d.n[1]: Rectangle {
+        property <int> o: 10 + i * 9;
+        property <int> fmt: Math.round(d.n[o + 6]);
+        property <length> x0: d.n[o + 2] * 1px;
+        property <length> iw: d.n[o + 3] * 1px;
+        property <length> y0: (root.height - d.n[o + 8] * 1px) / 2 + d.n[o + 7] * 1px;
+        property <color> c: Pal.col(d.n[o + 1], accent);
+        x: 0;
+        // Rings: the ring over its label, centred in the cell.
+        if fmt == 0: Rectangle {
+            Ring {
+                x: x0 + (line ? 0px : (iw - self.width) / 2);
+                y: y0;
+                size: d.n[2] * 1px;
+                value: d.n[o];
+                tint: c;
+                track: fg.with-alpha(0.22);
+            }
+            if d.n[o + 4] > 0: Text {
+                x: x0 + (line ? 0px : (iw - d.n[2] * 1px) / 2);
+                y: y0;
+                width: d.n[2] * 1px;
+                height: d.n[2] * 1px;
+                text: d.s[4 * i + 1];
+                font-size: d.n[o + 4] * 1px;
+                font-weight: 600;
+                color: fg;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Named {
+                x: x0 + (line ? d.n[2] * 1px + 5px : 0px);
+                y: line ? y0 : y0 + d.n[2] * 1px + 1px;
+                width: line ? self.preferred-width : iw;
+                height: line ? d.n[2] * 1px : self.preferred-height;
+                text: d.s[4 * i];
+                line: root.line;
+                fs: root.fs;
+                lf: root.d.n[6] * 1px;
+                color: fg;
+            }
+            if d.n[o + 5] > 0: Text {
+                x: x0 + iw - self.width;
+                y: y0;
+                width: d.n[o + 5] * 1px;
+                height: d.n[2] * 1px;
+                text: d.s[4 * i + 2];
+                font-size: fs;
+                font-weight: 600;
+                color: fg;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+        // Bars: label, meter, value, up to three rows per column.
+        if fmt == 1: Rectangle {
+            property <length> rh: fs * 1.15;
+            property <length> lw: d.n[o + 4] * 1px;
+            Text {
+                x: x0;
+                y: y0;
+                width: lw;
+                height: rh;
+                text: d.s[4 * i];
+                font-size: fs;
+                color: fg;
+                opacity: 0.7;
+                vertical-alignment: center;
+            }
+            BarW {
+                x: x0 + lw + (lw > 0px ? 6px : 0px);
+                y: y0 + (rh - self.height) / 2;
+                width: d.n[7] * 1px;
+                value: d.n[o];
+                tint: c;
+                track: fg.with-alpha(0.16);
+            }
+            Text {
+                x: x0 + iw - d.n[o + 5] * 1px;
+                y: y0;
+                width: d.n[o + 5] * 1px;
+                height: rh;
+                text: d.s[4 * i + 1];
+                font-size: fs;
+                font-weight: 600;
+                color: fg;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+        // Text: "CPU 12%", up to three rows per column.
+        if fmt == 2: Rectangle {
+            property <length> lw: d.n[o + 4] * 1px;
+            Text {
+                x: x0;
+                y: y0;
+                height: fs * 1.15;
+                text: d.s[4 * i];
+                font-size: fs;
+                color: fg;
+                opacity: 0.6;
+                vertical-alignment: center;
+            }
+            Text {
+                x: x0 + lw + (lw > 0px ? fs * 0.28 : 0px);
+                y: y0;
+                height: fs * 1.15;
+                text: d.s[4 * i + 1];
+                font-size: fs;
+                font-weight: 600;
+                color: fg;
+                vertical-alignment: center;
+            }
+        }
+        // Per processor: a small ring, bar, dot or column each (the paths are in px of their box), the label under them.
+        if fmt == 4: Rectangle {
+            property <length> cw: d.n[o + 4] * 1px;
+            Rectangle {
+                x: x0 + (line ? 0px : (iw - cw) / 2);
+                y: y0;
+                width: cw;
+                height: d.n[2] * 1px;
+                Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-width: parent.width / 1px;
+                    viewbox-height: parent.height / 1px;
+                    commands: d.s[4 * i + 3];
+                    fill: fg.with-alpha(0.22);
+                }
+                if d.s[4 * i + 2] != "": Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-width: parent.width / 1px;
+                    viewbox-height: parent.height / 1px;
+                    commands: d.s[4 * i + 2];
+                    fill: c;
+                }
+            }
+            Named {
+                x: x0 + (line ? cw + 5px : 0px);
+                y: line ? y0 : y0 + d.n[2] * 1px + 1px;
+                width: line ? self.preferred-width : iw;
+                height: line ? d.n[2] * 1px : self.preferred-height;
+                text: d.s[4 * i];
+                line: root.line;
+                fs: root.fs;
+                lf: root.d.n[6] * 1px;
+                color: fg;
+            }
+        }
+        // Graph: caption (label left, value right) over the sparkline.
+        if fmt == 3: Rectangle {
+            property <length> cf: d.n[9] * 1px;
+            Text {
+                x: x0;
+                y: line ? (root.height - self.height) / 2 : y0;
+                height: cf * 1.15;
+                text: d.s[4 * i];
+                font-size: cf;
+                color: fg;
+                opacity: 0.6;
+                vertical-alignment: center;
+            }
+            Text {
+                x: x0 + iw - self.preferred-width - (line ? d.n[o + 4] * 1px + 5px : 0px);
+                y: line ? (root.height - self.height) / 2 : y0;
+                height: cf * 1.15;
+                text: d.s[4 * i + 1];
+                font-size: cf;
+                font-weight: 600;
+                color: fg;
+                vertical-alignment: center;
+            }
+            SparkW {
+                x: x0 + (line ? iw - self.width : 0px);
+                y: line ? (root.height - self.height) / 2 : y0 + cf * 1.15 + 1px;
+                width: d.n[o + 4] * 1px;
+                height: d.n[8] * 1px;
+                line: d.s[4 * i + 2];
+                fill: d.s[4 * i + 3];
+                tint: c;
+                dot-y: d.n[o + 5] * 1px;
+            }
+        }
+    }
+}
+
+// The panel's meter, as Windows 11's progress bar: a 1 px track line, the value a 3 px rounded bar
+// over it.
+component PopMeter inherits Rectangle {
+    in property <float> value;
+    in property <color> tint;
+    height: 3px;
+    Rectangle {
+        x: 0;
+        y: 1px;
+        width: root.width;
+        height: 1px;
+        background: Fl.track;
+    }
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width * Math.max(0, Math.min(100, root.value)) / 100;
+        height: 3px;
+        border-radius: 1.5px;
+        background: root.tint;
+        animate width { duration: 700ms; easing: cubic-bezier(0.2, 0.8, 0.3, 1); }
+        animate background { duration: 400ms; }
+    }
+}
+
+// The panel: Windows 11's flyout look (fluent.slint), a card per metric as Task Manager's.
+export component SystemPop inherits Rectangle {
+    in property <WData> d;
+    in property <color> accent;
+    callback action(string, float);
+    property <int> style: Math.round(d.n[0]);
+    property <bool> graph: style == 1;
+    property <bool> bar: style == 0;
+    property <int> cols: d.n[1];
+    property <length> tw: d.n[2] * 1px;
+    property <length> th: d.n[3] * 1px;
+    property <int> count: d.n[4];
+    property <length> grid-h: count == 0 ? 0px : (Math.floor((count - 1) / cols) + 1) * th + Math.floor((count - 1) / cols) * 6px;
+    for i in count: Rectangle {
+        property <int> o: 8 + i * 5;
+        property <int> so: 2 + i * 6;
+        property <color> c: Pal.col(d.n[o + 1], accent);
+        property <bool> per-core: d.n[o + 4] > 0.5;
+        x: Math.mod(i, cols) * (tw + 6px);
+        y: Math.floor(i / cols) * (th + 6px);
+        width: tw;
+        height: th;
+        border-radius: Fl.radius;
+        background: Fl.fill;
+        border-width: 1px;
+        border-color: Fl.stroke;
+        clip: true;
+        lbl := Text {
+            x: 8px;
+            y: 6px;
+            height: 12px;
+            text: d.s[so];
+            font-size: 9.5px;
+            font-weight: 600;
+            letter-spacing: 0.6px;
+            color: Fl.text3;
+            vertical-alignment: center;
+        }
+        if d.s[so + 1] != "": Text {
+            x: 8px + lbl.preferred-width + 4px;
+            y: 6px;
+            width: max(0px, tw - 16px - lbl.preferred-width - 4px);
+            height: 12px;
+            text: d.s[so + 1];
+            font-size: 9.5px;
+            color: Pal.note(d.n[o + 2], Fl.text);
+            opacity: 0.85;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        val := Text {
+            x: 8px;
+            y: 21px;
+            height: graph ? 21px : 18px;
+            text: d.s[so + 2];
+            font-size: graph ? 20px : 17px;
+            font-weight: 650;
+            color: Fl.text;
+            vertical-alignment: center;
+        }
+        Text {
+            x: 8px + val.preferred-width + 1px;
+            y: 21px;
+            height: graph ? 21px : 18px;
+            text: d.s[so + 3];
+            font-size: 10.5px;
+            color: Fl.text3;
+            vertical-alignment: center;
+        }
+        if bar && !per-core: PopMeter {
+            x: 8px;
+            y: th - 7px - 3px - 2px;
+            width: tw - 18px;
+            value: d.n[o];
+            tint: c;
+        }
+        if graph && !per-core: SparkW {
+            x: 0;
+            y: 44px;
+            width: d.n[5] * 1px;
+            height: th - 45px;
+            line: d.s[so + 4];
+            fill: d.s[so + 5];
+            tint: c;
+            dot-y: d.n[o + 3] * 1px;
+        }
+        // Per processor: a column each where the graph or the bar goes.
+        if per-core: Rectangle {
+            x: 8px;
+            y: graph ? 44px : th - 7px - 6px;
+            width: tw - 16px;
+            height: graph ? th - 45px : 6px;
+            Path {
+                width: parent.width;
+                height: parent.height;
+                viewbox-width: parent.width / 1px;
+                viewbox-height: parent.height / 1px;
+                commands: d.s[so + 5];
+                fill: Fl.fill-hover;
+            }
+            if d.s[so + 4] != "": Path {
+                width: parent.width;
+                height: parent.height;
+                viewbox-width: parent.width / 1px;
+                viewbox-height: parent.height / 1px;
+                commands: d.s[so + 4];
+                fill: c;
+            }
+        }
+    }
+    // Bottom lines: left text, right text (or "Loading…").
+    for j in d.n[6]: Rectangle {
+        y: grid-h + (count > 0 ? 8px : 0px) + j * 16px;
+        height: 13px;
+        Text {
+            x: 0;
+            width: root.width - up.preferred-width - 10px;
+            text: d.s[2 + 6 * count + 2 * j];
+            font-size: 10.5px;
+            color: Fl.text3;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        up := Text {
+            x: root.width - self.preferred-width;
+            text: d.s[2 + 6 * count + 2 * j + 1];
+            font-size: 10.5px;
+            color: Fl.text3;
+            vertical-alignment: center;
+        }
+    }
+}

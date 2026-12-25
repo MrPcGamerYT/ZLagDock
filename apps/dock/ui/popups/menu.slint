@@ -1,0 +1,253 @@
+// The context menu's window. Rust (popups/menu/window.rs) lays everything
+// out in logical px and does the hit tests; this only draws.
+import { StartGlyph } from "../apps/start.slint";
+import { Panel } from "../panel.slint";
+
+// One entry. kind: 0 row, 1 separator, 2 header.
+export struct MenuRow {
+    kind: int,
+    y: length, // inside its box
+    h: length,
+    label: string,
+    sub: string, // header: the second line
+    icon: string, // SVG path commands, 24x24 viewBox ("" none)
+    img: image, // header: the app's icon, 1:1
+    logo: bool, // header: the ZLagDock logo
+    check: int, // -1: no switch, 0 off, 1 on
+    danger: bool,
+    tone: int, // the icon's colour (window.rs `tone`): 0 the text's, 1 accent, 2 amber, 3 green, 4 red, 5 purple
+    more: bool, // has a submenu
+}
+
+export struct MenuColors {
+    bg: color,
+    border: color,
+    fg: color,
+    dim: color,
+    hover: color,
+    line: color,
+    accent: color,
+}
+
+export component Icon inherits Path {
+    in property <string> d;
+    in property <color> tint;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    commands: d;
+    stroke: tint;
+    stroke-width: self.width * 1.8 / 24;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+}
+
+component Box inherits Rectangle {
+    in property <[MenuRow]> rows;
+    in property <MenuColors> c;
+    in property <int> lit: -1; // highlighted row
+    // Panel.flat (Windows 8.1): square, a small hard shadow to the right and below.
+    border-radius: Panel.flat ? 0px : min(12px, Panel.radius);
+    background: c.bg;
+    border-width: 1px;
+    border-color: c.border;
+    drop-shadow-blur: Panel.flat ? 4px : 12px;
+    drop-shadow-offset-x: Panel.flat ? 2px : 0px;
+    drop-shadow-offset-y: Panel.flat ? 2px : 4px;
+    drop-shadow-color: #00000060;
+    for r[i] in rows: Rectangle {
+        property <bool> hot: i == lit;
+        property <color> row-ink: r.danger ? (c.bg.red > 128 ? #b4232a : #ff8989) : c.fg;
+        x: Panel.flat ? 3px : 6px; // (window.rs `edge`)
+        y: r.y;
+        width: parent.width - (Panel.flat ? 6px : 12px);
+        height: r.h;
+        if r.kind == 1: Rectangle {
+            x: Panel.flat ? 0px : 6px;
+            y: Panel.flat ? 3px : 4px; // flat: a 7 px block, its line in the middle
+            width: parent.width - (Panel.flat ? 0px : 12px);
+            height: 1px;
+            background: c.line;
+        }
+        if r.kind == 2: Rectangle {
+            if r.logo: StartGlyph {
+                x: 8px;
+                y: 9px;
+                width: 26px;
+                height: 26px;
+                icon: "ZLagDock";
+            }
+            if r.img.width > 0: Image {
+                x: 8px;
+                y: 9px;
+                width: 26px;
+                height: 26px;
+                source: r.img;
+            }
+            if r.icon != "": Icon {
+                x: 8px;
+                y: 9px;
+                width: 26px;
+                height: 26px;
+                d: r.icon;
+                tint: c.fg;
+            }
+            Text {
+                x: 44px;
+                y: r.sub == "" ? 0px : 6px;
+                height: r.sub == "" ? parent.height : 17px;
+                width: parent.width - 52px;
+                vertical-alignment: center;
+                text: r.label;
+                color: c.fg;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            if r.sub != "": Text {
+                x: 44px;
+                y: 23px;
+                height: 15px;
+                width: parent.width - 52px;
+                vertical-alignment: center;
+                text: r.sub;
+                color: c.dim;
+                font-size: 11.5px;
+                overflow: elide;
+            }
+        }
+        if r.kind == 0: Rectangle {
+            // Flat (Windows 8.1): the row under the pointer a square #d1e2f2 with a #78aee5 border.
+            border-radius: Panel.flat ? 0px : 7px;
+            border-width: Panel.flat && hot ? 1px : 0px;
+            border-color: #78aee5;
+            background: !hot ? transparent : r.danger ? #ff5a5f24 : c.hover;
+            if r.icon != "": Icon {
+                x: Panel.flat ? 7px : 8.5px;
+                y: Panel.flat ? 3px : 7.5px;
+                width: Panel.flat ? 16px : 17px;
+                height: Panel.flat ? 16px : 17px;
+                d: r.icon;
+                property <bool> light: c.bg.red > 128;
+                tint: r.danger || r.tone == 0 ? row-ink
+                    : r.tone == 1 ? c.accent
+                    : r.tone == 2 ? (light ? #b7791f : #f5c242)
+                    : r.tone == 3 ? (light ? #15803d : #4ade80)
+                    : r.tone == 4 ? (light ? #c2410c : #ff8f70)
+                    : (light ? #7e22ce : #c4a1ff);
+            }
+            Text {
+                x: Panel.flat ? 32px : 36px;
+                height: 100%;
+                width: parent.width - 46px - (r.check >= 0 ? 36px : 0px) - (r.more ? 24px : 0px);
+                vertical-alignment: center;
+                text: r.label;
+                color: row-ink;
+                font-size: Panel.flat ? 12px : 13px;
+                overflow: elide;
+            }
+            if r.check >= 0: Rectangle {
+                x: parent.width - self.width - 10px;
+                y: (parent.height - self.height) / 2;
+                width: 30px;
+                height: 16px;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: c.fg.with-alpha(r.check == 1 ? 0.12 : 0.45);
+                background: r.check == 1 ? c.accent : c.line;
+                animate background { duration: 180ms; easing: ease-out; }
+                Rectangle {
+                    x: r.check == 1 ? 17px : 3px;
+                    y: 3px;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: r.check == 1 ? Panel.on-accent : c.fg.with-alpha(0.78);
+                    animate x { duration: 180ms; easing: ease-out; }
+                    animate background { duration: 180ms; easing: ease-out; }
+                }
+            }
+            if r.more: Icon {
+                x: parent.width - 24px;
+                y: Panel.flat ? 4px : 9px;
+                width: 14px;
+                height: 14px;
+                d: "M9 5l7 7-7 7";
+                tint: c.fg.with-alpha(0.5);
+            }
+        }
+    }
+}
+
+export component MenuUi inherits Window {
+    default-font-family: "Segoe UI Variable Text"; // Windows 11's own
+    background: transparent;
+    in property <MenuColors> colors;
+    in property <[MenuRow]> rows;
+    in property <length> root-x;
+    in property <length> root-y;
+    in property <length> root-w;
+    in property <length> root-h;
+    in property <int> lit: -1;
+    in property <[MenuRow]> sub-rows; // empty: no submenu on screen
+    in property <length> sub-x;
+    in property <length> sub-y;
+    in property <length> sub-w;
+    in property <length> sub-h;
+    in property <int> sub-lit: -1;
+    in property <string> page;
+    in property <length> pager-h;
+    in property <bool> has-prev;
+    in property <bool> has-next;
+    in property <bool> shown; // false on the first frame, then true: fades in
+
+    Rectangle {
+        opacity: shown ? 1 : 0;
+        animate opacity { duration: 100ms; easing: ease-out; }
+        Box {
+            x: root-x;
+            y: root-y;
+            width: root-w;
+            height: root-h;
+            rows: root.rows;
+            c: colors;
+            lit: root.lit;
+        }
+        if sub-rows.length > 0: Box {
+            x: sub-x;
+            y: sub-y;
+            width: sub-w;
+            height: sub-h;
+            rows: sub-rows;
+            c: colors;
+            lit: sub-lit;
+            if root.page != "": Rectangle {
+                x: Panel.flat ? 3px : 6px;
+                y: parent.height - self.height - self.x;
+                width: parent.width - self.x * 2;
+                height: root.pager-h;
+                Rectangle {
+                    width: parent.width;
+                    height: 1px;
+                    background: root.colors.line;
+                }
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.page;
+                    font-size: 12px;
+                    color: root.colors.fg;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                for i in 2: Icon {
+                    x: i == 0 ? 10px : parent.width - self.width - 10px;
+                    y: (parent.height - self.height) / 2;
+                    width: 16px;
+                    height: 16px;
+                    d: i == 0 ? "M15 5l-7 7 7 7" : "M9 5l7 7-7 7";
+                    tint: (i == 0 ? root.has-prev : root.has-next) ? root.colors.fg : root.colors.dim;
+                }
+            }
+        }
+    }
+}

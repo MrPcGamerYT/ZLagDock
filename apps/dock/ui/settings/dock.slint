@@ -1,0 +1,686 @@
+// Bar: the designs that set the bar's shape in one go, with an undo, then the bar's shape (where, how wide, how open apps show,
+// the show desktop strip, the sizes), its bubbles, what pointing does (magnifier, names), the
+// windows' thumbnails and the keys over what's playing, the app menu's rows and several screens. Rust: settings_app/dock.rs (the designs, the show
+// desktop widget).
+import { Kit, KitGroup, KitRow, KitGlyph, KitCards, KitCard, KitSub, KitNote, KitNoteAt, KitFold, KitSwitch, KitSegmented, KitSlider, KitButton } from "../kit/kit.slint";
+import { Cfg, CfgSwitch, CfgSlider, CfgSegmented } from "cfg.slint";
+
+// A design's card (zlagdock-core's presets): what its sketch draws, from the settings it would
+// give (the live ones for the design in use).
+export struct DockDesign {
+    id: string,
+    on: bool,
+    radius: float,
+    floating: bool,
+    full-width: bool,
+    spread: bool,
+    split-start: bool,
+    split-tray: bool,
+    // Start and the apps at the left, the tray at the right (Windows 7 / 10).
+    left: bool,
+    // Start and the apps in the middle, the tray at the right (Windows 11).
+    far: bool,
+    magnify: bool,
+    // Every widget a bubble that grows into its panel (Islands).
+    expand: bool,
+}
+
+export global DockOpts {
+    in property <[DockDesign]> natives;
+    in property <[DockDesign]> own;
+    // The design applied last, while it can be undone ("": none).
+    in property <string> applied;
+    callback apply(string);
+    callback undo();
+    // Show desktop: "off" | "end" (Windows' strip at the bar's end) | "widget" (anywhere).
+    in property <string> desktop-at;
+    callback desktop(string);
+}
+
+// The names the cards and the undo row share.
+global DesignText {
+    public pure function name(id: string) -> string {
+        id == "win7" ? "Windows 7" : id == "win81" ? "Windows 8.1" : id == "win10" ? "Windows 10" : id == "win11" ? "Windows 11"
+            : id == "dock" ? "Dock" : id == "islands" ? "Islands" : id == "bar" ? Kit.t("Bar", "Barra") : Kit.t("Minimal", "Mínimo")
+    }
+}
+
+// One open app, Start or the tray in a sketch: a small box at the bubble's bottom, in
+// Windows 8.1's look its own (a framed box, the four-pane logo, a thin strip).
+component Tile inherits Rectangle {
+    in property <string> look;
+    // 0: Start, 1: an app, 2: the tray.
+    in property <int> role;
+    in property <bool> big;
+    in property <bool> flush;
+    property <bool> metro: root.look == "win81";
+    width: root.metro ? (root.role == 0 ? 8px : root.role == 2 ? 10px : 9px) : root.role == 2 || root.big ? 10px : 6px;
+    if !root.metro: Rectangle {
+        property <length> h: root.big ? 10px : 6px;
+        y: root.height - self.h - (root.flush ? 3px : 4px) - (root.big ? 1px : 0px);
+        height: self.h;
+        border-radius: root.look == "win7" && root.role == 0 ? 3px : 2px;
+        background: root.role == 2 ? #ffffff99 : Kit.accent;
+    }
+    // 8.1: below the top line, the whole height.
+    if root.metro && root.role == 1: Rectangle {
+        y: 1px;
+        height: root.height - 1px;
+        background: #ffffff2e;
+        border-width: 1px;
+        border-color: #00000045;
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            border-width: 1px;
+            border-color: #ffffff33;
+        }
+        Rectangle {
+            x: (parent.width - 5px) / 2;
+            y: (parent.height - 5px) / 2;
+            width: 5px;
+            height: 5px;
+            background: #ffffffd9;
+        }
+    }
+    if root.metro && root.role == 0: Rectangle {
+        y: 1px + (root.height - 1px - 7px) / 2;
+        height: 7px;
+        for i in 4: Rectangle {
+            x: mod(i, 2) * 4px;
+            y: floor(i / 2) * 4px;
+            width: 3px;
+            height: 3px;
+            background: white;
+        }
+    }
+    if root.metro && root.role == 2: Rectangle {
+        y: 1px + (root.height - 1px - 4px) / 2;
+        height: 4px;
+        background: #ffffff99;
+    }
+}
+
+// One bubble of a sketch: 14 px of glass with its tiles at the bottom. Flush with the
+// screen's edge, its bottom (and, edge to edge, its sides) go past the wallpaper, which hides them.
+component Bubble inherits Rectangle {
+    in property <string> look;
+    in property <length> r;
+    in property <bool> flush;
+    in property <bool> edge;
+    // 0: Start alone, 1: the main bar, 2: the tray alone.
+    in property <int> kind;
+    in property <bool> magnify;
+    in property <bool> left;
+    in property <bool> far;
+    // Just two apps, to leave room for what goes beside it.
+    in property <bool> few;
+    property <bool> metro: root.look == "win81";
+    height: 14px;
+    min-width: tiles.min-width;
+    preferred-width: tiles.preferred-width;
+    Rectangle {
+        x: root.edge ? -1px : 0px;
+        width: parent.width + (root.edge ? 2px : 0px);
+        height: parent.height + (root.flush ? root.r + 2px : 0px);
+        border-radius: root.edge ? 0px : root.r;
+        border-width: 1px;
+        border-color: root.look == "win10" || root.metro ? transparent : #ffffff59;
+        background: root.look == "win10" ? #1f1f1ff2 : root.look == "win11" ? #0c1024b3 : root.metro ? #4617b49c : #ffffff2e;
+        animate border-radius { duration: Kit.ms(200ms); easing: ease-out; }
+    }
+    if root.metro: Rectangle {
+        y: 0;
+        height: 1px;
+        background: #0000001a;
+    }
+    tiles := HorizontalLayout {
+        padding-left: root.metro ? 4px : 6px;
+        padding-right: self.padding-left;
+        spacing: 4px;
+        alignment: root.left || root.far ? LayoutAlignment.stretch : LayoutAlignment.center;
+        // As much room as the tray takes at the other end: the apps stay in the middle.
+        if root.far: Rectangle {
+            min-width: 14px;
+            horizontal-stretch: 1;
+        }
+        if root.kind != 2 && !root.few: Tile {
+            look: root.look;
+            flush: root.flush;
+        }
+        if root.kind == 1: Tile {
+            look: root.look;
+            role: 1;
+            flush: root.flush;
+        }
+        if root.kind == 1: Tile {
+            look: root.look;
+            role: 1;
+            flush: root.flush;
+            big: root.magnify && !root.metro;
+        }
+        if root.kind == 1 && !root.few: Tile {
+            look: root.look;
+            role: 1;
+            flush: root.flush;
+        }
+        // The tray pushed to the bubble's other end.
+        if root.left || root.far: Rectangle {
+            horizontal-stretch: 1;
+        }
+        if root.kind == 2 || root.left || root.far: Tile {
+            look: root.look;
+            role: 2;
+            flush: root.flush;
+        }
+    }
+}
+
+// The Islands design's: a widget's bubble grown into its panel (a cover, two lines, how far it's played).
+component Grown inherits Rectangle {
+    in property <length> r;
+    width: 50px;
+    Rectangle {
+        y: parent.height - self.height;
+        height: 36px;
+        border-radius: root.r;
+        border-width: 1px;
+        border-color: #ffffff66;
+        background: #ffffff3d;
+        Rectangle {
+            x: 6px;
+            y: 6px;
+            width: 15px;
+            height: 15px;
+            border-radius: 4px;
+            background: Kit.accent;
+        }
+        for w[i] in [17px, 11px]: Rectangle {
+            x: 25px;
+            y: 9px + i * 6px;
+            width: w;
+            height: 3px;
+            border-radius: 1.5px;
+            background: i == 0 ? #ffffffd9 : #ffffff80;
+        }
+        for w[i] in [38px, 16px]: Rectangle {
+            x: 6px;
+            y: 26px;
+            width: w;
+            height: 3px;
+            border-radius: 1.5px;
+            background: i == 0 ? #ffffff4d : #ffffffe6;
+        }
+    }
+}
+
+// A design's sketch on its card's wallpaper: its bubbles, floating (a gap) or flush with the
+// bottom edge; a pill (68% wide), across with a margin, or edge to edge.
+component DesignArt inherits Rectangle {
+    in property <DockDesign> d;
+    property <bool> centred: root.d.floating && !root.d.full-width;
+    property <bool> full: !root.centred || root.d.spread;
+    property <bool> spread: root.centred && root.d.spread;
+    property <bool> flush: !root.d.floating;
+    property <bool> split-start: root.centred && root.d.split-start;
+    property <bool> split-tray: root.centred && root.d.split-tray;
+    property <bool> expand: root.centred && root.d.expand;
+    property <length> r: min(root.d.radius / 3, 7) * 1px;
+    property <length> w: root.flush && root.full ? root.width : root.full || root.expand ? root.width - 10px : root.width * 0.68;
+    HorizontalLayout {
+        x: (root.width - root.w) / 2;
+        y: root.height - 14px - (root.flush ? 0px : 6px);
+        width: root.w;
+        height: 14px;
+        spacing: 3px;
+        // Across the screen the main bar takes the width; spread, the bubbles go to the edges.
+        alignment: root.full && !root.spread ? LayoutAlignment.stretch : root.spread && (root.split-start || root.split-tray) ? LayoutAlignment.space-between : LayoutAlignment.center;
+        if root.split-start: Bubble {
+            look: root.d.id;
+            r: root.r;
+        }
+        Bubble {
+            look: root.d.id;
+            r: root.r;
+            flush: root.flush;
+            edge: root.flush && root.full;
+            kind: 1;
+            magnify: root.d.magnify;
+            few: root.expand;
+            left: !root.centred && root.d.left;
+            far: root.d.far;
+            horizontal-stretch: root.full && !root.spread ? 1 : 0;
+        }
+        // A widget's, grown into its panel: what's playing.
+        if root.expand: Grown {
+            r: root.r;
+        }
+        if root.split-tray && !root.expand: Bubble { // no room for it as well
+            look: root.d.id;
+            r: root.r;
+            kind: 2;
+        }
+    }
+}
+
+// A group of design cards.
+component Designs inherits KitCards {
+    in property <[DockDesign]> designs;
+    count: root.designs.length;
+    tags: false;
+    for d[i] in root.designs: KitCard {
+        x: root.cx(i);
+        y: root.cy(i);
+        width: root.cw;
+        height: root.tall;
+        name: DesignText.name(d.id);
+        on: d.on;
+        clicked => {
+            DockOpts.apply(d.id);
+        }
+        DesignArt {
+            d: d;
+        }
+    }
+}
+
+// The designs, applied with a click (with Undo): here only ZLagDock's, which change the shape and
+// nothing else (a Windows version's whole look is a template), and in the welcome all of them.
+export component DockDesigns inherits KitGroup {
+    in property <bool> natives;
+    title: Kit.t("Designs", "Diseños");
+    KitNote {
+        at: KitNoteAt.lead;
+        text: !root.natives ? Kit.t("They only change the bar's shape. For a whole look, Windows 7 to 11 included, go to Templates.", "Solo cambian la forma de la barra. Para un aspecto completo, también los de Windows 7 a 11, ve a Plantillas.")
+            : Kit.t("Sets the shape, icons, Start and clock in one go. The Windows natives imitate that version's bar, style included. The ZLagDock ones only change the shape.", "Aplica forma, iconos, Inicio y reloj de una vez. Los nativos imitan la barra de esa versión de Windows, también su estilo. Los de ZLagDock solo cambian la forma.");
+    }
+    if root.natives: KitSub {
+        text: Kit.t("Windows natives", "Nativos de Windows");
+    }
+    if root.natives: Designs {
+        designs: DockOpts.natives;
+    }
+    if root.natives: KitSub {
+        text: "ZLagDock";
+    }
+    Designs {
+        designs: DockOpts.own;
+    }
+    if DockOpts.applied != "": KitRow {
+        icon: KitGlyph.done;
+        label: Kit.t("Design “" + DesignText.name(DockOpts.applied) + "” applied", "Diseño «" + DesignText.name(DockOpts.applied) + "» aplicado");
+        KitButton {
+            text: Kit.t("Undo", "Deshacer");
+            clicked => {
+                DockOpts.undo();
+            }
+        }
+    }
+}
+
+export component DockPage inherits VerticalLayout {
+    // Centrada = floating, not full width; Separada = Centrada with the bubbles at the edges;
+    // Ancho completo = floating, full width; Pegada = flush, full width.
+    property <string> shape: !Cfg.b("floating") ? "attached" : Cfg.b("fullWidth") ? "full" : Cfg.b("spread") ? "spread" : "centered";
+    // At the left or right edge the bar runs down the screen: "full width" is its whole height.
+    property <bool> side: Cfg.s("position") == "left" || Cfg.s("position") == "right";
+    // Split Start only exists on the centred shapes: there the line after it has no place.
+    property <bool> split: Cfg.b("floating") && !Cfg.b("fullWidth") && Cfg.b("splitStart");
+    property <bool> magnify: Cfg.b("magnify");
+    // The thickness its icons need (Auto, stored as 0): the icon and its padding, which depends
+    // on how open apps show (bar/dock.rs `icon_thickness`).
+    property <string> indicator: Cfg.s("indicator");
+    property <float> fit: Cfg.n("iconSize") + 2 * (root.indicator == "button" ? 7 : root.indicator == "line" ? 8 : root.indicator == "flat" ? 4 : 12);
+    property <[string]> desktops: ["off", "end", "widget"];
+    spacing: 22px;
+
+    DockDesigns { }
+
+    KitGroup {
+        title: Kit.t("Layout", "Disposición");
+        KitRow {
+            icon: KitGlyph.lock;
+            label: Kit.t("Lock the bar", "Bloquear la barra");
+            hint: Kit.t("Unlocked, drag a widget or a bubble along the bar to move it", "Desbloqueada, arrastra un widget o una burbuja por la barra para moverlos");
+            CfgSwitch {
+                key: "lockBar";
+            }
+        }
+        KitRow {
+            icon: KitGlyph.move;
+            label: Kit.t("Position", "Posición");
+            CfgSegmented {
+                key: "position";
+                values: ["bottom", "top", "left", "right"];
+                options: [Kit.t("Bottom", "Abajo"), Kit.t("Top", "Arriba"), Kit.t("Left", "Izquierda"), Kit.t("Right", "Derecha")];
+            }
+        }
+        KitRow {
+            icon: KitGlyph.hidden;
+            label: Kit.t("Automatically hide the bar", "Ocultar automáticamente la barra");
+            hint: Kit.t("It comes back when you take the pointer to its edge of the screen", "Vuelve al llevar el puntero a su borde de la pantalla");
+            CfgSwitch {
+                key: "autoHide";
+            }
+        }
+        if Cfg.b("autoHide"): KitRow {
+            icon: KitGlyph.display;
+            label: Kit.t("Also over full screen apps", "También sobre las apps a pantalla completa");
+            hint: Kit.t("Videos, the browser with F11 and games", "Vídeos, el navegador con F11 y juegos");
+            CfgSwitch {
+                key: "autoHideFull";
+            }
+        }
+        KitRow {
+            icon: KitGlyph.shape;
+            label: Kit.t("Shape", "Forma");
+            hint: Cfg.islands() ? Kit.t("Islands: only centered or spread out", "Con Islands, solo centrada o separada")
+                : root.shape == "attached" ? Kit.t("Like the Windows taskbar: side to side, no margins or corners", "Como la barra de Windows: de lado a lado, sin márgenes ni esquinas") : "";
+            warn: Cfg.islands();
+            KitSegmented {
+                options: [
+                    Kit.t("Centered", "Centrada"),
+                    Kit.t("Spread out", "Separada"),
+                    root.side ? Kit.t("Full height", "Alto completo") : Kit.t("Full width", "Ancho completo"),
+                    Kit.t("Edge to edge", "Pegada al borde"),
+                ];
+                // They have no islands: picked, they undid the design.
+                off: [false, false, Cfg.islands(), Cfg.islands()];
+                current: root.shape == "centered" ? 0 : root.shape == "spread" ? 1 : root.shape == "full" ? 2 : 3;
+                picked(i) => {
+                    Cfg.write-bool("floating", i != 3);
+                    Cfg.write-bool("fullWidth", i >= 2);
+                    Cfg.write-bool("spread", i == 1);
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.divider;
+            label: Kit.t("Line after Start", "Línea tras Inicio");
+            hint: root.split ? Kit.t("Not available with Start apart", "No disponible con Inicio aparte") : Kit.t("Separates the Start button from the apps", "Separa el botón Inicio de las apps");
+            warn: root.split;
+            enabled: !root.split;
+            KitSwitch {
+                checked: Cfg.b("startSeparator");
+                enabled: !root.split;
+                toggled(on) => {
+                    Cfg.write-bool("startSeparator", on);
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.windows;
+            label: Kit.t("Open apps", "Apps abiertas");
+            hint: root.magnify ? Kit.t("Not available while the magnifier is on", "No disponible con la lupa activada") : "";
+            warn: root.magnify;
+            CfgSegmented {
+                key: "indicator";
+                values: ["dots", "button", "line", "flat"];
+                options: [Kit.t("Dots", "Puntos"), Kit.t("Button", "Botón"), Kit.t("Line", "Línea"), Kit.t("Box", "Recuadro")];
+                // Button tiles and the magnifier don't mix.
+                off: [false, root.magnify, root.magnify, root.magnify];
+            }
+        }
+        KitRow {
+            icon: KitGlyph.display;
+            label: Kit.t("Show desktop", "Mostrar escritorio");
+            hint: DockOpts.desktop-at == "widget" ? Kit.t("A widget, after the clock: drag it along the bar to move it, or change its look in Widgets.", "Un widget, tras el reloj: arrástralo por la barra para moverlo o cambia su aspecto en Widgets.")
+                : DockOpts.desktop-at == "end" ? Kit.t("A strip at the end of the bar, as in Windows: click it to minimize everything.", "Una franja al final de la barra, como en Windows: al pulsarla se minimiza todo.")
+                : Kit.t("Win+D still shows the desktop.", "Win+D sigue mostrando el escritorio.");
+            KitSegmented {
+                options: [Kit.t("No", "No"), Kit.t("At the end", "Al final"), Kit.t("Anywhere", "Donde quieras")];
+                current: DockOpts.desktop-at == "widget" ? 2 : DockOpts.desktop-at == "end" ? 1 : 0;
+                picked(i) => {
+                    DockOpts.desktop(root.desktops[i]);
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.resize;
+            label: Kit.t("Icon size", "Tamaño de los iconos");
+            CfgSlider {
+                key: "iconSize";
+                minimum: 16;
+                maximum: 64;
+                step: 2;
+                unit: " px";
+            }
+        }
+        KitRow {
+            icon: KitGlyph.ruler;
+            label: root.side ? Kit.t("Bar width", "Ancho de la barra") : Kit.t("Bar height", "Alto de la barra");
+            hint: Kit.t("Icons keep their size", "Los iconos mantienen su tamaño");
+            // What the icons need (Auto) is kept as 0; under it, only their padding shrinks.
+            KitSlider {
+                value: Cfg.n("barSize") == 0 ? root.fit : max(Cfg.n("barSize"), Cfg.n("iconSize") + 8);
+                minimum: Cfg.n("iconSize") + 8;
+                maximum: root.side ? 240 : 120;
+                step: 2;
+                unit: " px";
+                moved(v) => {
+                    Cfg.write-num("barSize", v == root.fit ? 0 : v, false);
+                }
+                released(v) => {
+                    Cfg.write-num("barSize", v == root.fit ? 0 : v, true);
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.corners;
+            label: Kit.t("Corners", "Esquinas");
+            hint: root.shape == "attached" ? Kit.t("The edge-to-edge bar is always square", "La barra pegada siempre es recta") : "";
+            enabled: root.shape != "attached";
+            CfgSlider {
+                key: "radius";
+                maximum: 32;
+                unit: " px";
+            }
+        }
+    }
+
+    if root.shape == "centered" || root.shape == "spread": KitGroup {
+        title: Kit.t("Bubbles", "Burbujas");
+        KitRow {
+            icon: KitGlyph.start;
+            label: Kit.t("Start apart", "Inicio aparte");
+            hint: Kit.t("The Start button in its own bubble", "El botón Inicio en su propia burbuja");
+            CfgSwitch {
+                key: "splitStart";
+            }
+        }
+        KitRow {
+            icon: KitGlyph.clock;
+            label: Kit.t("Tray and clock apart", "Bandeja y reloj aparte");
+            CfgSwitch {
+                key: "splitTray";
+            }
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("When pointing", "Al pasar el ratón");
+        KitRow {
+            icon: KitGlyph.zoom;
+            label: Kit.t("Enlarge icons on hover", "Agrandar iconos al pasar el ratón");
+            hint: Kit.t("Magnification", "Efecto lupa");
+            KitSwitch {
+                checked: root.magnify;
+                toggled(on) => {
+                    Cfg.write-bool("magnify", on);
+                    // Button tiles and the magnifier don't mix: the magnifier drops them.
+                    if on && root.indicator != "dots" {
+                        Cfg.write-str("indicator", "dots");
+                    }
+                }
+            }
+        }
+        if root.magnify: KitRow {
+            icon: KitGlyph.resize;
+            label: Kit.t("Magnify size", "Tamaño de la lupa");
+            CfgSlider {
+                key: "magnifyScale";
+                minimum: 1.2;
+                maximum: 2;
+                step: 0.05;
+                factor: 100;
+                unit: "%";
+            }
+        }
+        // Only where the dock draws it: the magnifier drops the button hover, and Windows 8.1's boxes
+        // (Open apps: Box) light up as such (bar/dock.rs `set_hover_button`).
+        if !root.magnify && root.indicator != "flat": KitRow {
+            icon: KitGlyph.marker;
+            label: Kit.t("Highlight", "Resaltado");
+            hint: Kit.t("Button: the app under the pointer lights up like on Windows 7", "Botón: la app bajo el ratón se ilumina como en Windows 7");
+            CfgSegmented {
+                key: "hoverStyle";
+                values: ["slide", "button"];
+                options: [Kit.t("Sliding", "Deslizante"), Kit.t("Button", "Botón")];
+            }
+        }
+        KitRow {
+            icon: KitGlyph.rename;
+            label: Kit.t("Name on hover", "Nombre al pasar");
+            CfgSwitch {
+                key: "hoverLabel";
+            }
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("Thumbnails", "Miniaturas");
+        KitRow {
+            icon: KitGlyph.pointer;
+            label: Kit.t("Show on hover", "Mostrar al pasar el ratón");
+            hint: Kit.t("Rest the pointer on an open app to see its windows", "Deja el ratón sobre una app abierta para ver sus ventanas");
+            CfgSwitch {
+                key: "previews";
+            }
+        }
+        // What the thumbnails show: only with them on.
+        KitFold {
+            shown: Cfg.b("previews");
+            KitRow {
+                icon: KitGlyph.timer;
+                label: Kit.t("Wait before showing", "Espera antes de mostrarlas");
+                CfgSlider {
+                    key: "previewDelay";
+                    maximum: 1500;
+                    step: 50;
+                    unit: " ms";
+                }
+            }
+            KitRow {
+                icon: KitGlyph.eye;
+                label: Kit.t("Peek", "Vistazo");
+                hint: Kit.t("Pointing at a thumbnail shows that window and fades the rest", "Al pasar por una miniatura se ve esa ventana entera y el resto se atenúa");
+                CfgSwitch {
+                    key: "peek";
+                }
+            }
+            KitRow {
+                icon: KitGlyph.play;
+                label: Kit.t("Media controls", "Controles multimedia");
+                hint: Kit.t("Previous, play or pause and next under apps that are playing something", "Anterior, reproducir o pausar y siguiente bajo las apps que reproducen algo");
+                CfgSwitch {
+                    key: "previewMedia";
+                }
+            }
+            KitRow {
+                icon: KitGlyph.volume;
+                label: Kit.t("Volume", "Volumen");
+                hint: Kit.t("A slider for each app with sound, like the Volume mixer's", "Un control deslizante para cada app con sonido, como el del Mezclador de volumen");
+                CfgSwitch {
+                    key: "previewVolume";
+                }
+            }
+        }
+    }
+
+    // Keys over what's playing, not buttons on it: the Now playing widget's too, so they stay with
+    // the thumbnails off.
+    KitGroup {
+        title: Kit.t("Space and wheel on what's playing", "Espacio y rueda sobre lo que suena");
+        KitRow {
+            icon: KitGlyph.space;
+            label: Kit.t("Space plays or pauses", "Espacio reproduce o pausa");
+            hint: Kit.t("Only while the pointer is over it; anywhere else Space types as always", "Solo con el ratón encima; en el resto, Espacio escribe como siempre");
+            CfgSwitch {
+                key: "mediaSpace";
+            }
+        }
+        KitRow {
+            icon: KitGlyph.mouse;
+            label: Kit.t("The wheel changes the volume", "La rueda cambia el volumen");
+            hint: Kit.t("That app's own volume, as in the Volume mixer. With its thumbnail open, over its icon on the bar too", "El volumen de esa app, como en el Mezclador de volumen. Con su miniatura abierta, también sobre su icono en la barra");
+            CfgSwitch {
+                key: "mediaWheel";
+            }
+        }
+        KitNote {
+            at: KitNoteAt.bottom;
+            text: Kit.t("With the pointer over the thumbnail of an app that's playing something, or over the Now playing widget.", "Con el ratón sobre la miniatura de una app que reproduce algo o sobre el widget Reproduciendo.");
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("Keyboard", "Teclado");
+        KitRow {
+            icon: KitGlyph.keyboard;
+            label: Kit.t("Win + 1 to Win + 0 open the bar's apps", "Win + 1 a Win + 0 abren las apps de la barra");
+            hint: Kit.t("In their order on the bar. Off, they open what's pinned to the Windows taskbar", "En su orden en la barra. Desactivado, abren lo anclado en la barra de tareas de Windows");
+            CfgSwitch {
+                key: "winNumbers";
+            }
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("Context menu", "Menú contextual");
+        KitRow {
+            icon: KitGlyph.stop;
+            label: Kit.t("End task", "Finalizar tarea");
+            hint: Kit.t("Closes the app without asking", "Cierra la app sin preguntar");
+            CfgSwitch {
+                key: "menuEndTask";
+            }
+        }
+        KitRow {
+            icon: KitGlyph.info;
+            label: Kit.t("Properties", "Propiedades");
+            CfgSwitch {
+                key: "menuProperties";
+            }
+        }
+        // The bar's own menu has Windows' switches (popups/menu/items.rs `dock_items`).
+        KitNote {
+            at: KitNoteAt.bottom;
+            text: Kit.t("Right-click an empty spot on the bar for Dark mode, Show desktop icons and Keep awake.", "Con clic derecho en un hueco libre de la barra tienes Modo oscuro de Windows, Mostrar iconos del escritorio y No suspender el PC.");
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("Several screens", "Varias pantallas");
+        KitRow {
+            icon: KitGlyph.display;
+            label: Kit.t("Show the bar on", "Mostrar la barra en");
+            CfgSegmented {
+                key: "monitors";
+                values: ["all", "primary"];
+                options: [Kit.t("All screens", "Todas las pantallas"), Kit.t("Main screen only", "Solo la principal")];
+            }
+        }
+        KitRow {
+            icon: KitGlyph.windows;
+            label: Kit.t("Each screen, its own windows", "Cada pantalla, sus ventanas");
+            hint: Cfg.s("monitors") == "primary" ? Kit.t("Only with the bar on all screens", "Solo con la barra en todas las pantallas") : Kit.t("Pinned apps show on all", "Las apps ancladas salen en todas");
+            enabled: Cfg.s("monitors") != "primary";
+            CfgSwitch {
+                key: "perMonitor";
+                enabled: Cfg.s("monitors") != "primary";
+            }
+        }
+    }
+}

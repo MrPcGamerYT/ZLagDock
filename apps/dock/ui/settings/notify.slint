@@ -1,0 +1,559 @@
+// Notifications: what a click on the clock or the bell opens (Windows'
+// panel, or ZLagDock's in its own look or Windows 7's, 8.1's or 10's) and who shows a notification
+// as it arrives (Windows' banners or ZLagDock's), as cards like the Start menu's; the test
+// notification and the sound; and ZLagDock's on-screen indicator. Rust: settings_app/notify.rs.
+import { KitFocus, Kit, KitGroup, KitRow, KitGlyph, KitCards, KitCard, KitNote, KitNoteAt, KitSub, KitFold, KitOrder, KitSegmented, KitSwitch, KitSelect, KitButton, KitItem } from "../kit/kit.slint";
+import { Cfg, CfgSwitch } from "cfg.slint";
+
+export global Notify {
+    // The sound list (Windows' sounds, "None", the user's under "Your sounds", "Upload…") and
+    // the one set; an upload that wasn't a .wav (4 MB at most).
+    in property <[KitItem]> sounds;
+    in property <int> sound;
+    in property <bool> sound-bad;
+    callback pick-sound(int);
+    // Hear the one set.
+    callback play();
+    // A notification from ZLagDock (whoever shows banners shows it); Windows refused it.
+    in property <bool> test-bad;
+    callback test();
+}
+
+// A little notification card of the previews: a title line and `lines` grey ones.
+component Mini inherits Rectangle {
+    in property <bool> system;
+    in property <int> lines: 2;
+    // The title line's share of the width.
+    in property <float> title: 0.6;
+    in property <brush> line: #ffffff24;
+    width: 40px;
+    height: 4px + 3px + root.lines * (3px + 6px) + 4px + 2px;
+    border-radius: root.system ? 3px : 4px;
+    border-width: 1px;
+    border-color: root.system ? #ffffff1f : #ffffff4d;
+    background: root.system ? #2c2c2ceb : #1e1f26d9;
+    Rectangle {
+        x: 5px;
+        y: 5px;
+        width: (root.width - 10px) * root.title;
+        height: 3px;
+        border-radius: 2px;
+        background: #ffffff99;
+    }
+    for i in root.lines: Rectangle {
+        x: 5px;
+        y: 5px + 3px + 3px + i * 9px;
+        width: root.width - 10px;
+        height: 6px;
+        border-radius: 2px;
+        background: root.line;
+    }
+}
+
+// The month in the previews: a small card with a dot for today.
+component MiniCal inherits Rectangle {
+    in property <bool> system;
+    width: 40px;
+    height: 18px;
+    border-radius: root.system ? 3px : 4px;
+    border-width: 1px;
+    border-color: root.system ? #ffffff1f : #ffffff4d;
+    background: root.system ? #2c2c2ceb : #1e1f26d9;
+    Rectangle {
+        x: (parent.width - 5px) / 2;
+        y: 4px;
+        width: 5px;
+        height: 5px;
+        border-radius: 2.5px;
+        background: root.system ? #4cc2ff : Kit.accent;
+    }
+}
+
+// A panel's preview on a card's wallpaper: at the bottom right (or left), the
+// notifications and the month; Windows 10's Action Center against the edge, the whole height;
+// Windows 7's and 8.1's calendar over the clock.
+component PanelArt inherits Rectangle {
+    in property <string> kind;
+    in property <bool> left;
+    in property <bool> calendar;
+    property <bool> side: root.left && (root.kind == "ZLagDock" || root.kind == "win10");
+    property <bool> cal: root.kind == "windows" || root.calendar;
+    property <length> cx: root.side ? 6px : root.width - 6px - 40px;
+    property <bool> seven: root.kind == "win7";
+    if root.kind == "windows" || root.kind == "ZLagDock": Rectangle {
+        if root.cal: MiniCal {
+            x: root.cx;
+            y: root.height - 5px - self.height;
+            system: root.kind == "windows";
+        }
+        Mini {
+            x: root.cx;
+            y: root.height - 5px - (root.cal ? 18px + 3px : 0px) - self.height;
+            system: root.kind == "windows";
+            line: root.kind == "ZLagDock" ? Kit.accent.with-alpha(0.35) : #ffffff24;
+        }
+    }
+    if root.kind == "win10": Rectangle {
+        x: root.side ? 0px : root.width - 44px;
+        width: 44px;
+        background: #1f1f1ff2;
+        // Its edge toward the screen.
+        Rectangle {
+            x: root.side ? parent.width - 1px : 0px;
+            width: 1px;
+            background: #ffffff4d;
+        }
+        Rectangle {
+            x: 5px;
+            y: 5px;
+            width: (parent.width - 10px) * 0.6;
+            height: 3px;
+            background: #ffffff99;
+        }
+        for i in 2: Rectangle {
+            x: 5px;
+            y: 11px + i * 9px;
+            width: parent.width - 10px;
+            height: 6px;
+            background: #ffffff24;
+        }
+        if root.calendar: Rectangle {
+            y: parent.height - 18px;
+            height: 18px;
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: #ffffff1f;
+            }
+            Rectangle {
+                x: (parent.width - 5px) / 2;
+                y: 5px;
+                width: 5px;
+                height: 5px;
+                border-radius: 2.5px;
+                background: Kit.accent;
+            }
+        }
+    }
+    // Windows 7's: white in a glass frame (a dark line around it); 8.1's: flat, framed in the
+    // accent. Both a line over a lighter strip at the bottom (the date).
+    if root.kind == "win7" || root.kind == "win8": Rectangle {
+        x: root.width - 6px - 46px;
+        y: root.height - 5px - 30px;
+        width: 46px;
+        height: 30px;
+        if root.seven: Rectangle {
+            x: -1px;
+            y: -1px;
+            width: parent.width + 2px;
+            height: parent.height + 2px;
+            border-radius: 4px;
+            border-width: 1px;
+            border-color: #05121f;
+        }
+        Rectangle {
+            border-radius: root.seven ? 3px : 0px;
+            border-width: 2px;
+            border-color: root.seven ? #8fb2d6 : Kit.accent;
+            background: white;
+            Rectangle {
+                x: 2px;
+                y: parent.height - 2px - (root.seven ? 6px : 7px);
+                width: parent.width - 4px;
+                height: 1px;
+                background: root.seven ? #d6e0ec : #d7d7d7;
+            }
+            Rectangle {
+                x: 2px;
+                y: parent.height - 2px - (root.seven ? 5px : 6px);
+                width: parent.width - 4px;
+                height: root.seven ? 5px : 6px;
+                background: root.seven ? #f1f5fb : #f0f0f0;
+            }
+            if root.seven: Rectangle {
+                x: (parent.width - 5px) / 2;
+                y: 5px;
+                width: 5px;
+                height: 5px;
+                border-radius: 2.5px;
+                background: #3399ff;
+            }
+            if !root.seven: Rectangle {
+                x: (parent.width - 6px) / 2;
+                y: 5px;
+                width: 6px;
+                height: 6px;
+                border-width: 1px;
+                border-color: Kit.accent;
+            }
+        }
+    }
+}
+
+// A banner's preview: one in a corner of the wallpaper (ZLagDock's in the chosen one);
+// Windows 7's balloon with its tail down to the tray; Windows 8.1's flat toast in the accent, at
+// the top right.
+component BannerArt inherits Rectangle {
+    in property <string> kind;
+    in property <string> corner;
+    property <bool> top: root.kind == "win8" || (root.kind == "ZLagDock" && (root.corner == "top-left" || root.corner == "top-right"));
+    property <bool> left: root.kind == "ZLagDock" && (root.corner == "top-left" || root.corner == "bottom-left");
+    if root.kind == "windows" || root.kind == "ZLagDock": Mini {
+        x: root.left ? 6px : root.width - 6px - self.width;
+        y: root.top ? 6px : root.height - 6px - self.height;
+        width: 46px;
+        lines: 1;
+        title: 0.5;
+        system: root.kind == "windows";
+        line: root.kind == "ZLagDock" ? Kit.accent.with-alpha(0.35) : #ffffff24;
+    }
+    if root.kind == "win7": Rectangle {
+        x: root.width - 6px - 46px;
+        y: root.height - 6px - 8px - 22px;
+        width: 46px;
+        height: 22px;
+        Rectangle {
+            border-radius: 3px;
+            border-width: 1px;
+            border-color: #767676;
+            background: @linear-gradient(180deg, #ffffff 0%, #e4ecf7 100%);
+        }
+        Rectangle {
+            x: 5px;
+            y: 5px;
+            width: (parent.width - 10px) * 0.5;
+            height: 3px;
+            border-radius: 2px;
+            background: #1e3d8f;
+        }
+        Rectangle {
+            x: 5px;
+            y: 11px;
+            width: parent.width - 10px;
+            height: 6px;
+            border-radius: 2px;
+            background: #00000040;
+        }
+        // The tail, toward the tray.
+        Path {
+            x: parent.width - 8px - 7px;
+            y: parent.height - 1px;
+            width: 7px;
+            height: 7px;
+            viewbox-width: 7;
+            viewbox-height: 7;
+            commands: "M0 0L7 0L7 7Z";
+            fill: #e4ecf7;
+        }
+    }
+    if root.kind == "win8": Rectangle {
+        x: root.width - 6px - 52px;
+        y: 6px;
+        width: 52px;
+        height: 16px;
+        border-width: 2px;
+        border-color: Kit.accent.mix(white, 0.82);
+        background: Kit.accent;
+        // The app's tile.
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: 11px;
+            height: parent.height - 4px;
+            background: #00000026;
+        }
+        Rectangle {
+            x: 2px + 11px + 4px;
+            y: (parent.height - 3px) / 2;
+            width: 14px;
+            height: 3px;
+            background: Kit.on-accent;
+        }
+    }
+}
+
+export component NotifyPage inherits VerticalLayout {
+    spacing: 22px;
+    // The panel: Windows' own, or ZLagDock's in its own look or a Windows version's (`notifyPanel`,
+    // `notifyStyle`). Windows' own first, its older looks, then ZLagDock's.
+    property <[string]> looks: ["windows", "win7", "win8", "win10", "ZLagDock"];
+    property <string> look: Cfg.s("notifyPanel") == "windows" ? "windows" : Cfg.s("notifyStyle") == "modern" ? "ZLagDock" : Cfg.s("notifyStyle");
+    // The banners: Windows' own, or ZLagDock's in its own look, Windows 7's balloons or 8.1's
+    // toasts (`notifyBanners`, `notifyBannerStyle`).
+    property <[string]> banners: ["windows", "win7", "win8", "ZLagDock"];
+    property <string> blook: Cfg.s("notifyBanners") == "windows" ? "windows" : Cfg.s("notifyBannerStyle") == "modern" ? "ZLagDock" : Cfg.s("notifyBannerStyle");
+    property <[string]> corners: ["top-left", "top-right", "bottom-left", "bottom-right"];
+    // Windows 10's quick actions (the bar's popups/notify.rs `ACTIONS`): the first four show, the
+    // rest behind "Expand".
+    property <[string]> actions: ["network", "focus", "settings", "project", "connect", "bluetooth", "vpn", "location", "airplane", "hotspot", "snip"];
+
+    function name(p: string) -> string {
+        p == "windows" ? "Windows" : p == "win7" ? "Windows 7" : p == "win8" ? "Windows 8.1" : p == "win10" ? "Windows 10" : "ZLagDock"
+    }
+    function set-look(v: string) {
+        Cfg.write-str("notifyPanel", v == "windows" ? "windows" : "ZLagDock");
+        if v != "windows" {
+            Cfg.write-str("notifyStyle", v == "ZLagDock" ? "modern" : v);
+        }
+    }
+    function set-blook(v: string) {
+        Cfg.write-str("notifyBanners", v == "windows" ? "windows" : "ZLagDock");
+        if v != "windows" {
+            Cfg.write-str("notifyBannerStyle", v == "ZLagDock" ? "modern" : v);
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("Panel", "Panel");
+        grid := KitCards {
+            count: root.looks.length;
+            for p[i] in root.looks: KitCard {
+                x: grid.cx(i);
+                y: grid.cy(i);
+                width: grid.cw;
+                height: grid.tall;
+                name: root.name(p);
+                on: root.look == p;
+                tags: p == "windows" ? [Kit.t("System's own", "Del sistema")] : [];
+                clicked => {
+                    root.set-look(p);
+                }
+                PanelArt {
+                    kind: p;
+                    left: Cfg.s("notifySide") == "left" && (p == "win10" || !Cfg.islands());
+                    calendar: Cfg.b("notifyCalendar");
+                }
+            }
+        }
+        KitNote {
+            at: KitNoteAt.under;
+            text: root.look == "windows" ? Kit.t("Opens the Windows notification center and calendar.", "Abre el centro de notificaciones y el calendario de Windows.")
+                : root.look == "win7" ? Kit.t("The clock opens Windows 7's calendar. Windows 7 had no notification center: the bell opens Windows' own.", "El reloj abre el calendario de Windows 7. Windows 7 no tenía centro de notificaciones: la campana abre el de Windows.")
+                : root.look == "win8" ? Kit.t("The clock opens Windows 8.1's flat calendar, and menus and panels take its flat look too. Windows 8.1 had no notification center: the bell opens Windows' own.", "El reloj abre el calendario plano de Windows 8.1, y los menús y los paneles toman también su aspecto plano. Windows 8.1 no tenía centro de notificaciones: la campana abre el de Windows.")
+                : root.look == "win10" ? Kit.t("Opens ZLagDock's panel in Windows 10's look: the Action Center, against the screen's edge and its whole height. Some notification buttons and quick replies are only in the Windows panel (the panel says so and opens it).", "Abre el panel de ZLagDock con el aspecto de Windows 10: el centro de actividades, pegado al borde de la pantalla y a todo su alto. Algunos botones y las respuestas rápidas de las notificaciones solo están en el panel de Windows (el panel lo indica y lo abre).")
+                : Kit.t("Opens ZLagDock's panel, also with Win + N. Some notification buttons and quick replies are only in the Windows panel (the panel says so and opens it).", "Abre el panel de ZLagDock, también con Win + N. Algunos botones y las respuestas rápidas de las notificaciones solo están en el panel de Windows (el panel lo indica y lo abre).");
+        }
+        // Windows 7's and 8.1's flyout is the calendar, over the clock: nothing to choose.
+        KitFold {
+            shown: root.look == "ZLagDock" || root.look == "win10";
+            // In the Islands design it comes out of its button's island.
+            KitFold {
+                shown: !(root.look == "ZLagDock" && Cfg.islands());
+                KitRow {
+                    icon: KitGlyph.side;
+                    label: Kit.t("Side", "Lado");
+                    KitSegmented {
+                        options: [Kit.t("Left", "Izquierda"), Kit.t("Right", "Derecha")];
+                        current: Cfg.pick("notifySide", ["left", "right"]);
+                        picked(i) => {
+                            Cfg.write-str("notifySide", i == 0 ? "left" : "right");
+                        }
+                    }
+                }
+            }
+            // Windows 10's always comes in from the side.
+            KitFold {
+                shown: root.look != "win10" && !Cfg.islands();
+                KitRow {
+                    icon: KitGlyph.forward;
+                    label: Kit.t("Opening animation", "Animación al abrir");
+                    KitSegmented {
+                        options: [Kit.t("From the bar", "Desde la barra"), Kit.t("From the side", "Desde el lateral")];
+                        current: Cfg.pick("notifyFrom", ["bar", "edge"]);
+                        picked(i) => {
+                            Cfg.write-str("notifyFrom", i == 0 ? "bar" : "edge");
+                        }
+                    }
+                }
+            }
+            KitRow {
+                icon: KitGlyph.calendar;
+                label: Kit.t("Show calendar", "Mostrar calendario");
+                KitSwitch {
+                    checked: Cfg.b("notifyCalendar");
+                    toggled(on) => {
+                        Cfg.write-bool("notifyCalendar", on);
+                    }
+                }
+            }
+        }
+        // Windows 10's quick actions: which and in what order.
+        KitFold {
+            shown: root.look == "win10";
+            KitSub {
+                text: Kit.t("Quick actions", "Acciones rápidas");
+            }
+            VerticalLayout {
+                padding-top: 4px;
+                KitNote {
+                    at: KitNoteAt.under;
+                    text: Kit.t("The ones in Windows 10's notification panel. The first four always show; the rest when you click Expand.", "Las del panel de notificaciones de Windows 10. Las cuatro primeras se ven siempre; el resto, al pulsar Expandir.");
+                }
+            }
+            KitOrder {
+                rows: Cfg.order("notifyActions", root.actions, [
+                    Kit.t("Network", "Red"),
+                    Kit.t("Focus assist", "Asistente de concentración"),
+                    Kit.t("All settings", "Toda la configuración"),
+                    Kit.t("Project", "Proyectar"),
+                    Kit.t("Connect", "Conectar"),
+                    Kit.t("Bluetooth", "Bluetooth"),
+                    Kit.t("VPN", "VPN"),
+                    Kit.t("Location", "Ubicación"),
+                    Kit.t("Airplane mode", "Modo avión"),
+                    Kit.t("Mobile hotspot", "Zona con cobertura móvil"),
+                    Kit.t("Screen snip", "Recorte de pantalla"),
+                ]);
+                toggled(k, on) => {
+                    Cfg.write-order("notifyActions", k, on ? 1 : 0);
+                }
+                moved(k, d) => {
+                    Cfg.write-order("notifyActions", k, d < 0 ? 2 : 3);
+                }
+            }
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("Notification banners", "Banners de notificación");
+        bgrid := KitCards {
+            count: root.banners.length;
+            for p[i] in root.banners: KitCard {
+                x: bgrid.cx(i);
+                y: bgrid.cy(i);
+                width: bgrid.cw;
+                height: bgrid.tall;
+                name: root.name(p);
+                on: root.blook == p;
+                tags: p == "windows" ? [Kit.t("System's own", "Del sistema")] : [];
+                clicked => {
+                    root.set-blook(p);
+                }
+                BannerArt {
+                    kind: p;
+                    corner: Cfg.s("notifyCorner");
+                }
+            }
+        }
+        KitNote {
+            at: KitNoteAt.under;
+            text: root.blook == "windows" ? Kit.t("Windows shows them, in its own look.", "Los muestra Windows, con su aspecto.")
+                : root.blook == "win7" ? Kit.t("ZLagDock shows them as Windows 7's balloons, over the tray. Windows' banners are turned off meanwhile and come back when you choose Windows or close ZLagDock.", "Los muestra ZLagDock como los globos de Windows 7, sobre la bandeja. Los de Windows se desactivan mientras tanto y vuelven al elegir Windows o al cerrar ZLagDock.")
+                : root.blook == "win8" ? Kit.t("ZLagDock shows them as Windows 8.1's banners, flat, in the top right corner of the screen, for at least 7 seconds. Windows' banners are turned off meanwhile and come back when you choose Windows or close ZLagDock.", "Los muestra ZLagDock como los banners de Windows 8.1, planos, en la esquina superior derecha de la pantalla y al menos 7 segundos. Los de Windows se desactivan mientras tanto y vuelven al elegir Windows o al cerrar ZLagDock.")
+                : Kit.t("ZLagDock shows them. Windows' banners are turned off meanwhile and come back when you choose Windows or close ZLagDock.", "Los muestra ZLagDock. Los de Windows se desactivan mientras tanto y vuelven al elegir Windows o al cerrar ZLagDock.");
+        }
+        // Windows 7's balloons come up over the tray, Windows 8.1's toasts in the top right corner.
+        KitFold {
+            shown: root.blook == "ZLagDock";
+            KitRow {
+                icon: KitGlyph.move;
+                label: Kit.t("Position", "Posición");
+                KitSelect {
+                    options: [
+                        Kit.t("Top left", "Arriba a la izquierda"),
+                        Kit.t("Top right", "Arriba a la derecha"),
+                        Kit.t("Bottom left", "Abajo a la izquierda"),
+                        Kit.t("Bottom right", "Abajo a la derecha"),
+                    ];
+                    current: Cfg.pick("notifyCorner", root.corners);
+                    picked(i) => {
+                        Cfg.write-str("notifyCorner", root.corners[i]);
+                    }
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.bell;
+            label: Kit.t("Test notification", "Notificación de prueba");
+            hint: Notify.test-bad ? Kit.t("Windows didn't take it: ZLagDock's Start shortcut is missing (reinstall ZLagDock).", "Windows no la aceptó: falta el acceso directo de ZLagDock en Inicio (reinstala ZLagDock).") : "";
+            warn: Notify.test-bad;
+            KitButton {
+                text: Kit.t("Send", "Enviar");
+                clicked => {
+                    Notify.test();
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.music;
+            label: Kit.t("Notification sound", "Sonido de notificación");
+            hint: Notify.sound-bad ? Kit.t("That file isn't a .wav sound (4 MB at most).", "Ese archivo no es un sonido .wav (4 MB como mucho).") : Kit.t("While ZLagDock is running.", "Mientras ZLagDock está abierto.");
+            warn: Notify.sound-bad;
+            // Hear it ("None": nothing to hear).
+            play := TouchArea {
+                property <bool> can: Cfg.s("notifySound") != "none";
+                width: 32px;
+                height: 32px;
+                enabled: self.can;
+                clicked => {
+                    Notify.play();
+                }
+                KitFocus {
+                    enabled: play.can;
+                    press => {
+                        Notify.play();
+                    }
+                }
+                Rectangle {
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Kit.stroke;
+                    background: play.has-hover && play.can ? #ffffff1f : Kit.fill;
+                    animate background { duration: Kit.ms(150ms); easing: ease-out; }
+                    opacity: play.can ? 1 : 0.4;
+                    Path {
+                        x: (parent.width - 14px) / 2;
+                        y: (parent.height - 14px) / 2;
+                        width: 14px;
+                        height: 14px;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        commands: "M8 5.5v13l10.5-6.5z";
+                        stroke: Kit.text;
+                        stroke-width: 1.8px * 14 / 24;
+                        stroke-line-join: round;
+                    }
+                }
+            }
+            KitSelect {
+                items: Notify.sounds;
+                current: Notify.sound;
+                picked(i) => {
+                    Notify.pick-sound(i);
+                }
+            }
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("On-screen indicator", "Indicador en pantalla");
+        KitNote {
+            at: KitNoteAt.lead;
+            text: Kit.t("A small box over the bar shows the volume, the microphone or what you just turned on or off.", "Un pequeño cuadro sobre la barra muestra el volumen, el micrófono o lo que acabas de activar o desactivar.");
+        }
+        KitRow {
+            icon: KitGlyph.volume;
+            label: Kit.t("When the volume changes", "Al cambiar el volumen");
+            hint: Kit.t("ZLagDock takes the volume keys and shows its indicator instead of Windows'", "ZLagDock responde a las teclas de volumen y muestra su indicador en lugar del de Windows");
+            CfgSwitch {
+                key: "osdVolume";
+            }
+        }
+        KitRow {
+            icon: KitGlyph.mic;
+            label: Kit.t("When the microphone is muted or unmuted", "Al silenciar o activar el micrófono");
+            hint: Kit.t("From anywhere: its icon, a key, the sound panel", "Desde cualquier sitio: su icono, una tecla, el panel de sonido");
+            CfgSwitch {
+                key: "osdMic";
+            }
+        }
+        KitRow {
+            icon: KitGlyph.power;
+            label: Kit.t("When something is turned on or off", "Al activar o desactivar algo");
+            hint: Kit.t("Wi-Fi, Bluetooth, Keep awake, dark mode and desktop icons, from the bar or its menu", "Wi-Fi, Bluetooth, No suspender el PC, modo oscuro e iconos del escritorio, desde la barra o su menú");
+            CfgSwitch {
+                key: "osdToggles";
+            }
+        }
+    }
+}

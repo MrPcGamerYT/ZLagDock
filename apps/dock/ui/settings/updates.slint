@@ -1,0 +1,96 @@
+// Updates: the last check and an
+// install under way, set by Rust (settings_app/general.rs), which also runs them.
+import { Kit, KitButton, KitVariant } from "../kit/kit.slint";
+
+export global Updates {
+    // This build's version ("0.5.0", "0.5.0-nightly.356").
+    in property <string> version;
+    // A check under way; one finished (then: it failed, or what it found: a version, "" none).
+    in property <bool> checking;
+    in property <bool> done;
+    in property <bool> failed;
+    in property <string> found;
+    // An update ("update") or a reinstall ("reinstall") under way: downloading (its share, -1
+    // unknown), installing, or it failed. "" / "": nothing.
+    in property <string> who;
+    in property <string> phase;
+    in property <float> share: -1;
+    // Why it failed: "net" (couldn't download it), "damaged" (the file isn't the release's), "" the
+    // installer itself.
+    in property <string> why;
+    callback check();
+    callback update();
+    callback reinstall();
+
+    // A button's fill (KitButton `progress`) while `w`'s install runs, else -1.
+    public pure function progress(w: string) -> float {
+        who != w ? -1 : phase == "download" ? (share < 0 ? 2 : share) : phase == "install" ? 2 : -1
+    }
+    // Its text meanwhile, else `idle`.
+    public pure function label(w: string, idle: string) -> string {
+        who != w ? idle
+            : phase == "download" ? (share < 0 ? Kit.t("Downloading…", "Descargando…") : Kit.t("Downloading… ", "Descargando… ") + round(share * 100) + " %")
+            : phase == "install" ? Kit.t("Installing…", "Instalando…")
+            : idle
+    }
+    // What to tell when it failed (`other`: the installer itself).
+    public pure function reason(other: string) -> string {
+        why == "net" ? Kit.t("Couldn't download it. Check your Internet connection and try again.", "No se pudo descargar. Comprueba la conexión a Internet e inténtalo de nuevo.")
+            : why == "damaged" ? Kit.t("The download arrived damaged, so it wasn't installed. Try again.", "La descarga llegó dañada y no se ha instalado. Inténtalo de nuevo.")
+            : other
+    }
+    public pure function running() -> bool {
+        phase == "download" || phase == "install"
+    }
+}
+
+// "Update available" at the bottom of the sidebar: the version and the button that downloads and
+// installs it (and fills meanwhile).
+export component UpdateCard inherits Rectangle {
+    visible: Updates.found != "";
+    height: self.visible ? body.preferred-height + 12px : 0px;
+    Rectangle {
+        y: 12px;
+        height: parent.height - 12px;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Kit.line;
+        background: Kit.surface;
+        body := VerticalLayout {
+            y: 0;
+            height: self.preferred-height;
+            padding: 12px;
+            spacing: 3px;
+            Text {
+                text: Kit.t("Update available", "Actualización disponible");
+                font-size: Kit.body;
+                font-weight: 600;
+                color: Kit.text;
+            }
+            Text {
+                text: "ZLagDock " + Updates.found;
+                font-size: Kit.small;
+                color: Kit.text2;
+                overflow: elide;
+            }
+            if Updates.who == "update" && Updates.phase == "failed": Text {
+                text: Updates.reason(Kit.t("Couldn't update. Try again later.", "No se pudo actualizar. Inténtalo más tarde."));
+                font-size: Kit.small;
+                color: #ff7a7a;
+                wrap: word-wrap;
+            }
+            VerticalLayout {
+                padding-top: 8px;
+                KitButton {
+                    variant: KitVariant.accent;
+                    text: Updates.label("update", Kit.t("Update", "Actualizar"));
+                    progress: Updates.progress("update");
+                    enabled: Updates.progress("reinstall") < 0;
+                    clicked => {
+                        Updates.update();
+                    }
+                }
+            }
+        }
+    }
+}

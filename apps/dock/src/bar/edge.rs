@@ -1,0 +1,86 @@
+//! The bar out of the way until the pointer gets to its edge of the screen (`autoHide`), as
+//! Windows' own taskbar can be.
+use std::time::{Duration, Instant};
+
+/// Off the bar this long, it goes.
+const LINGER: Duration = Duration::from_millis(400);
+/// On the edge this long, it comes: passing over it isn't asking for it.
+const DWELL: Duration = Duration::from_millis(80);
+/// The way out or back, seconds.
+const GLIDE: f32 = 0.18;
+
+#[derive(Default)]
+pub struct Tuck {
+    /// Out of the way, or going.
+    pub gone: bool,
+    /// How far: 0 in its place, 1 out of sight.
+    out: f32,
+    /// Since when it has a reason to turn.
+    since: Option<Instant>,
+}
+
+impl Tuck {
+    pub const GONE: Tuck = Tuck { gone: true, out: 1.0, since: None };
+
+    /// One frame. `near`: the pointer is on the bar (at the edge, once it's gone); `busy`: something
+    /// of the bar's is open. When to look again (None: with the next event).
+    pub fn step(&mut self, near: bool, busy: bool, now: Instant, dt: f32) -> Option<Duration> {
+        let mut wait = None;
+        if if self.gone { near } else { !near && !busy } {
+            let left = (if self.gone { DWELL } else { LINGER }).saturating_sub(now - *self.since.get_or_insert(now));
+            if left.is_zero() {
+                (self.gone, self.since) = (!self.gone, None);
+            } else {
+                wait = Some(left);
+            }
+        } else {
+            self.since = None;
+        }
+        self.out = (self.out + (if self.gone { dt } else { -dt }) / GLIDE).clamp(0.0, 1.0);
+        wait
+    }
+
+    /// How far out it's drawn: quick to leave, soft to arrive.
+    pub fn at(&self) -> f32 {
+        if self.gone { self.out * self.out } else { 1.0 - (1.0 - self.out) * (1.0 - self.out) }
+    }
+
+    pub fn moving(&self) -> bool {
+        self.out > 0.0 && self.out < 1.0
+    }
+
+    /// Something of it is on screen.
+    pub fn seen(&self) -> bool {
+        self.out < 1.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn goes_when_left_and_comes_back_at_the_edge() {
+        let (mut t, t0) = (Tuck::default(), Instant::now());
+        let at = |ms| t0 + Duration::from_millis(ms);
+        // The pointer on it, or something of its open: it stays.
+        assert_eq!(t.step(true, false, at(0), 0.1), None);
+        assert_eq!(t.step(false, true, at(5000), 0.1), None);
+        // Left: after a moment it goes, and coming back in time keeps it.
+        assert_eq!(t.step(false, false, at(6000), 0.1), Some(LINGER));
+        assert_eq!(t.step(true, false, at(6300), 0.1), None);
+        assert_eq!(t.step(false, false, at(6500), 0.1), Some(LINGER));
+        assert_eq!(t.step(false, false, at(6900), 0.1), None);
+        assert!(t.gone && t.moving());
+        t.step(false, false, at(7000), 0.1);
+        assert!(!t.seen());
+        // Something opened elsewhere doesn't bring it; the edge does, not in passing.
+        assert_eq!(t.step(false, true, at(8000), 0.1), None);
+        assert_eq!(t.step(true, false, at(9000), 0.1), Some(DWELL));
+        assert_eq!(t.step(false, false, at(9050), 0.1), None);
+        t.step(true, false, at(9100), 0.1);
+        t.step(true, false, at(9180), 0.1);
+        t.step(true, false, at(9280), 0.1);
+        assert!(!t.gone && t.at() == 0.0);
+    }
+}

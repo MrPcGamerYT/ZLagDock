@@ -1,0 +1,352 @@
+// The clock widget: time and/or date, an optional second zone after a
+// divider; a configurable popover (Windows 11's calendar flyout: fluent.slint). Rust
+// (widgets/clock.rs) formats and measures everything; this only draws.
+//   card: s = [time as drawn, date, zone label, zone time]
+//         n = [show (0 time, 1 both, 2 date), main column w, second column w (0: none), time px,
+//              date px, layout (0 date below, 1 date above, 2 one line), align (0 right, 1 left,
+//              2 center), time weight, hover pill (0/1), time w, date w, pill padding (10, 6 in the tray)]
+//   pop:  s = [month title, 7 weekday heads, date line, time, week / day info, progress text,
+//              6 week numbers, 5 × (zone label, zone time), "Today"]
+//         n = [scale k, y of: date line, time, calendar, zones, info, progress (-1: absent),
+//              the month shown from this one, the cell pressed (none of 0..41: not shown), title shown
+//              (0/1), a day is pressed (0/1: the info is its), week numbers (0/1), weekend column 1,
+//              weekend column 2 (-1: none), today colour 0xRRGGBB (-1: accent), zones shown, day
+//              progress 0..1, then the 42 cells (the day, + 100 in the month, + 1000 today)]
+import { WData } from "card.slint";
+import { AeroButton } from "../aero.slint";
+import { Bar, Panel } from "../panel.slint";
+import { Fl, FlButton, FlRule } from "../fluent.slint";
+import { Icon } from "../popups/menu.slint";
+import { Day } from "../calendar.slint";
+
+export component ClockView inherits Rectangle {
+    in property <WData> d;
+    in property <color> fg;
+    in property <color> accent;
+    in property <length> icon;
+    in property <bool> top;
+    in property <bool> hot;
+    in property <bool> button; // hoverStyle button: Windows 7 button-style hover; draw it if it fits your card
+    property <float> show: d.n[0];
+    property <length> main-w: d.n[1] * 1px;
+    property <length> sec-w: d.n[2] * 1px;
+    property <length> tf: d.n[3] * 1px;
+    property <length> df: d.n[4] * 1px;
+    property <int> layout: d.n[5];
+    property <int> weight: d.n[7];
+    property <length> tw: d.n[9] * 1px;
+    property <length> dw: d.n[10] * 1px;
+    property <length> pad: d.n[11] * 1px;
+    property <bool> inl: show == 1 && layout == 2;
+    property <bool> two: show == 1 && layout != 2;
+    property <bool> up: two && layout == 1;
+    property <TextHorizontalAlignment> ha: d.n[6] == 1 ? TextHorizontalAlignment.left : d.n[6] == 2 ? TextHorizontalAlignment.center : TextHorizontalAlignment.right;
+    // Lines are 1.25 × their font size.
+    property <length> lt: tf * 1.25;
+    property <length> ld: df * 1.25;
+    property <length> main-y: (root.height - (two ? lt + ld : lt)) / 2;
+    // One line: the second zone's label is this wide, its time after it. Else 0.
+    property <length> sec-l: d.n[12] * 1px;
+    property <length> sec-h: sec-l > 0px ? lt : lt + ld;
+    property <length> sec-y: (root.height - sec-h) / 2;
+    property <length> sec-x: pad + main-w + 12px;
+    // The pill, inset from the bar's edges so the hover doesn't touch them (Windows 10: flat, the
+    // bar's whole height).
+    if !button: Rectangle {
+        y: Bar.flat ? 0px : 6px;
+        height: root.height - (Bar.flat ? 0px : 12px);
+        border-radius: Bar.flat ? 0px : 10px;
+        background: hot && d.n[8] > 0 ? fg.with-alpha(0.12) : fg.with-alpha(0);
+        animate background { duration: 150ms; }
+    }
+    // Windows 7: the clock is a taskbar button too, framed only while hovered.
+    if button: AeroButton {
+        y: 2px;
+        height: root.height - 4px;
+        rest: 0;
+        hot: hot && d.n[8] > 0;
+    }
+    // Main column: the time (or the date in its place), the date over / under it or beside it.
+    Text {
+        x: pad;
+        y: main-y + (up ? ld : 0px);
+        width: inl ? tw : main-w;
+        height: lt;
+        text: show == 2 ? d.s[1] : d.s[0];
+        font-size: tf;
+        font-weight: weight;
+        color: fg;
+        horizontal-alignment: inl ? TextHorizontalAlignment.left : ha;
+        vertical-alignment: center;
+    }
+    if show == 1: Text {
+        x: inl ? pad + tw + 6px : pad;
+        y: inl ? main-y : main-y + (up ? 0px : lt);
+        width: inl ? dw : main-w;
+        height: inl ? lt : ld;
+        text: d.s[1];
+        font-size: df;
+        color: fg;
+        opacity: 0.75;
+        horizontal-alignment: inl ? TextHorizontalAlignment.left : ha;
+        vertical-alignment: center;
+    }
+    // Second zone, left-aligned after a 1 px divider: its label over its time, or beside it.
+    if sec-w > 0: Rectangle {
+        x: sec-x;
+        y: sec-y;
+        width: 1px;
+        height: sec-h;
+        background: fg.with-alpha(0.2);
+    }
+    if sec-w > 0: Text {
+        x: sec-x + 13px;
+        y: sec-y;
+        width: sec-w;
+        height: sec-l > 0px ? lt : ld;
+        text: d.s[2];
+        font-size: df;
+        color: fg;
+        opacity: 0.75;
+        vertical-alignment: center;
+    }
+    if sec-w > 0: Text {
+        x: sec-x + 13px + sec-l;
+        y: sec-y + (sec-l > 0px ? 0px : ld);
+        width: sec-w - sec-l;
+        height: lt;
+        text: d.s[3];
+        font-size: tf;
+        font-weight: weight;
+        color: fg;
+        vertical-alignment: center;
+    }
+}
+
+// Sections stacked at the y Rust gives them, all scaled by k: the time over the date, the month (its
+// title and arrows, weekday heads, six weeks, optional week numbers), extra zones, week / day text
+// (or the day pressed), day progress.
+export component ClockPop inherits Rectangle {
+    in property <WData> d;
+    in property <color> accent;
+    callback action(string, float);
+    property <float> k: d.n[0];
+    property <length> pad: 4px * k; // from the content box, for texts over the rules
+    property <float> turn: d.n[7];
+    // The month shown catches up with the one asked for: meanwhile its days slide in, faded.
+    property <float> seen: turn;
+    animate seen { duration: 220ms; easing: ease-out; }
+    property <float> late: max(-1, min(1, turn - seen));
+    property <int> wrows: d.n[11] > 0 ? 6 : 0;
+    property <int> tc: d.n[14];
+    property <color> today-bg: tc < 0 ? accent : rgb(Math.floor(tc / 65536), Math.mod(Math.floor(tc / 256), 256), Math.mod(tc, 256));
+    property <length> wkw: d.n[11] > 0 ? 24px * k : 0px;
+    property <length> cw: (root.width - wkw) / 7;
+    property <length> cy: d.n[3] * 1px + (d.n[9] > 0 ? 32px * k : 0px);
+    if d.n[2] >= 0: Text {
+        x: pad;
+        y: d.n[2] * 1px - 2px * k;
+        width: root.width - 2 * pad;
+        height: 42px * k;
+        text: d.s[9];
+        color: Fl.text;
+        font-size: 36px * k;
+        font-weight: 300;
+        vertical-alignment: center;
+    }
+    if d.n[1] >= 0: Text {
+        x: pad;
+        y: d.n[1] * 1px;
+        width: root.width - 2 * pad;
+        height: 20px * k;
+        text: d.s[8];
+        color: d.n[2] >= 0 ? Fl.text2 : Fl.text;
+        font-size: 13px * k;
+        font-weight: d.n[2] >= 0 ? 400 : 600;
+        vertical-alignment: center;
+    }
+    // A rule over the calendar when something is above it.
+    if d.n[3] > 0: FlRule {
+        x: 0;
+        y: d.n[3] * 1px - 6px * k;
+        width: root.width;
+    }
+    if d.n[3] >= 0 && d.n[9] > 0: Rectangle {
+        y: d.n[3] * 1px;
+        height: 30px * k;
+        Text {
+            x: pad;
+            width: parent.width - 130px * k;
+            text: d.s[0];
+            color: Fl.text;
+            font-size: 13px * k;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        // Back to this month, once it's another.
+        if turn != 0: FlButton {
+            x: parent.width - 58px * k - self.width;
+            y: 3px * k;
+            width: 58px * k;
+            height: 24px * k;
+            text: d.s[28];
+            font-size: 11px * k;
+            accent: root.accent;
+            clicked => {
+                root.action("today", 0);
+            }
+        }
+        for m in [-1, 1]: Rectangle {
+            x: parent.width - (m < 0 ? 54px : 26px) * k;
+            y: 2px * k;
+            width: 26px * k;
+            height: self.width;
+            border-radius: Fl.radius;
+            background: turner.pressed ? Fl.fill-press : turner.has-hover ? Fl.fill-hover : transparent;
+            animate background { duration: 120ms; }
+            Icon {
+                width: 14px * k;
+                height: self.width;
+                d: m < 0 ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6";
+                tint: Fl.text;
+            }
+            turner := TouchArea {
+                clicked => {
+                    root.action("month", m);
+                }
+            }
+        }
+    }
+    if d.n[3] >= 0: Rectangle {
+        y: cy;
+        height: 204px * k;
+        for i in 7: Text {
+            x: wkw + i * cw;
+            y: 0;
+            width: cw;
+            height: 24px * k;
+            text: d.s[i + 1];
+            color: Fl.text2;
+            opacity: (i == d.n[12] || i == d.n[13]) ? 0.55 : 1;
+            font-size: 11px * k;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        for r in wrows: Text {
+            x: 0;
+            y: (24px + r * 30px) * k;
+            width: wkw - 4px * k;
+            height: 30px * k;
+            text: d.s[12 + r];
+            color: Fl.text3;
+            font-size: 10px * k;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            x: wkw + late * 26px * k;
+            y: 24px * k;
+            width: 7 * cw;
+            height: 180px * k;
+            opacity: 1 - abs(late) * 0.8;
+            for i in 42: Day {
+                property <int> v: d.n[17 + i];
+                x: mod(i, 7) * cw;
+                y: floor(i / 7) * 30px * k;
+                width: cw;
+                height: 30px * k;
+                d: { day: mod(self.v, 100), inside: mod(self.v, 1000) >= 100, now: self.v >= 1000 };
+                fg: Fl.text;
+                dim: Fl.text2;
+                accent: today-bg;
+                on-accent: tc < 0 ? Panel.on-accent : #ffffff;
+                dot: 28px * k;
+                font: 12px * k;
+                picked: d.n[8] == i;
+                faint: mod(i, 7) == d.n[12] || mod(i, 7) == d.n[13];
+                hover: one.has-hover ? Fl.fill-hover : transparent;
+                one := TouchArea {
+                    clicked => {
+                        root.action("day", i);
+                    }
+                }
+            }
+        }
+    }
+    // Extra zones: label left, time right; a rule above them when something is above.
+    if d.n[15] > 0 && d.n[4] > 0: FlRule {
+        x: 0;
+        y: d.n[4] * 1px - 6px * k;
+        width: root.width;
+    }
+    for i in d.n[15]: Rectangle {
+        x: pad;
+        y: d.n[4] * 1px + i * 24px * k;
+        width: root.width - 2 * pad;
+        height: 24px * k;
+        Text {
+            width: parent.width;
+            text: d.s[18 + i * 2];
+            color: Fl.text2;
+            font-size: 12px * k;
+            vertical-alignment: center;
+        }
+        Text {
+            width: parent.width;
+            text: d.s[19 + i * 2];
+            color: Fl.text;
+            font-size: 13px * k;
+            font-weight: 600;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    if d.n[5] > 0: FlRule {
+        x: 0;
+        y: d.n[5] * 1px - 6px * k;
+        width: root.width;
+    }
+    if d.n[5] >= 0: Text {
+        x: pad;
+        y: d.n[5] * 1px;
+        width: root.width - 2 * pad;
+        height: 18px * k;
+        text: d.s[10];
+        color: d.n[10] > 0 ? Fl.text : Fl.text2;
+        font-size: 12px * k;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    // Day progress: Windows' progress bar (a 1 px track, the accent part 3 px) and the percentage.
+    if d.n[6] >= 0: Rectangle {
+        x: pad;
+        y: d.n[6] * 1px;
+        width: root.width - 2 * pad;
+        height: 14px * k;
+        Rectangle {
+            x: 0;
+            y: (parent.height - 1px) / 2;
+            width: parent.width - 40px * k;
+            height: 1px;
+            background: Fl.track;
+        }
+        Rectangle {
+            x: 0;
+            y: (parent.height - 3px * k) / 2;
+            width: (parent.width - 40px * k) * d.n[16];
+            height: 3px * k;
+            border-radius: 1.5px * k;
+            background: accent;
+        }
+        Text {
+            width: parent.width;
+            text: d.s[11];
+            color: Fl.text2;
+            font-size: 11px * k;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+}

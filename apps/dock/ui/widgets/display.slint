@@ -1,0 +1,308 @@
+// Display: a sun and the brightness; the popover has one
+// section per monitor, laid out by Rust (widgets/display.rs) as a list of items. Rust owns the
+// state, the hit-testing and every action; this only draws, with Windows 11's flyout look
+// (fluent.slint; no TouchAreas: Rust hit-tests, `hovered item` lights what's under the pointer).
+//   card: s = [percentage text]
+//         n = [icon px, font px, hovered (0/1), number x (-1 none), brightness 0..1 (-1 unknown)]
+//   pop:  s = [texts the items point at]
+//         n = [items, hovered item + 1 (0 none), number column w,
+//              then per item: kind, x, y, w, h, value, flag, text index]
+//         kinds: 1 monitor name (a screen + semibold name), 2 slider track (value 0..1, flag muted),
+//                3 caption, 4 pill (flag current), 5 switch (flag on; drawn 40 × 20 at the row's
+//                end), 6 rule, 7 note, 8 power button, 9 hover spot under a slider's icon (the
+//                speaker's mute), 10 rounded container behind the pills, 11 a slider's row: its
+//                icon in the 32 px cell at the left and its number at the right (text index =
+//                icon (0 sun, 1 contrast, 2 speaker) * 1024 + its name, not drawn; value + flag muted)
+//         Too tall for one column, Rust puts the controls in two (widgets/cols.rs): every item is
+//         drawn at its own x, y, w, h, never at the panel's edges.
+import { WData } from "card.slint";
+import { Speaker, PopSlider } from "sound.slint";
+import { Panel } from "../panel.slint";
+import { Fl, FlRule } from "../fluent.slint";
+
+export component Sun inherits Rectangle {
+    in property <length> size: 16px;
+    in property <color> c: #ffffff;
+    width: size;
+    height: size;
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.c;
+        stroke-width: root.size * 1.8 / 24;
+        stroke-line-cap: round;
+        commands: "M12 8.25a3.75 3.75 0 1 0 0 7.5a3.75 3.75 0 1 0 0-7.5z M12 3v1.5 M12 19.5V21 M3 12h1.5 M19.5 12H21 M5.64 5.64l1.06 1.06 M17.3 17.3l1.06 1.06 M5.64 18.36l1.06-1.06 M17.3 6.7l1.06-1.06";
+    }
+}
+
+component Contrast inherits Rectangle {
+    in property <length> size: 16px;
+    in property <color> c: #ffffff;
+    width: size;
+    height: size;
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.c;
+        stroke-width: root.size * 1.8 / 24;
+        commands: "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z";
+    }
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: root.c;
+        commands: "M12 4a8 8 0 0 1 0 16z";
+    }
+}
+
+export component DisplayView inherits Rectangle {
+    in property <WData> d;
+    in property <color> fg;
+    in property <color> accent;
+    in property <length> icon;
+    in property <bool> top;
+    in property <bool> hot;
+    in property <bool> button; // hoverStyle button: Windows 7 button-style hover; draw it if it fits your card
+    property <length> sz: d.n[0] * 1px;
+    Rectangle {
+        y: 6px;
+        height: root.height - 12px;
+        border-radius: 10px;
+        background: hot && d.n[2] > 0.5 ? fg.with-alpha(0.12) : fg.with-alpha(0);
+        animate background { duration: 150ms; }
+        Sun {
+            x: 8px;
+            y: (parent.height - sz) / 2;
+            size: sz;
+            c: fg;
+        }
+        if d.n[3] >= 0: Text {
+            x: d.n[3] * 1px;
+            y: 0;
+            height: parent.height;
+            text: d.s[0];
+            font-size: d.n[1] * 1px;
+            font-weight: 600;
+            color: fg;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component DisplayPop inherits Rectangle {
+    in property <WData> d;
+    in property <color> accent;
+    callback action(string, float);
+    property <int> count: d.n[0];
+    property <int> hov: d.n[1];
+    property <length> numw: d.n[2] * 1px;
+    // Every item draws in a full-size layer at its own x / y (a Rectangle centres children that
+    // have none, so every sized child gets both).
+    for i in count: Rectangle {
+        property <int> b: 3 + i * 8;
+        property <int> k: d.n[b];
+        property <length> ix: d.n[b + 1] * 1px;
+        property <length> iy: d.n[b + 2] * 1px;
+        property <length> iw: d.n[b + 3] * 1px;
+        property <length> ih: d.n[b + 4] * 1px;
+        property <float> val: d.n[b + 5];
+        property <bool> flag: d.n[b + 6] > 0.5;
+        property <int> si: d.n[b + 7];
+        property <int> icon: Math.floor(si / 1024);
+        property <bool> lit: hov == i + 1;
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        // A small screen on its stand (Windows' display glyph).
+        if k == 1: Path {
+            x: ix;
+            y: iy + (ih - 12px) / 2;
+            width: 12px;
+            height: 12px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            fill: transparent;
+            stroke: Fl.text2;
+            stroke-width: 2.2px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            commands: "M4.5 3.5h15a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2z M12 17.5v3.5 M8 21h8";
+        }
+        if k == 1: Text {
+            x: ix + 16px;
+            y: iy;
+            width: iw - 16px;
+            height: ih;
+            text: d.s[si];
+            font-size: 13px;
+            font-weight: 600;
+            color: Fl.text;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        if k == 11 && icon == 0: Sun {
+            x: ix + 9px;
+            y: iy + (ih - 14px) / 2;
+            size: 14px;
+            c: Fl.text2;
+        }
+        if k == 11 && icon == 1: Contrast {
+            x: ix + 9px;
+            y: iy + (ih - 14px) / 2;
+            size: 14px;
+            c: Fl.text2;
+        }
+        if k == 11 && icon == 2: Speaker {
+            x: ix + 9px;
+            y: iy + (ih - 14px) / 2;
+            size: 14px;
+            c: Fl.text2;
+            waves: flag ? 0 : 1;
+            cross: flag;
+        }
+        if k == 11: Text {
+            x: ix + iw - numw - 8px; // display.rs NUM_END
+            y: iy;
+            width: numw;
+            height: ih;
+            text: Math.round(val * 100);
+            font-size: 12.5px;
+            font-weight: 600;
+            color: Fl.text;
+            opacity: flag ? 0.4 : 1;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        if k == 2: PopSlider {
+            x: ix;
+            y: iy + (ih - 14px) / 2;
+            width: iw;
+            value: val;
+            muted: flag;
+            hot: lit;
+            accent: root.accent;
+        }
+        if k == 3: Text {
+            x: ix;
+            y: iy;
+            width: iw;
+            height: ih;
+            text: d.s[si];
+            font-size: 12px;
+            color: Fl.text;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        if k == 10: Rectangle {
+            x: ix;
+            y: iy;
+            width: iw;
+            height: ih;
+            // Windows' segmented control: a recessed track with a hairline border.
+            border-radius: Fl.radius + 2px;
+            background: Fl.fill-press;
+            border-width: 1px;
+            border-color: Fl.stroke;
+        }
+        if k == 4: Rectangle {
+            x: ix;
+            y: iy;
+            width: iw;
+            height: ih;
+            border-radius: Fl.radius;
+            background: flag ? (lit ? accent.brighter(0.08) : accent) : lit ? Fl.fill-hover : transparent;
+            animate background { duration: 120ms; }
+            Text {
+                x: 2px;
+                y: 0;
+                width: parent.width - 4px;
+                height: parent.height;
+                text: d.s[si];
+                font-size: 12px;
+                font-weight: flag ? 600 : 400;
+                color: flag ? Panel.on-accent : Fl.text;
+                overflow: elide;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        // Windows' toggle switch (fluent.slint `FlSwitch`'s look, drawn here: Rust takes the clicks).
+        if k == 5: Rectangle {
+            x: ix + iw - 40px;
+            y: iy + (ih - 20px) / 2;
+            width: 40px;
+            height: 20px;
+            border-radius: 10px;
+            background: flag ? (lit ? accent.brighter(0.08) : accent) : lit ? Fl.fill-hover : Fl.fill-press;
+            border-width: flag ? 0px : 1px;
+            border-color: Fl.text2;
+            animate background { duration: 150ms; }
+            Rectangle {
+                property <length> kk: lit ? 14px : 12px;
+                x: (flag ? parent.width - 10px : 10px) - self.kk / 2;
+                y: (parent.height - self.kk) / 2;
+                width: self.kk;
+                height: self.kk;
+                border-radius: self.kk / 2;
+                background: flag ? Panel.on-accent : Fl.text2;
+                animate x, y, width, height { duration: 150ms; easing: ease-out; }
+            }
+        }
+        // A rule as wide as the panel (past the padding), as Windows' between sections.
+        if k == 6: FlRule {
+            x: 0;
+            y: iy;
+            width: root.width;
+        }
+        if k == 7: Text {
+            x: ix;
+            y: iy;
+            width: iw;
+            height: ih;
+            text: d.s[si];
+            font-size: 11px;
+            color: Fl.text3;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        if k == 8: Rectangle {
+            x: ix;
+            y: iy;
+            width: iw;
+            height: ih;
+            // A Windows button: a soft fill, a hairline border, 4 px corners.
+            border-radius: Fl.radius;
+            background: lit ? Fl.fill-hover : Fl.fill;
+            border-width: 1px;
+            border-color: Fl.stroke;
+            animate background { duration: 120ms; }
+            Path {
+                x: 4px;
+                y: 4px;
+                width: 12px;
+                height: 12px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                stroke: lit ? Fl.text : Fl.text2;
+                stroke-width: 2.2px;
+                stroke-line-cap: round;
+                commands: "M12 3.5v8 M7 6.4a7.5 7.5 0 1 0 10 0";
+            }
+        }
+        if k == 9: Rectangle {
+            x: ix;
+            y: iy;
+            width: iw;
+            height: ih;
+            border-radius: Fl.radius;
+            background: lit ? Fl.fill-hover : transparent;
+        }
+    }
+}

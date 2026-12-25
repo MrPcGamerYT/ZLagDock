@@ -1,0 +1,181 @@
+// Widgets: the views by kind (one line per type), the popover window and the text measurer.
+import { WData } from "card.slint";
+import { Panel } from "../panel.slint";
+import { Fl } from "../fluent.slint";
+import { ClockView, ClockPop } from "clock.slint";
+import { MediaView, MediaPop } from "media.slint";
+import { SoundPop } from "sound.slint";
+import { SystemView, SystemPop } from "system.slint";
+import { WeatherView, WeatherPop } from "weather.slint";
+import { AiView, AiPop } from "ai.slint";
+import { DisplayView, DisplayPop } from "display.slint";
+import { AgendaView, AgendaPop } from "agenda.slint";
+import { BatteryPop } from "battery.slint";
+import { NetworkPop } from "network.slint";
+import { BluetoothPop } from "bluetooth.slint";
+import { NotificationsPop } from "notifications.slint";
+// Windows' tray icons (sound, network, battery, bluetooth, notifications, keyboard, awake: widgets/mod.rs `HOSTED`) on the bar are the icon as the tray draws it.
+import { SysIconView } from "sysicon.slint";
+import { PeripheralsView, PeripheralsPop } from "peripherals.slint";
+import { KeyboardPop } from "keyboard.slint";
+// Any card down a vertical bar (widgets/stack.rs).
+import { StackView } from "stack.slint";
+import { DesktopView, DesktopPop } from "desktop.slint";
+import { ClipboardView, ClipboardPop } from "clipboard.slint";
+import { AwakePop } from "awake.slint";
+import { PrivacyView, PrivacyPop } from "privacy.slint";
+import { CommandView, CommandPop } from "command.slint";
+// new-widget: imports end
+
+// One card's content, drawn inside the dock (x / width: its content box; height: the bar).
+// Nothing here depends on the magnifier: it is not re-evaluated while icons animate.
+export component WidgetView inherits Rectangle {
+    in property <WData> d;
+    in property <color> fg; // dock text colour (dark on a light glass)
+    in property <color> accent;
+    in property <length> icon; // the dock's icon size: scale with it
+    in property <bool> top; // dock on the top edge
+    in property <bool> hot; // the pointer is over this card
+    in property <bool> button; // hoverStyle "button": hover lights a Windows 7 button (each view draws it if it fits)
+    if d.kind == "clock": ClockView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "media": MediaView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "sound": SysIconView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "system": SystemView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "weather": WeatherView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "ai": AiView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "display": DisplayView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "agenda": AgendaView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "battery": SysIconView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "network": SysIconView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "bluetooth": SysIconView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "notifications": SysIconView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "peripherals": PeripheralsView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "keyboard": SysIconView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "desktop": DesktopView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "clipboard": ClipboardView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "awake": SysIconView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "privacy": PrivacyView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    if d.kind == "command": CommandView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+    // new-widget: views end
+    if d.kind == "stack": StackView { width: root.width; height: root.height; d: root.d; fg: root.fg; accent: root.accent; icon: root.icon; top: root.top; hot: root.hot; button: root.button; }
+}
+
+// A widget's panel: Windows 11's flyout (fluent.slint), with the type's content inside (1 px
+// border + 6 / 5 px padding around the content box: Fl.pad-x / pad-y). The bar's popover window
+// (WidgetPop) holds it, and so do Settings' previews (settings/stage.slint `PanelPreview`).
+export component WidgetPanel inherits Rectangle {
+    in property <WData> d;
+    in property <color> accent;
+    // Slint's `animation-tick()` when `d` was made (platform::tick_ms): a view that runs on by
+    // itself (media's lyrics) counts from it.
+    in property <duration> clock-at;
+    // Taken off the bar to float on the desktop (widgets/mod.rs `Float`), and kept above the windows.
+    in property <bool> floating;
+    in property <bool> pinned;
+    // Its content alone: who holds it draws the panel (a bubble growing, WidgetPop).
+    in property <bool> bare;
+    // A type's popover asks Rust for something (id, value): Widget::pop_action.
+    callback action(string, float);
+    border-radius: Fl.corner;
+    background: bare ? transparent : Panel.bg;
+    border-width: bare ? 0px : Fl.edge-w; // 1 px; the flat look's (Windows 8.1) 2 px
+    border-color: Fl.edge;
+    if d.kind == "clock": ClockPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    if d.kind == "media": MediaPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; clock-at: root.clock-at; floating: root.floating; pinned: root.pinned; action(id, v) => { root.action(id, v); } }
+    if d.kind == "sound": SoundPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    if d.kind == "system": SystemPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    if d.kind == "weather": WeatherPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    if d.kind == "ai": AiPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    if d.kind == "display": DisplayPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    if d.kind == "agenda": AgendaPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    if d.kind == "battery": BatteryPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    if d.kind == "network": NetworkPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    if d.kind == "bluetooth": BluetoothPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    if d.kind == "notifications": NotificationsPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    if d.kind == "peripherals": PeripheralsPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    if d.kind == "keyboard": KeyboardPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    if d.kind == "desktop": DesktopPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    if d.kind == "clipboard": ClipboardPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    if d.kind == "awake": AwakePop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    if d.kind == "privacy": PrivacyPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    if d.kind == "command": CommandPop { x: Fl.pad-x; y: Fl.pad-y; width: root.width - 2 * Fl.pad-x; height: root.height - 2 * Fl.pad-y; d: root.d; accent: root.accent; action(id, v) => { root.action(id, v); } }
+    // new-widget: pops end
+}
+
+// A widget's popover (its own layered window, see widgets/mod.rs): its panel, fading in.
+export component WidgetPop inherits Window {
+    default-font-family: "Segoe UI Variable Text"; // Windows 11's own
+    background: transparent;
+    in property <WData> d;
+    in property <color> accent;
+    in property <bool> shown; // false on the first frame, then true: fades in
+    in property <duration> clock-at;
+    in property <bool> floating;
+    in property <bool> pinned;
+    // Growing out of its bubble (widgets/grow.rs): the window reaches over the bubble, beside the
+    // content. What shows is a box, from the bubble's to the whole window (gx, gy, gw, gh, its
+    // corner gr); the content, where it ends up all along, comes in with `reveal`.
+    in property <bool> grow;
+    in property <length> content-y;
+    in property <length> content-w;
+    in property <length> content-h;
+    in property <length> gx;
+    in property <length> gy;
+    in property <length> gw;
+    in property <length> gh;
+    in property <length> gr;
+    in property <float> reveal;
+    // Poured out of its island instead (popups/pour.rs): just what's in it.
+    in property <bool> poured;
+    in property <length> content-x;
+    callback action(string, float);
+    property <bool> box: grow && !poured;
+    Rectangle {
+        x: box ? gx : 0px;
+        y: box ? gy : 0px;
+        width: box ? gw : root.width;
+        height: box ? gh : root.height;
+        border-radius: box ? gr : 0px;
+        clip: box;
+        background: box ? Panel.bg : transparent;
+        border-width: box ? 1px : 0px;
+        border-color: Fl.edge;
+        // It covers its bubble, whose click closes it: so does one here, on nothing else.
+        if box: TouchArea {
+            clicked => {
+                root.action("grow:close", 0);
+            }
+        }
+        WidgetPanel {
+            x: poured ? content-x : grow ? (root.width - self.width) / 2 - gx : 0px;
+            y: poured ? content-y : grow ? content-y - gy : 0px;
+            width: grow ? content-w : root.width;
+            height: grow ? content-h : root.height;
+            bare: grow;
+            opacity: poured ? 1 : grow ? reveal : root.shown ? 1 : 0;
+            animate opacity { duration: grow ? 0ms : 160ms; }
+            d: root.d;
+            accent: root.accent;
+            clock-at: root.clock-at;
+            floating: root.floating;
+            pinned: root.pinned;
+            action(id, v) => {
+                root.action(id, v);
+            }
+        }
+    }
+}
+
+// Never shown: Rust measures text with it (widgets::text_w) to size the cards.
+export component Measure inherits Window {
+    default-font-family: "Segoe UI Variable Text"; // Windows 11's own
+    in property <string> text;
+    in property <length> size: 12px;
+    in property <int> weight: 400;
+    out property <length> w: t.preferred-width;
+    t := Text {
+        text: root.text;
+        font-size: root.size;
+        font-weight: root.weight;
+    }
+}

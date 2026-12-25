@@ -1,0 +1,402 @@
+// A big update's announcement (Rust: settings_app/show.rs): over the whole window, chapter by chapter,
+// ZLagDock's own bar, panels and Start menus at work over the user's wallpaper. Rust draws those in
+// memory and gives each frame as a picture (`picture`); the words, the pointer, Alt + Tab and the
+// buttons are drawn here. Opened with the news of a release that has one (news.rs).
+import { Kit, KitButton, KitVariant, KitTextButton, KitIconButton, KitFocus } from "../kit/kit.slint";
+import { KitSheets } from "../kit/sheet.slint";
+import { StartGlyph } from "../apps/start.slint";
+import { SwitchPanel, SwitchItem, SwitchKey, Picture } from "../popups/switcher.slint";
+import { PourGlass, PourShape } from "../popups/pour.slint";
+
+export global Show {
+    // The wallpaper, and over it, from `top` down, `high` of what moves (at the window's own pixels).
+    in property <image> wall;
+    in property <image> picture;
+    in property <length> top;
+    in property <length> high;
+    // The chapter, how far through it (0-1), and which of its lines shows.
+    in property <int> chapter;
+    in property <float> along;
+    in property <int> line;
+    // The look on the bar, by its name (the templates' chapter).
+    in property <string> look;
+    in property <string> version;
+    // The pointer: where, whether it shows, and how many times it has pressed.
+    in property <length> cx;
+    in property <length> cy;
+    in property <bool> pointer;
+    in property <int> presses;
+    // Alt + Tab: up, its windows and keys, the one picked.
+    in property <bool> tabs;
+    in property <[SwitchItem]> items;
+    in property <[SwitchKey]> keys;
+    in-out property <length> tabs-w;
+    in-out property <length> tabs-h;
+    // It comes out of the apps' island: the shape, where that starts, the panel in it.
+    in property <PourShape> poured;
+    in property <length> pour-x;
+    in property <length> pour-y;
+    in property <length> tabs-x;
+    in property <length> tabs-y;
+    in property <int> hot;
+    out property <int> last: 5;
+    // To chapter `i`; away ("": closed; "islands", "news").
+    callback go(int);
+    callback leave(string);
+}
+
+// A chapter's words: they rise in as it starts and go up as the next one does.
+component Words inherits Rectangle {
+    in property <int> at;
+    in property <string> title;
+    in property <[string]> lines;
+    in property <length> size: 38px;
+    // Where they end, with a line or two under the title.
+    out property <length> under: title.height + 66px;
+    property <bool> on: Show.chapter == root.at;
+    property <float> k: root.on ? 1 : 0;
+    animate k { duration: Kit.ms(root.on ? 620ms : 260ms); delay: Kit.ms(root.on ? 180ms : 0ms); easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    visible: root.k > 0;
+    title := Text {
+        y: (1 - root.k) * (root.on ? 26px : -18px);
+        width: parent.width;
+        text: root.title;
+        horizontal-alignment: center;
+        font-family: "Segoe UI Variable Display";
+        font-size: root.size;
+        font-weight: 700;
+        color: white;
+        opacity: root.k;
+        wrap: word-wrap;
+    }
+    for l[i] in root.lines: Text {
+        property <bool> on: root.on && Show.line == i;
+        property <float> k: self.on ? 1 : 0;
+        animate k { duration: Kit.ms(self.on ? 520ms : 200ms); delay: Kit.ms(self.on ? 240ms : 0ms); easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        visible: self.k > 0;
+        x: (parent.width - self.width) / 2;
+        y: title.height + 10px + (1 - self.k) * (self.on ? 16px : -10px);
+        width: min(parent.width, 640px);
+        text: l;
+        horizontal-alignment: center;
+        font-size: 16px;
+        color: #ffffffd9;
+        opacity: self.k;
+        wrap: word-wrap;
+    }
+}
+
+// A ring of light going out from the middle.
+component Ring inherits Rectangle {
+    in property <duration> wait;
+    in property <length> reach;
+    property <float> k;
+    init => {
+        self.k = 1;
+    }
+    animate k { duration: Kit.ms(1500ms); delay: Kit.ms(root.wait); easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    visible: root.k > 0 && root.k < 1;
+    width: 60px + (root.reach - 60px) * root.k;
+    height: self.width;
+    border-radius: self.width / 2;
+    border-width: 1px + 3px * (1 - root.k);
+    border-color: Kit.accent;
+    opacity: 0.9 * (1 - root.k);
+}
+
+export component ShowSheet inherits Rectangle {
+    background: #08090c;
+    // The words of the opening, the templates and the end are in the middle; the others leave it to
+    // the panels.
+    property <bool> mid: Show.chapter == 0 || Show.chapter == 4 || Show.chapter == Show.last;
+    keys := FocusScope {
+        init => {
+            self.focus();
+        }
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                Show.leave("");
+                return accept;
+            }
+            if e.text == Key.RightArrow || e.text == " " {
+                Show.go(min(Show.last, Show.chapter + 1));
+                return accept;
+            }
+            if e.text == Key.LeftArrow {
+                Show.go(max(0, Show.chapter - 1));
+                return accept;
+            }
+            reject
+        }
+        // Nothing under it hears the pointer.
+        TouchArea { }
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: Show.wall;
+            image-fit: fill;
+            property <float> lit: Show.wall.width > 0 ? 1 : 0;
+            opacity: self.lit;
+            animate lit { duration: Kit.ms(1200ms); easing: ease-out; }
+        }
+        // Darker as it opens and at the end, for the words in the middle.
+        Rectangle {
+            background: #06070b;
+            opacity: Show.chapter == 0 ? 0.62 : Show.chapter == 4 ? 0.3 : Show.chapter == Show.last ? 0.66 : 0;
+            animate opacity { duration: Kit.ms(900ms); easing: ease-in-out; }
+        }
+        Rectangle {
+            height: parent.height * 0.5;
+            y: 0;
+            background: @linear-gradient(180deg, #000000b8 0%, #00000070 45%, #00000000 100%);
+            opacity: root.mid ? 0 : 1;
+            animate opacity { duration: Kit.ms(700ms); easing: ease-in-out; }
+        }
+        // Alt + Tab, the window picked behind it.
+        tabs := Rectangle {
+            property <float> k: Show.tabs ? 1 : 0;
+            animate k { duration: Kit.ms(320ms); easing: cubic-bezier(0.22, 1, 0.36, 1); }
+            property <SwitchItem> on: Show.items[max(0, Show.hot)];
+            Picture {
+                visible: tabs.k > 0;
+                y: 150px;
+                width: parent.width * 0.8;
+                height: parent.height - 250px;
+                demo: true;
+                n: max(0, Show.hot);
+                opacity: 0.55 * tabs.k;
+            }
+            if Show.poured.on: PourGlass {
+                x: Show.pour-x;
+                y: Show.pour-y;
+                width: parent.width;
+                height: parent.height;
+                p: Show.poured;
+            }
+            if Show.poured.on: Rectangle {
+                x: Show.pour-x + Show.poured.x;
+                y: Show.pour-y + Show.poured.y;
+                width: Show.poured.w;
+                height: Show.poured.h;
+                border-radius: Show.poured.r;
+                clip: true;
+                opacity: Show.poured.reveal;
+                SwitchPanel {
+                    x: Show.tabs-x - Show.poured.x;
+                    y: Show.tabs-y - Show.poured.y + Show.poured.rise;
+                    bare: true;
+                    width: Show.tabs-w;
+                    height: Show.tabs-h;
+                    demo: true;
+                    kind: 0;
+                    items: Show.items;
+                    keys: Show.keys;
+                    hot: Show.hot;
+                    hx: tabs.on.x;
+                    hy: tabs.on.y;
+                    hw: tabs.on.w;
+                    hh: tabs.on.h;
+                    animate hx, hy, hw, hh { duration: Kit.ms(300ms); easing: cubic-bezier(0.3, 1.35, 0.5, 1); }
+                    icon-px: 18px;
+                    find: true;
+                    hint: Kit.t("Type to find a window", "Escribe para buscar una ventana");
+                }
+            }
+        }
+        if Show.high > 0: Image {
+            x: 0;
+            y: Show.top;
+            width: parent.width;
+            height: Show.high;
+            source: Show.picture;
+            image-fit: fill;
+        }
+        // The opening: the logo lands, light goes out from it.
+        if Show.chapter == 0: Rectangle {
+            Ring {
+                y: parent.height * 0.34 - self.height / 2;
+                reach: 900px;
+                wait: 420ms;
+            }
+            Ring {
+                y: parent.height * 0.34 - self.height / 2;
+                reach: 1500px;
+                wait: 600ms;
+            }
+            StartGlyph {
+                property <float> k;
+                init => {
+                    self.k = 1;
+                }
+                animate k { duration: Kit.ms(760ms); easing: cubic-bezier(0.3, 1.55, 0.45, 1); }
+                x: (parent.width - self.width) / 2;
+                y: parent.height * 0.34 - self.height / 2;
+                width: max(1px, 104px * self.k);
+                height: self.width;
+                icon: "ZLagDock";
+            }
+        }
+        words := Rectangle {
+            property <length> side: 48px;
+            x: self.side;
+            width: parent.width - 2 * self.side;
+            Words {
+                at: 0;
+                y: parent.height * 0.34 + 78px;
+                size: 64px;
+                title: "ZLagDock " + Show.version;
+                lines: [Kit.t("Your taskbar has never moved like this.", "Tu barra de tareas nunca se había movido así.")];
+            }
+            Words {
+                at: 1;
+                y: 62px;
+                title: Kit.t("Everything on its own island", "Cada cosa, en su isla");
+                lines: [Kit.t("Click one and it grows into its panel while the others make room.", "Haz clic en una y crece hasta ser su panel mientras las demás le hacen sitio.")];
+            }
+            Words {
+                at: 2;
+                y: 62px;
+                title: Kit.t("Start pours out of the bar", "Inicio sale de la propia barra");
+                lines: [
+                    Kit.t("Dashboard: your apps, the calendar and your folders.", "Tablero: tus apps, el calendario y tus carpetas."),
+                    Kit.t("Quick search: type and go.", "Búsqueda rápida: escribe y listo."),
+                    Kit.t("Blocks: pick a template or put it together yourself, with your widgets' panels inside.", "Bloques: elige una plantilla o móntalo tú, con los paneles de tus widgets dentro."),
+                ];
+            }
+            Words {
+                at: 3;
+                y: 62px;
+                title: Kit.t("Alt + Tab, your way", "Alt + Tab a tu manera");
+                lines: [Kit.t("Thumbnails, big icons or a list. Type to find a window.", "Miniaturas, iconos grandes o una lista. Escribe para encontrar una ventana.")];
+            }
+            Words {
+                at: 4;
+                y: parent.height * 0.4;
+                size: 46px;
+                title: Kit.t("A new look in one click", "Otro aspecto en un clic");
+                lines: [Kit.t("Template: ", "Plantilla: ") + Show.look];
+            }
+            end := Words {
+                at: Show.last;
+                y: parent.height * 0.32;
+                size: 54px;
+                title: Kit.t("Now it's yours", "Ahora es tuya");
+                lines: [Kit.t("Put on the Islands, or see everything new one by one.", "Ponte las Islas, o mira una a una todas las novedades.")];
+            }
+        }
+        // What to do now.
+        if Show.chapter == Show.last: VerticalLayout {
+            property <float> k;
+            init => {
+                self.k = 1;
+            }
+            animate k { duration: Kit.ms(560ms); delay: Kit.ms(520ms); easing: cubic-bezier(0.22, 1, 0.36, 1); }
+            opacity: self.k;
+            y: end.y + end.under + (1 - self.k) * 20px;
+            width: parent.width;
+            height: self.preferred-height;
+            spacing: 14px;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 10px;
+                KitButton {
+                    variant: KitVariant.accent;
+                    text: Kit.t("See the Islands templates", "Ver las plantillas de Islas");
+                    clicked => {
+                        Show.leave("islands");
+                    }
+                }
+                KitButton {
+                    text: Kit.t("Everything new", "Todas las novedades");
+                    clicked => {
+                        Show.leave("news");
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: center;
+                KitTextButton {
+                    text: Kit.t("Play it again", "Verlo otra vez");
+                    clicked => {
+                        Show.go(0);
+                    }
+                }
+            }
+        }
+        // The press, and the pointer over everything it points at.
+        for i in [mod(Show.presses, 2)]: Rectangle {
+            property <float> k;
+            init => {
+                self.k = Show.presses > 0 ? 1 : 0;
+            }
+            animate k { duration: Kit.ms(420ms); easing: ease-out; }
+            visible: Show.presses > 0 && self.k < 1;
+            width: 8px + 34px * self.k;
+            height: self.width;
+            x: Show.cx - self.width / 2;
+            y: Show.cy - self.height / 2;
+            border-radius: self.width / 2;
+            border-width: 2px;
+            border-color: white;
+            opacity: 1 - self.k;
+        }
+        Path {
+            x: Show.cx;
+            y: Show.cy;
+            width: 19px;
+            height: 27px;
+            viewbox-width: 19;
+            viewbox-height: 27;
+            commands: "M1 1 L1 20.5 L5.6 16.2 L8.7 23.6 L12 22.2 L8.9 15 L15.4 14.6 Z";
+            fill: white;
+            stroke: #000000d0;
+            stroke-width: 1.3px;
+            opacity: Show.pointer ? 1 : 0;
+            animate opacity { duration: Kit.ms(260ms); }
+        }
+        // How far along: a segment a chapter, each a way to go to it.
+        bars := HorizontalLayout {
+            x: (parent.width - self.width) / 2;
+            y: 14px;
+            width: min(420px, parent.width - 260px);
+            height: 24px;
+            spacing: 6px;
+            for i in Show.last + 1: TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    Show.go(i);
+                }
+                Rectangle {
+                    height: parent.has-hover ? 5px : 3px;
+                    border-radius: self.height / 2;
+                    background: #ffffff40;
+                    clip: true;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * (i < Show.chapter ? 1 : i > Show.chapter ? 0 : Show.along);
+                        background: white;
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            x: parent.width - self.width - 14px;
+            y: 10px;
+            width: self.preferred-width;
+            height: 32px;
+            spacing: 6px;
+            if Show.chapter < Show.last: KitTextButton {
+                text: Kit.t("Skip", "Saltar");
+                clicked => {
+                    Show.go(Show.last);
+                }
+            }
+            KitIconButton {
+                commands: "M6 6l12 12M18 6L6 18";
+                clicked => {
+                    Show.leave("");
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,24 @@
+// An app's taskbar progress (ITaskbarList3): `value` (0..1) filled from the left, or a sliding
+// segment while indeterminate; green, yellow when paused, red on error. Tiles only create it
+// while there is progress, so the indeterminate slide (animation-tick) keeps the loop awake
+// only then.
+export component ProgressFill inherits Rectangle {
+    // TBPFLAG: 1 indeterminate, 2 normal, 4 error, 8 paused.
+    in property <int> state;
+    in property <float> value;
+    in property <float> alpha: 1;
+    property <color> c: state == 4 ? #e8473c : state == 8 ? #f2c037 : #3fc160;
+    clip: true;
+
+    if state != 1: Rectangle {
+        x: 0;
+        width: parent.width * clamp(value, 0, 1);
+        background: c.with-alpha(alpha);
+    }
+    if state == 1: Rectangle {
+        property <float> phase: mod(animation-tick() / 1ms, 1600) / 1600;
+        width: parent.width * 0.4;
+        x: (parent.width + self.width) * phase - self.width;
+        background: @linear-gradient(90deg, c.with-alpha(0) 0%, c.with-alpha(alpha) 50%, c.with-alpha(0) 100%);
+    }
+}

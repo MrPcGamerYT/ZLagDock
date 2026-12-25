@@ -1,0 +1,10 @@
+{
+  "labels": { "type": "any", "default": {} },
+  "hover": {
+    "type": "object",
+    "fields": {
+      "keyboard": { "type": "bool", "default": true },
+      "link": { "type": "bool", "default": true }
+    }
+  }
+}

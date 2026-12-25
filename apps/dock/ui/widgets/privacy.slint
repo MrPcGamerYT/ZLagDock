@@ -1,0 +1,202 @@
+// Privacy: which apps are using the microphone and the camera. Rust (widgets/privacy.rs) reads
+// them and lays out card and panel; this only draws, the panel with Windows 11's flyout look
+// (fluent.slint). The panel's actions: "mic" (mute / unmute the microphone in use) and "settings"
+// (the footer's link: Windows' privacy settings), v = 0.
+//   card: s = []
+//         n = [glyph px, items, then per item: kind (0 microphone, 1 camera), x, muted (0/1: the
+//              microphone slashed), idle (0/1: dimmed, nothing uses it)]
+//   pop:  s = [microphone title, camera title, link, microphone's "no app" line, camera's "no app"
+//              line, the microphone's apps..., the camera's apps...]
+//         n = [microphone y, camera y, rule y, footer y, microphone's apps, camera's apps,
+//              microphone switch (-1: no microphone, 0: muted, 1: on)]
+//         (a y of -1: not shown)
+import { WData } from "card.slint";
+import { Fl, FlFooter, FlRule, FlSwitch } from "../fluent.slint";
+
+// A microphone (slashed while muted) or a camera, as a line icon on a 24 x 24 grid (the microphone
+// is sound.slint's).
+export component PrivGlyph inherits Rectangle {
+    in property <int> kind;
+    in property <color> ink;
+    in property <bool> slash;
+    property <length> sw: max(1px, root.width * 1.8 / 24);
+    Path {
+        width: root.width;
+        height: root.height;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: transparent;
+        stroke: root.ink;
+        stroke-width: root.sw;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: root.kind == 1 ? "M4 6.5h10a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 16V8A1.5 1.5 0 0 1 4 6.5z M15.5 10.5l5-3v9l-5-3"
+            : "M12 3.5a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0v-5a3 3 0 0 1 3-3z M5.5 11.5a6.5 6.5 0 0 0 13 0 M12 18v3";
+    }
+    if root.slash: Path {
+        width: root.width;
+        height: root.height;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: transparent;
+        stroke: root.ink;
+        stroke-width: root.sw;
+        stroke-line-cap: round;
+        commands: "M4 4l16 16";
+    }
+}
+
+export component PrivacyView inherits Rectangle {
+    in property <WData> d;
+    in property <color> fg; // dock text colour
+    in property <color> accent;
+    in property <length> icon; // the dock's icon size
+    in property <bool> top; // dock on the top edge
+    in property <bool> hot; // the pointer is over the card
+    in property <bool> button; // hoverStyle "button" (not drawn, as the other glyph cards)
+    property <length> sz: d.n[0] * 1px;
+    property <int> items: d.n[1];
+    for i in root.items: PrivGlyph {
+        property <int> k: 2 + i * 4;
+        x: root.d.n[self.k + 1] * 1px;
+        y: (root.height - root.sz) / 2;
+        width: root.sz;
+        height: root.sz;
+        kind: root.d.n[self.k];
+        ink: root.fg;
+        slash: root.d.n[self.k + 2] > 0.5;
+        opacity: root.d.n[self.k + 3] > 0.5 ? 0.45 : 1;
+    }
+}
+
+// A section's title row: its glyph, its title and (the microphone's) the mute switch, the whole
+// row taking the click, as the volume panel's microphone row.
+component PrivHead inherits Rectangle {
+    in property <int> kind;
+    in property <string> title;
+    // -2: no switch; -1: unavailable, 0: muted, 1: on.
+    in property <int> state: -2;
+    in property <color> accent;
+    callback toggled();
+    height: 32px;
+    PrivGlyph {
+        x: 9px;
+        y: 9px;
+        width: 14px;
+        height: 14px;
+        kind: root.kind;
+        ink: Fl.text2;
+        slash: root.state == 0;
+    }
+    Text {
+        x: 38px;
+        y: 0;
+        width: root.width - 38px - (root.state >= -1 ? 48px : 0px);
+        height: 32px;
+        text: root.title;
+        font-size: 12px;
+        font-weight: 600;
+        color: Fl.text;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    if root.state >= 0: TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.toggled();
+        }
+    }
+    if root.state >= -1: FlSwitch {
+        x: root.width - 40px;
+        y: 6px;
+        state: root.state;
+        accent: root.accent;
+        toggled => {
+            root.toggled();
+        }
+    }
+}
+
+// An app's row under its section's title (or, with none, the line saying so), 24 px.
+component PrivApp inherits Text {
+    in property <bool> note;
+    x: 38px;
+    height: 24px;
+    font-size: 12px;
+    color: root.note ? Fl.text3 : Fl.text2;
+    overflow: elide;
+    vertical-alignment: center;
+}
+
+// The panel: the microphone's section (title, mute switch, its apps), a rule, the camera's
+// section (title, its apps), the link to Windows' privacy settings in the footer band.
+export component PrivacyPop inherits Rectangle {
+    in property <WData> d;
+    in property <color> accent;
+    callback action(string, float);
+    property <length> mic-y: d.n[0] * 1px;
+    property <length> cam-y: d.n[1] * 1px;
+    property <int> nmic: d.n[4];
+    property <int> ncam: d.n[5];
+
+    if root.d.n[0] >= 0: PrivHead {
+        x: 0;
+        y: root.mic-y;
+        width: root.width;
+        kind: 0;
+        title: root.d.s[0];
+        state: root.d.n[6];
+        accent: root.accent;
+        toggled => {
+            root.action("mic", 0);
+        }
+    }
+    if root.d.n[0] >= 0 && root.nmic == 0: PrivApp {
+        y: root.mic-y + 32px;
+        width: root.width - 38px;
+        note: true;
+        text: root.d.s[3];
+    }
+    for i in (root.d.n[0] >= 0 ? root.nmic : 0): PrivApp {
+        y: root.mic-y + 32px + i * 24px;
+        width: root.width - 38px;
+        text: root.d.s[5 + i];
+    }
+
+    if root.d.n[2] >= 0: FlRule {
+        x: 0;
+        y: root.d.n[2] * 1px;
+        width: root.width;
+    }
+
+    if root.d.n[1] >= 0: PrivHead {
+        x: 0;
+        y: root.cam-y;
+        width: root.width;
+        kind: 1;
+        title: root.d.s[1];
+    }
+    if root.d.n[1] >= 0 && root.ncam == 0: PrivApp {
+        y: root.cam-y + 32px;
+        width: root.width - 38px;
+        note: true;
+        text: root.d.s[4];
+    }
+    for i in (root.d.n[1] >= 0 ? root.ncam : 0): PrivApp {
+        y: root.cam-y + 32px + i * 24px;
+        width: root.width - 38px;
+        text: root.d.s[5 + root.nmic + i];
+    }
+
+    // Windows' privacy settings, in the footer band (from 2 px above its section: widgets::FOOT_H).
+    if root.d.n[3] >= 0: FlFooter {
+        x: 0px;
+        y: root.d.n[3] * 1px - 2px;
+        width: root.width;
+        height: root.height - self.y;
+        text: root.d.s[2];
+        clicked => {
+            root.action("settings", 0);
+        }
+    }
+}

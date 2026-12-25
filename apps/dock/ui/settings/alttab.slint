@@ -1,0 +1,291 @@
+// Alt + Tab: ZLagDock's own instead of Windows', how it looks, which windows it shows and its keys.
+// Rust: settings_app/alttab.rs (the preview's windows; the switcher lays them out).
+import { Kit, KitGroup, KitRow, KitGlyph, KitCards, KitCard, KitNote } from "../kit/kit.slint";
+import { PourGlass, PourShape } from "../popups/pour.slint";
+import { Cfg, CfgSwitch, CfgSegmented } from "cfg.slint";
+import { SwitchPanel, SwitchItem, SwitchKey, Picture } from "../popups/switcher.slint";
+
+export global Tabs {
+    in property <[SwitchItem]> items;
+    in property <[SwitchKey]> keys;
+    in property <int> kind;
+    in property <length> w;
+    in property <length> h;
+    in property <length> icon-px;
+    in property <length> bx;
+    in property <length> by;
+    in property <length> bw;
+    in property <length> bh;
+    // In Islands: out of the bar (on: it does), the bar's top and the panel's.
+    in property <PourShape> poured;
+    in-out property <length> bar;
+    in-out property <length> top;
+    // The preview's width, and that it changed.
+    in-out property <length> room: 480px;
+    callback resized();
+}
+
+// The switcher over a little desktop, going from window to window.
+component Stage inherits Rectangle {
+    property <int> hot: 1;
+    property <int> n: Tabs.items.length;
+    property <SwitchItem> on: Tabs.items[mod(root.hot, max(1, root.n))];
+    in property <string> behind: Cfg.s("altTabBehind");
+    height: 290px;
+    border-radius: 12px;
+    clip: true;
+    background: Kit.wall;
+    changed width => {
+        Tabs.room = root.width - 24px;
+        Tabs.resized();
+    }
+    init => {
+        Tabs.room = max(300px, root.width - 24px);
+        Tabs.resized();
+    }
+    Timer {
+        interval: 1.5s;
+        running: !Kit.still;
+        triggered => {
+            root.hot = mod(root.hot + 1, max(1, root.n));
+        }
+    }
+    Rectangle {
+        background: #0000008c;
+        opacity: root.behind == "none" ? 0 : 1;
+        animate opacity { duration: Kit.ms(180ms); }
+    }
+    if root.behind == "peek": Picture {
+        width: parent.width * 0.94;
+        height: parent.height * 0.92;
+        demo: true;
+        n: mod(root.hot, max(1, root.n));
+        opacity: 0.8;
+    }
+    if Tabs.poured.on: PourGlass {
+        width: root.width;
+        height: root.height;
+        p: Tabs.poured;
+    }
+    // The bar's islands: the apps' (the panel's own) and the clock.
+    if Tabs.poured.on: Rectangle {
+        y: Tabs.bar;
+        width: 132px;
+        height: 28px;
+        for tint[i] in [#ffffffc0, #ff7a59, #5aa9ff, #3fd68a, #ffcf4a]: Rectangle {
+            x: 12px + i * 23px;
+            width: 16px;
+            height: 16px;
+            border-radius: 5px;
+            background: tint;
+        }
+    }
+    if Tabs.poured.on: Rectangle {
+        x: (root.width + 132px) / 2 + 6px;
+        y: Tabs.bar;
+        width: 58px;
+        height: 28px;
+        border-radius: 14px;
+        background: Tabs.poured.bg;
+        Text {
+            text: "10:24";
+            font-size: 11px;
+            color: #ffffffe0;
+        }
+    }
+    SwitchPanel {
+        property <string> place: Cfg.s("altTabPlace");
+        y: Tabs.poured.on ? Tabs.top : self.place == "top" ? 12px : self.place == "bottom" ? parent.height - self.height - 12px : (parent.height - self.height) / 2;
+        animate y { duration: Kit.ms(300ms); easing: cubic-bezier(0.22, 1, 0.36, 1); }
+        width: Tabs.w;
+        height: Tabs.h;
+        bare: Tabs.poured.on;
+        demo: true;
+        kind: Tabs.kind;
+        items: Tabs.items;
+        keys: Tabs.keys;
+        hot: mod(root.hot, max(1, root.n));
+        hx: root.on.x;
+        hy: root.on.y;
+        hw: root.on.w;
+        hh: root.on.h;
+        animate hx, hy, hw, hh { duration: Kit.ms(260ms); easing: cubic-bezier(0.3, 1.35, 0.5, 1); }
+        bx: Tabs.bx;
+        by: Tabs.by;
+        bw: Tabs.bw;
+        bh: Tabs.bh;
+        icon-px: Tabs.icon-px;
+        find: Cfg.b("altTabSearch");
+        hint: Kit.t("Type to find a window", "Escribe para buscar una ventana");
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 5px;
+        drop-shadow-color: Tabs.poured.on ? transparent : #00000066;
+    }
+}
+
+// A view's card: the panel with its boxes.
+component ViewArt inherits Rectangle {
+    in property <int> kind;
+    Rectangle {
+        width: min(92px, parent.width - 12px);
+        height: 42px;
+        border-radius: 5px;
+        border-width: 1px;
+        border-color: #ffffff59;
+        background: #ffffff33;
+        for i in root.kind == 0 ? 3 : root.kind == 1 ? 4 : 0: Rectangle {
+            property <length> side: root.kind == 0 ? (parent.width - 20px) / 3 : (parent.width - 26px) / 4;
+            x: 6px + i * (self.side + (root.kind == 0 ? 4px : 4.6px));
+            y: (parent.height - self.height) / 2;
+            width: self.side;
+            height: root.kind == 0 ? 24px : self.side;
+            border-radius: root.kind == 0 ? 2px : 4px;
+            background: i == 1 ? Kit.accent : #ffffffa0;
+        }
+        if root.kind == 2: Rectangle {
+            for i in 4: Rectangle {
+                x: 6px;
+                y: 6px + i * 8px;
+                width: parent.width * 0.42;
+                height: 5px;
+                border-radius: 2px;
+                background: i == 1 ? Kit.accent : #ffffffa0;
+            }
+            Rectangle {
+                x: parent.width * 0.42 + 11px;
+                y: 6px;
+                width: parent.width - self.x - 6px;
+                height: parent.height - 12px;
+                border-radius: 2px;
+                background: #ffffff66;
+            }
+        }
+    }
+}
+
+export component AltTabPage inherits VerticalLayout {
+    spacing: 22px;
+    property <[string]> views: ["thumbs", "icons", "list"];
+    property <[string]> names: [Kit.t("Thumbnails", "Miniaturas"), Kit.t("Icons", "Iconos"), Kit.t("List", "Lista")];
+
+    Stage { }
+    KitGroup {
+        KitRow {
+            icon: KitGlyph.layers;
+            label: Kit.t("Use ZLagDock's Alt + Tab", "Usar el Alt + Tab de ZLagDock");
+            hint: Kit.t("Instead of Windows', which still appears while a program running as administrator is in front.", "En lugar del de Windows, que sigue apareciendo si delante hay un programa abierto como administrador.");
+            CfgSwitch {
+                key: "altTab";
+            }
+        }
+    }
+    if Cfg.b("altTab"): VerticalLayout {
+        spacing: 22px;
+        KitGroup {
+            title: Kit.t("Look", "Aspecto");
+            grid := KitCards {
+                count: 3;
+                tags: false;
+                for v[i] in root.views: KitCard {
+                    x: grid.cx(i);
+                    y: grid.cy(i);
+                    width: grid.cw;
+                    height: grid.tall;
+                    name: root.names[i];
+                    on: Cfg.s("altTabView") == v;
+                    clicked => {
+                        Cfg.write-str("altTabView", v);
+                    }
+                    ViewArt {
+                        kind: i;
+                    }
+                }
+            }
+            KitRow {
+                icon: KitGlyph.resize;
+                label: Kit.t("Size", "Tamaño");
+                hint: Kit.t("With many windows open they shrink to fit.", "Con muchas ventanas abiertas se encogen para que quepan.");
+                CfgSegmented {
+                    key: "altTabSize";
+                    values: ["small", "medium", "large"];
+                    options: [Kit.t("Small", "Pequeño"), Kit.t("Medium", "Mediano"), Kit.t("Large", "Grande")];
+                }
+            }
+            KitRow {
+                icon: KitGlyph.move;
+                label: Kit.t("Where it appears", "Dónde aparece");
+                hint: Tabs.poured.on ? Kit.t("With the Islands design it always comes out of the island with your apps.", "Con el diseño Islands sale siempre de la isla de tus apps.") : "";
+                if !Tabs.poured.on: CfgSegmented {
+                    key: "altTabPlace";
+                    values: ["center", "top", "bottom"];
+                    options: [Kit.t("Center", "Centro"), Kit.t("Top", "Arriba"), Kit.t("Bottom", "Abajo")];
+                }
+            }
+            KitRow {
+                icon: KitGlyph.contrast;
+                label: Kit.t("Behind it", "Detrás");
+                CfgSegmented {
+                    key: "altTabBehind";
+                    values: ["none", "dim", "peek"];
+                    options: [Kit.t("Nothing", "Nada"), Kit.t("Dim the screen", "Oscurecer la pantalla"), Kit.t("Show the window", "Mostrar la ventana")];
+                }
+            }
+        }
+        KitGroup {
+            title: Kit.t("Windows it shows", "Ventanas que muestra");
+            KitRow {
+                icon: KitGlyph.windows;
+                label: Kit.t("Minimized windows", "Ventanas minimizadas");
+                CfgSwitch {
+                    key: "altTabMinimized";
+                }
+            }
+            KitRow {
+                icon: KitGlyph.display;
+                label: Kit.t("Only this monitor's windows", "Solo las ventanas de este monitor");
+                hint: Kit.t("The monitor the pointer is on.", "El monitor donde está el ratón.");
+                CfgSwitch {
+                    key: "altTabHere";
+                }
+            }
+            KitRow {
+                icon: KitGlyph.group;
+                label: Kit.t("One entry per app", "Una entrada por app");
+                hint: Kit.t("It goes to the window of the app you used last.", "Lleva a la última ventana que usaste de esa app.");
+                CfgSwitch {
+                    key: "altTabApps";
+                }
+            }
+        }
+        KitGroup {
+            title: Kit.t("Keyboard", "Teclado");
+            KitRow {
+                icon: KitGlyph.search;
+                label: Kit.t("Type to search", "Escribir para buscar");
+                hint: Kit.t("Without letting go of Alt, by the title or the app.", "Sin soltar Alt, por el título o la app.");
+                CfgSwitch {
+                    key: "altTabSearch";
+                }
+            }
+            KitRow {
+                icon: KitGlyph.keyboard;
+                label: Kit.t("Alt + the key above Tab", "Alt + la tecla de encima de Tab");
+                hint: Kit.t("Goes only through the windows of the app you're using.", "Pasa solo por las ventanas de la app que estás usando.");
+                CfgSwitch {
+                    key: "altTabSame";
+                }
+            }
+            KitRow {
+                icon: KitGlyph.info;
+                label: Kit.t("Show the keys", "Mostrar las teclas");
+                hint: Kit.t("At the bottom, what each one does.", "Abajo, qué hace cada una.");
+                CfgSwitch {
+                    key: "altTabKeys";
+                }
+            }
+            KitNote {
+                text: Kit.t("Tab, the arrows or the wheel move along, Delete closes the window and Escape cancels. With Ctrl + Alt + Tab it stays open when you let go.", "Tab, las flechas o la rueda pasan de ventana, Supr la cierra y Esc cancela. Con Ctrl + Alt + Tab se queda abierto al soltar.");
+            }
+        }
+    }
+}

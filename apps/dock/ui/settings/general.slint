@@ -1,0 +1,170 @@
+// General: language, start with Windows, updates; what's new and the
+// welcome; the app itself (restart, reinstall, reset, quit). Rust:
+// settings_app/general.rs.
+import { Kit, KitGroup, KitRow, KitGlyph, KitSegmented, KitSwitch, KitButton, KitVariant } from "../kit/kit.slint";
+import { Cfg, CfgSelect } from "cfg.slint";
+import { Updates } from "updates.slint";
+
+export global General {
+    // Windows' Run value for ZLagDock (the registry, not the settings); a dev build can't set it.
+    in property <bool> autostart;
+    in property <bool> dev;
+    callback set-autostart(bool);
+    // "Restart ZLagDock": under way, or the bar didn't come back.
+    in property <bool> restarting;
+    in property <bool> restart-failed;
+    callback restart();
+    // "Reset settings": the first click arms it, a second within 3 s resets.
+    in property <bool> armed;
+    callback reset();
+    callback quit();
+    // What's new / the welcome tour, over the window.
+    callback sheet(string);
+}
+
+export component GeneralPage inherits VerticalLayout {
+    spacing: 22px;
+    // Stored by key (`updates`): the default first; "all", previews too.
+    property <[string]> channels: ["stable", "all"];
+
+    KitGroup {
+        KitRow {
+            icon: KitGlyph.globe;
+            label: Kit.t("Language", "Idioma");
+            hint: Kit.t("Automatic uses the Windows one", "Automático usa el de Windows");
+            // Each language by its own name, as Windows lists them (src/lang.rs LANGS).
+            CfgSelect {
+                key: "lang";
+                values: ["auto", "en", "es", "de", "fr", "it", "pt", "nl", "pl", "tr", "ru", "uk", "ja", "zh", "ko"];
+                options: [Kit.t("Automatic", "Automático"), "English", "Español", "Deutsch", "Français", "Italiano", "Português (Brasil)", "Nederlands", "Polski", "Türkçe", "Русский", "Українська", "日本語", "中文(简体)", "한국어"];
+            }
+        }
+        KitRow {
+            icon: KitGlyph.power;
+            label: Kit.t("Start with Windows", "Iniciar con Windows");
+            hint: General.dev ? Kit.t("Only in the installed app", "Solo en la app instalada")
+                : Kit.t("Starts as soon as you sign in, before the other startup apps", "Arranca nada más iniciar sesión, antes que el resto de apps de inicio");
+            enabled: !General.dev;
+            KitSwitch {
+                checked: General.autostart;
+                enabled: !General.dev;
+                toggled(on) => {
+                    General.set-autostart(on);
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.sync;
+            label: Kit.t("Updates", "Actualizaciones");
+            hint: Updates.checking ? Kit.t("Checking…", "Buscando…")
+                : !Updates.done ? Kit.t("Stable versions are the tested ones; previews bring every change as soon as it lands", "Las estables son las probadas; las preliminares traen cada cambio en cuanto sale")
+                : Updates.failed ? Kit.t("Couldn't reach GitHub. Try again later.", "No se pudo conectar con GitHub. Inténtalo más tarde.")
+                : Updates.found != "" ? Kit.t("ZLagDock " + Updates.found + " is available: update from the sidebar", "ZLagDock " + Updates.found + " disponible: actualiza desde la barra lateral")
+                : Kit.t("You have the latest version (" + Updates.version + ")", "Tienes la última versión (" + Updates.version + ")");
+            warn: !Updates.checking && Updates.done && Updates.failed;
+            KitSegmented {
+                options: [Kit.t("Stable", "Estables"), Kit.t("Preview", "Preliminares")];
+                current: Cfg.pick("updates", root.channels);
+                picked(i) => {
+                    Cfg.write-str("updates", root.channels[i]);
+                }
+            }
+            KitButton {
+                text: Kit.t("Check now", "Buscar ahora");
+                enabled: !Updates.checking;
+                clicked => {
+                    Updates.check();
+                }
+            }
+        }
+    }
+
+    KitGroup {
+        KitRow {
+            icon: KitGlyph.news;
+            label: Kit.t("What's new", "Novedades");
+            hint: Kit.t("What each version brings.", "Lo que trae cada versión.");
+            KitButton {
+                text: Kit.t("See", "Ver");
+                clicked => {
+                    General.sheet("news");
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.smile;
+            label: Kit.t("Welcome tour", "Bienvenida");
+            hint: Kit.t("The first-time tour: the basics and Optimizer.", "El recorrido de la primera vez: lo básico y Optimizer.");
+            KitButton {
+                text: Kit.t("See again", "Ver de nuevo");
+                clicked => {
+                    General.sheet("welcome");
+                }
+            }
+        }
+    }
+
+
+    KitGroup {
+        KitRow {
+            icon: KitGlyph.refresh;
+            label: Kit.t("Restart ZLagDock", "Reiniciar ZLagDock");
+            hint: General.restart-failed ? Kit.t("Couldn't open it again. Start ZLagDock from the Start menu.", "No se pudo volver a abrir. Abre ZLagDock desde el menú Inicio.")
+                : Kit.t("Closes the bar and opens it again. Try this first when something gets stuck", "Cierra la barra y la vuelve a abrir. Pruébalo primero si algo se queda colgado");
+            KitButton {
+                text: General.restarting ? Kit.t("Restarting…", "Reiniciando…") : Kit.t("Restart", "Reiniciar");
+                enabled: !General.restarting;
+                clicked => {
+                    General.restart();
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.download;
+            label: Kit.t("Reinstall ZLagDock", "Reinstalar ZLagDock");
+            hint: General.dev ? Kit.t("Only in the installed app", "Solo en la app instalada")
+                : Updates.who == "reinstall" && Updates.phase == "failed" ? Updates.reason(Kit.t("Couldn't reinstall. The app you have is untouched: try again later.", "No se pudo reinstalar. La app que tienes sigue intacta: inténtalo más tarde."))
+                : Kit.t("Downloads this version again and installs it over the current one. Your settings are kept", "Descarga de nuevo esta versión y la instala encima de la actual. Tus ajustes se conservan");
+            warn: Updates.who == "reinstall" && Updates.phase == "failed";
+            enabled: !General.dev;
+            KitButton {
+                text: Updates.label("reinstall", Kit.t("Reinstall", "Reinstalar"));
+                progress: Updates.progress("reinstall");
+                enabled: !General.dev && Updates.progress("update") < 0;
+                clicked => {
+                    Updates.reinstall();
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.undo;
+            label: Kit.t("Reset settings", "Restablecer ajustes");
+            hint: General.armed ? Kit.t("Click again to confirm", "Pulsa otra vez para confirmar")
+                : Kit.t("Back to factory defaults, widgets included", "Vuelve a los valores de fábrica, widgets incluidos");
+            KitButton {
+                text: Kit.t("Reset", "Restablecer");
+                variant: General.armed ? KitVariant.danger : KitVariant.normal;
+                clicked => {
+                    General.reset();
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.close;
+            label: Kit.t("Quit ZLagDock", "Salir de ZLagDock");
+            hint: Kit.t("The Windows taskbar comes back", "Vuelve la barra de tareas de Windows");
+            KitButton {
+                text: Kit.t("Quit", "Salir");
+                clicked => {
+                    General.quit();
+                }
+            }
+        }
+    }
+
+    Text {
+        text: "ZLagDock " + Updates.version;
+        font-size: 11.5px;
+        color: Kit.text3;
+    }
+}

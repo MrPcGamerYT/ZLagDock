@@ -1,0 +1,1028 @@
+// The welcome: a sheet over the window on a fresh install (the dock opens
+// Settings on it: intro.rs) and from General's "See again". Five steps, each with something to do
+// or see: hello, a design (or a whole template), the basics as small looping demos with their main
+// options at hand, what Optimizer frees now (its switches too), done. Skippable at any step;
+// shown once counts (`onboarded`, Rust: settings_app/welcome.rs). The arrows move between steps
+// (the window's keys), Escape closes it.
+import { KitFocus, Kit, KitButton, KitVariant, KitSegmented, KitScroll } from "../kit/kit.slint";
+import { KitSheet, KitSheets } from "../kit/sheet.slint";
+import { StartGlyph } from "../apps/start.slint";
+import { Cfg, CfgSwitch } from "cfg.slint";
+import { Debloat, DebloatUse } from "debloat.slint";
+import { DockDesigns } from "dock.slint";
+import { ThemesPage } from "themes.slint";
+
+export global Welcome {
+    // The step shown (0 hello … 4 done), and which way the last move went (1 on, -1 back).
+    in-out property <int> step;
+    in-out property <int> dir: 1;
+    // Step 1: a whole template instead of a design.
+    in-out property <bool> whole;
+    // Step 2's widgets (clock, weather, battery, now playing): whether the bar has one.
+    in property <[bool]> widgets;
+    // A widget of that type in or out (beside the clock).
+    callback flip(string);
+    // Show page `id` (the sheet closes).
+    callback go(string);
+    public function to(n: int) {
+        if n >= 0 && n < 5 && n != self.step {
+            self.dir = n > self.step ? 1 : -1;
+            self.step = n;
+        }
+    }
+}
+
+// The demos' timing: a loop's progress between two moments, and its easings.
+global Ease {
+    public pure function ramp(t: float, a: float, b: float) -> float {
+        clamp((t - a) / (b - a), 0, 1)
+    }
+    public pure function in-out(p: float) -> float {
+        p < 0.5 ? 4 * p * p * p : 1 - pow(-2 * p + 2, 3) / 2
+    }
+    public pure function out(p: float) -> float {
+        1 - pow(1 - p, 4)
+    }
+}
+
+// A step coming in: from the side it was moved towards, fading in.
+component StepIn inherits Rectangle {
+    in property <LayoutAlignment> align: LayoutAlignment.stretch;
+    property <float> k;
+    init => {
+        self.k = 1;
+    }
+    animate k { delay: Kit.ms(60ms); duration: Kit.ms(340ms); easing: cubic-bezier(0.33, 1, 0.68, 1); }
+    opacity: root.k;
+    VerticalLayout {
+        x: (1 - root.k) * 40px * Welcome.dir;
+        width: root.width;
+        height: root.height;
+        padding-top: 28px;
+        padding-right: 32px;
+        padding-bottom: 8px;
+        padding-left: 32px;
+        alignment: root.align;
+        @children
+    }
+}
+
+component Title inherits Text {
+    font-family: "Segoe UI Variable Display";
+    font-size: 24px;
+    font-weight: 600;
+    color: Kit.text;
+    wrap: word-wrap;
+}
+
+component Lead inherits Text {
+    font-size: Kit.body;
+    color: Kit.text2;
+    wrap: word-wrap;
+}
+
+// "Or…": a quiet link to the other choice (a whole template, Optimizer's page).
+component OrLink inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: lay.preferred-width;
+    height: 29px;
+    border-radius: 14.5px;
+    border-width: 1px;
+    border-color: Kit.accent.mix(Kit.line, 0.4);
+    background: Kit.accent.with-alpha(ta.has-hover ? 0.18 : 0.1);
+    animate background { duration: Kit.ms(150ms); easing: ease-out; }
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+    KitFocus {
+        radius: 14.5px;
+        press => {
+            root.clicked();
+        }
+    }
+    lay := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 6px;
+        Text {
+            text: root.text;
+            font-size: Kit.control;
+            color: Kit.accent;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 12px;
+            Text {
+                x: ta.has-hover ? 3px : 0px;
+                animate x { duration: Kit.ms(200ms); easing: cubic-bezier(0.2, 0.9, 0.2, 1); }
+                height: parent.height;
+                text: "→";
+                font-size: Kit.control;
+                color: Kit.accent;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// A basics card: its demo, what it is, and its options at the bottom.
+component Card inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Kit.line;
+    background: Kit.surface;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+        @children
+    }
+}
+
+// A demo's stage, a soft pane of glass.
+component Demo inherits Rectangle {
+    height: 112px;
+    border-radius: 8px;
+    background: @linear-gradient(160deg, #ffffff0f 0%, #ffffff04 100%);
+    clip: true;
+}
+
+// A card's options, under a line, at its bottom.
+component Opts inherits VerticalLayout {
+    spacing: 10px;
+    Rectangle {
+        height: 1px;
+        background: Kit.line;
+    }
+    @children
+}
+
+component CardText inherits VerticalLayout {
+    in property <string> title;
+    in property <string> text;
+    spacing: 6px;
+    padding-bottom: 10px;
+    Text {
+        text: root.title;
+        font-size: Kit.body;
+        font-weight: 600;
+        color: Kit.text;
+        wrap: word-wrap;
+    }
+    Text {
+        text: root.text;
+        font-size: Kit.control;
+        color: Kit.text2;
+        wrap: word-wrap;
+    }
+}
+
+// A little bar: its apps in the accent, fading along.
+component Apps inherits Rectangle {
+    in property <int> count;
+    width: lay.preferred-width;
+    height: lay.preferred-height;
+    border-radius: 10px;
+    background: #ffffff1f;
+    lay := HorizontalLayout {
+        padding-top: 6px;
+        padding-right: 8px;
+        padding-bottom: 6px;
+        padding-left: 8px;
+        spacing: 6px;
+        alignment: start;
+        for i in root.count: Rectangle {
+            width: 14px;
+            height: 14px;
+            border-radius: 4px;
+            background: Kit.accent;
+            opacity: i == 1 ? 0.6 : i == 2 ? 0.4 : 0.85;
+        }
+        @children
+    }
+}
+
+// A tiny screen with the bar on its edge `at`; the one in use lit.
+component Edge inherits Rectangle {
+    in property <string> at;
+    property <bool> on: Cfg.s("position") == root.at;
+    property <bool> flat: root.at == "bottom" || root.at == "top";
+    width: 30px;
+    height: 22px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: root.on ? Kit.accent : ta.has-hover ? Kit.accent.mix(Kit.line, 0.5) : Kit.line;
+    background: root.on ? Kit.accent.with-alpha(0.14) : #ffffff0d;
+    animate background, border-color { duration: Kit.ms(150ms); easing: ease-out; }
+    ta := TouchArea {
+        clicked => {
+            Cfg.write-str("position", root.at);
+        }
+    }
+    KitFocus {
+        radius: 5px;
+        press => {
+            Cfg.write-str("position", root.at);
+        }
+    }
+    Rectangle {
+        x: root.flat ? 5px : root.at == "left" ? 4px : root.width - 7px;
+        y: !root.flat ? 4px : root.at == "top" ? 4px : root.height - 7px;
+        width: root.flat ? root.width - 10px : 3px;
+        height: root.flat ? 3px : root.height - 8px;
+        border-radius: 2px;
+        background: root.on ? Kit.accent : Kit.text3;
+        animate background { duration: Kit.ms(150ms); easing: ease-out; }
+    }
+}
+
+// A widget on or off by a click: ✓ on, + off.
+component Chip inherits Rectangle {
+    in property <string> kind;
+    in property <string> text;
+    in property <bool> on;
+    width: lay.preferred-width;
+    height: 24px;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: root.on ? Kit.accent.mix(Kit.line, 0.55) : Kit.line;
+    background: root.on ? Kit.accent.with-alpha(0.16) : transparent;
+    animate background, border-color { duration: Kit.ms(150ms); easing: ease-out; }
+    ta := TouchArea {
+        clicked => {
+            Welcome.flip(root.kind);
+        }
+    }
+    KitFocus {
+        radius: 12px;
+        press => {
+            Welcome.flip(root.kind);
+        }
+    }
+    lay := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 5px;
+        Text {
+            width: 12px;
+            text: root.on ? "✓" : "+";
+            font-size: Kit.small;
+            color: root.on ? Kit.accent : ta.has-hover ? Kit.text : Kit.text2;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.text;
+            font-size: Kit.small;
+            color: root.on || ta.has-hover ? Kit.text : Kit.text2;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// The four widgets, each on its row while it fits, the next one under it when not.
+component Chips inherits Rectangle {
+    property <length> g: 6px;
+    property <length> x1: c0.width + root.g;
+    property <bool> w1: self.x1 + c1.width > root.width;
+    property <length> y1: self.w1 ? 24px + root.g : 0px;
+    property <length> x2: (self.w1 ? 0px : self.x1) + c1.width + root.g;
+    property <bool> w2: self.x2 + c2.width > root.width;
+    property <length> y2: self.y1 + (self.w2 ? 24px + root.g : 0px);
+    property <length> x3: (self.w2 ? 0px : self.x2) + c2.width + root.g;
+    property <bool> w3: self.x3 + c3.width > root.width;
+    property <length> y3: self.y2 + (self.w3 ? 24px + root.g : 0px);
+    height: self.y3 + 24px;
+    c0 := Chip {
+        x: 0;
+        y: 0;
+        kind: "clock";
+        text: Kit.t("Clock", "Reloj");
+        on: Welcome.widgets[0];
+    }
+    c1 := Chip {
+        x: root.w1 ? 0px : root.x1;
+        y: root.y1;
+        kind: "weather";
+        text: Kit.t("Weather", "Tiempo");
+        on: Welcome.widgets[1];
+    }
+    c2 := Chip {
+        x: root.w2 ? 0px : root.x2;
+        y: root.y2;
+        kind: "battery";
+        text: Kit.t("Battery", "Batería");
+        on: Welcome.widgets[2];
+    }
+    c3 := Chip {
+        x: root.w3 ? 0px : root.x3;
+        y: root.y3;
+        kind: "media";
+        text: Kit.t("Now playing", "Reproduciendo");
+        on: Welcome.widgets[3];
+    }
+}
+
+// Right-click: the pointer goes to the bar, a menu opens, a row lights (a 4 s loop).
+component MenuDemo inherits Demo {
+    property <float> t: Kit.still ? 0.7 : mod(animation-tick() / 1ms, 4000) / 4000;
+    property <float> go: Ease.in-out(Ease.ramp(root.t, 0, 0.3));
+    property <float> pop: root.t < 0.88 ? Ease.out(Ease.ramp(root.t, 0.34, 0.44)) : 1 - Ease.ramp(root.t, 0.88, 1);
+    property <float> lit: Ease.ramp(root.t, 0.55, 0.62);
+    Apps {
+        count: 4;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 10px - self.height;
+    }
+    Rectangle {
+        x: parent.width * 0.82 - self.width;
+        y: parent.height - 40px - self.height;
+        width: 64px;
+        height: 38px;
+        border-radius: 7px;
+        background: #282930;
+        drop-shadow-blur: 16px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: #00000066;
+        opacity: root.pop;
+        for i in 3: Rectangle {
+            x: 6px;
+            y: 6px + i * 10px;
+            width: parent.width - 12px;
+            height: 6px;
+            border-radius: 3px;
+            background: i == 1 ? Kit.accent.mix(#ffffff40, root.lit) : #ffffff40;
+        }
+    }
+    Path {
+        x: parent.width * (0.2 + 0.44 * root.go);
+        y: parent.height * (0.2 + 0.56 * root.go);
+        width: 10px;
+        height: 14px;
+        viewbox-width: 10;
+        viewbox-height: 14;
+        commands: "M0 0L10 9.8L4.5 9.8L3 14Z";
+        fill: white;
+    }
+}
+
+// Widgets: one drops into the bar, which makes room for it (a 3.6 s loop).
+component WidgetsDemo inherits Demo {
+    property <float> t: Kit.still ? 0.7 : mod(animation-tick() / 1ms, 3600) / 3600;
+    property <float> p: Ease.out(Ease.ramp(root.t, 0.2, 0.5));
+    property <float> fade: root.t < 0.9 ? root.p : 1 - Ease.ramp(root.t, 0.9, 1);
+    Apps {
+        count: 3;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 10px - self.height;
+        Rectangle {
+            width: min(40px, clock.preferred-width) * root.p;
+            Rectangle {
+                y: -40px * (1 - root.p);
+                opacity: root.fade;
+                clip: true;
+                clock := Text {
+                    x: 0;
+                    width: self.preferred-width;
+                    text: "12:30";
+                    font-size: 10px;
+                    font-weight: 600;
+                    color: Kit.text;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+// Search: the query types itself, results come in one by one (a 4 s loop).
+component SearchDemo inherits Demo {
+    property <float> t: Kit.still ? 0.7 : mod(animation-tick() / 1ms, 4000) / 4000;
+    property <float> typed: floor(9 * Ease.ramp(root.t, 0.1, 0.45)) / 9;
+    // A result's opacity at loop time `t`: in after the query, out at the loop's end.
+    pure function lit(t: float) -> float {
+        t < 0.92 ? Ease.ramp(t, 0.48, 0.56) : 1 - Ease.ramp(t, 0.92, 1)
+    }
+    Rectangle {
+        x: 12px;
+        y: 14px;
+        width: parent.width - 24px;
+        height: 23px;
+        border-radius: 6px;
+        background: #ffffff1a;
+        Rectangle {
+            x: 8px;
+            width: query.preferred-width * root.typed;
+            clip: true;
+            query := Text {
+                x: 0;
+                width: self.preferred-width;
+                text: Kit.t("> invoice", "> factura");
+                font-family: "Consolas";
+                font-size: 11px;
+                color: Kit.text;
+                vertical-alignment: center;
+            }
+        }
+        // The caret.
+        Rectangle {
+            x: 8px + query.preferred-width * root.typed;
+            y: 5px;
+            width: 1px;
+            height: parent.height - 10px;
+            background: Kit.text;
+        }
+    }
+    for i in 3: Rectangle {
+        property <float> o: root.lit(mod(root.t - i * 0.0375 + 1, 1));
+        x: 12px;
+        y: 46px + i * 16px + 4px * (1 - self.o);
+        width: (parent.width - 24px) * (i == 0 ? 0.8 : i == 1 ? 0.62 : 0.7);
+        height: 10px;
+        border-radius: 3px;
+        background: i == 0 ? Kit.accent : #ffffff29;
+        opacity: self.o;
+    }
+}
+
+// The ring: what ZLagDock frees of what those parts of Windows took before resting (`share`, 0..1).
+component Ring inherits Rectangle {
+    in property <float> share;
+    property <length> sw: 10px * 200 / 120;
+    property <float> f: min(root.share, 0.9999);
+    property <angle> a: root.f * 360deg;
+    width: 200px;
+    height: 200px;
+    Rectangle {
+        x: 5px;
+        y: 5px;
+        width: 190px;
+        height: 190px;
+        border-radius: 95px;
+        border-width: root.sw;
+        border-color: #ffffff12;
+    }
+    if root.share > 0.002: Path {
+        width: 200px;
+        height: 200px;
+        viewbox-width: 120;
+        viewbox-height: 120;
+        stroke: Kit.accent;
+        stroke-width: root.sw;
+        stroke-line-cap: round;
+        MoveTo {
+            x: 60;
+            y: 8;
+        }
+        ArcTo {
+            x: 60 + 52 * sin(root.a);
+            y: 60 - 52 * cos(root.a);
+            radius-x: 52;
+            radius-y: 52;
+            large-arc: root.f > 0.5;
+            sweep: true;
+        }
+    }
+    @children
+}
+
+// One of the parts Optimizer rests: its state as a dot (rested, awake, not open), its name and
+// what it takes now, its switch.
+component Part inherits Rectangle {
+    in property <int> index;
+    in property <string> name;
+    property <DebloatUse> u: Debloat.usage[root.index];
+    property <bool> read: root.index < Debloat.usage.length;
+    property <bool> on: Debloat.wanted(root.index);
+    min-height: lay.min-height;
+    preferred-height: lay.preferred-height;
+    border-radius: 10px;
+    background: ta.has-hover ? #ffffff0a : transparent;
+    animate background { duration: Kit.ms(150ms); easing: ease-out; }
+    ta := TouchArea { }
+    lay := HorizontalLayout {
+        padding-top: 10px;
+        padding-right: 12px;
+        padding-bottom: 10px;
+        padding-left: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.on && root.u.rested ? #6ee7a0 : !root.u.running ? Kit.text3 : #f5b454;
+                animate background { duration: Kit.ms(300ms); easing: ease-out; }
+                drop-shadow-blur: root.on && root.u.rested ? 8px : 0px;
+                drop-shadow-color: #6ee7a099;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            Text {
+                text: root.name;
+                font-size: Kit.body;
+                font-weight: 600;
+                color: Kit.text;
+            }
+            Text {
+                text: !root.read ? " "
+                    : !root.u.running ? Kit.t("Not open", "No está abierto")
+                    : root.on && root.u.rested && root.u.before > root.u.ram ? root.u.before + " → " + root.u.ram + " MB"
+                    : root.on && !root.u.rested ? Kit.t("Optimizing…", "Optimizando…")
+                    : Kit.t("Takes ", "Ocupa ") + root.u.ram + " MB";
+                font-size: Kit.small;
+                color: Kit.text2;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            CfgSwitch {
+                key: Debloat.keys[root.index];
+            }
+        }
+    }
+}
+
+// Step 3: the ring beside the parts.
+component Lighter inherits Rectangle {
+    property <float> now: Debloat.total(0);
+    property <float> before: Debloat.total(1);
+    property <float> freed: root.before - root.now;
+    property <float> could: Debloat.total(2);
+    property <bool> open: Debloat.any-open();
+    // The ring and the figure slide to each new value, from nothing as the step comes in.
+    property <float> target: root.before > 0 ? root.freed / root.before : 0;
+    property <float> share;
+    animate share { duration: Kit.ms(900ms); easing: cubic-bezier(0.33, 1, 0.68, 1); }
+    property <float> big: root.freed > 0 ? root.freed : root.could > 0 ? root.could : root.now;
+    property <float> big-shown;
+    animate big-shown { duration: Kit.ms(900ms); easing: cubic-bezier(0.33, 1, 0.68, 1); }
+    init => {
+        self.share = self.target;
+        self.big-shown = self.big;
+    }
+    changed target => {
+        self.share = self.target;
+    }
+    changed big => {
+        self.big-shown = self.big;
+    }
+    height: lay.preferred-height;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: Kit.line;
+    background: Kit.surface;
+    clip: true;
+    // The accent's glow behind the ring.
+    Rectangle {
+        property <length> r: root.height * 0.9;
+        x: root.width * 0.15 - self.r;
+        y: root.height * 0.5 - self.r;
+        width: 2 * self.r;
+        height: 2 * self.r;
+        background: @radial-gradient(circle, Kit.accent.with-alpha(0.2) 0%, Kit.accent.with-alpha(0) 70%);
+    }
+    lay := HorizontalLayout {
+        padding-top: 22px;
+        padding-right: 26px;
+        padding-bottom: 22px;
+        padding-left: 26px;
+        spacing: 28px;
+        HorizontalLayout {
+            width: 210px;
+            alignment: start;
+            VerticalLayout {
+                alignment: center;
+                Ring {
+                    share: root.share;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        Text {
+                            text: root.open ? "" + round(root.big-shown) : "—";
+                            font-family: "Segoe UI Variable Display";
+                            font-size: 44px;
+                            font-weight: 650;
+                            letter-spacing: -0.9px;
+                            color: root.freed > 0 ? Kit.text : Kit.text2;
+                            horizontal-alignment: center;
+                        }
+                        if root.open: HorizontalLayout {
+                            alignment: center;
+                            Text {
+                                max-width: 130px;
+                                text: root.freed > 0 ? Kit.t("MB freed right now", "MB liberados ahora mismo") : root.could > 0 ? Kit.t("MB they take without optimizing", "MB que ocupan sin optimizar") : Kit.t("MB they take now", "MB que ocupan ahora");
+                                font-size: Kit.small;
+                                color: Kit.text2;
+                                wrap: word-wrap;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            if Debloat.offered(0): Part {
+                name: Kit.t("Windows Start", "Inicio de Windows");
+            }
+            if Debloat.offered(4): Part {
+                index: 4;
+                name: Kit.t("Windows notifications", "Notificaciones de Windows");
+            }
+            Part {
+                index: 1;
+                name: Kit.t("Windows Search", "Búsqueda de Windows");
+            }
+            Part {
+                index: 2;
+                name: Kit.t("Windows Widgets", "Widgets de Windows");
+            }
+            Part {
+                index: 3;
+                name: "Copilot";
+            }
+        }
+    }
+}
+
+// Done: the tick draws itself (its circle, then the check).
+component Tick inherits Rectangle {
+    property <float> c1;
+    property <float> c2;
+    animate c1 { delay: Kit.ms(150ms); duration: Kit.ms(600ms); easing: ease-out; }
+    animate c2 { delay: Kit.ms(650ms); duration: Kit.ms(350ms); easing: ease-out; }
+    init => {
+        self.c1 = 1;
+        self.c2 = 1;
+    }
+    property <angle> a: min(root.c1, 0.9999) * 360deg;
+    // The check's two strokes (15,27)→(22,34)→(37,18), drawn along their length.
+    property <float> l1: sqrt(98);
+    property <float> d: root.c2 * (root.l1 + sqrt(481));
+    property <float> p1: min(1, root.d / root.l1);
+    property <float> p2: max(0, (root.d - root.l1) / sqrt(481));
+    property <length> sw: 3px * 72 / 52;
+    width: 72px;
+    height: 72px;
+    if root.c1 > 0.002: Path {
+        width: 72px;
+        height: 72px;
+        viewbox-width: 52;
+        viewbox-height: 52;
+        stroke: Kit.accent;
+        stroke-width: root.sw;
+        stroke-line-cap: round;
+        MoveTo {
+            x: 50;
+            y: 26;
+        }
+        ArcTo {
+            x: 26 + 24 * cos(root.a);
+            y: 26 + 24 * sin(root.a);
+            radius-x: 24;
+            radius-y: 24;
+            large-arc: root.c1 > 0.5;
+            sweep: true;
+        }
+    }
+    if root.c2 > 0.002: Path {
+        width: 72px;
+        height: 72px;
+        viewbox-width: 52;
+        viewbox-height: 52;
+        stroke: Kit.accent;
+        stroke-width: root.sw;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        MoveTo {
+            x: 15;
+            y: 27;
+        }
+        LineTo {
+            x: 15 + 7 * root.p1;
+            y: 27 + 7 * root.p1;
+        }
+        LineTo {
+            x: root.p1 < 1 ? 15 + 7 * root.p1 : 22 + 15 * root.p2;
+            y: root.p1 < 1 ? 27 + 7 * root.p1 : 34 - 16 * root.p2;
+        }
+    }
+}
+
+// The first and last steps: centred, a picture over a title and a line.
+component Hero inherits VerticalLayout {
+    in property <string> title;
+    in property <string> text;
+    alignment: center;
+    spacing: 10px;
+    HorizontalLayout {
+        alignment: center;
+        @children
+    }
+    Title {
+        text: root.title;
+        horizontal-alignment: center;
+    }
+    HorizontalLayout {
+        alignment: center;
+        padding-bottom: 8px;
+        Lead {
+            max-width: 440px;
+            text: root.text;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+export component WelcomeSheet inherits KitSheet {
+    widest: 760px;
+    full: true;
+    close => {
+        KitSheets.open = "";
+    }
+    // Optimizer's figures, read every 3 s while the welcome is open.
+    Timer {
+        interval: 3s;
+        triggered => {
+            Debloat.read();
+        }
+    }
+    Rectangle {
+        vertical-stretch: 1;
+        clip: true;
+        init => {
+            Debloat.read();
+        }
+        if Welcome.step == 0: StepIn {
+            width: parent.width;
+            height: parent.height;
+            align: LayoutAlignment.center;
+            Hero {
+                title: Kit.t("Welcome to ZLagDock", "Te damos la bienvenida a ZLagDock");
+                text: Kit.t("Your taskbar, Start and notifications, rebuilt your way. Here are the basics in a minute.", "Tu barra de tareas, Inicio y notificaciones, rehechos a tu manera. Te enseñamos lo básico en un minuto.");
+                Rectangle {
+                    width: 84px;
+                    height: 92px;
+                    // Floating: up 6 px and back every 4 s.
+                    property <float> t: Kit.still ? 0 : mod(animation-tick() / 1ms, 4000) / 4000;
+                    StartGlyph {
+                        y: -6px * (1 - cos(parent.t * 360deg)) / 2;
+                        width: 84px;
+                        height: 84px;
+                        icon: "ZLagDock";
+                    }
+                }
+            }
+        }
+        if Welcome.step == 1: StepIn {
+            width: parent.width;
+            height: parent.height;
+            HorizontalLayout {
+                spacing: 16px;
+                padding-bottom: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    Title {
+                        text: Welcome.whole ? Kit.t("Pick a template", "Elige una plantilla") : Kit.t("Pick a design", "Elige un diseño");
+                    }
+                    Lead {
+                        text: Welcome.whole ? Kit.t("Changes everything at once: style, bar, Start and widgets. Hold the eye to try one.", "Lo cambia todo a la vez: estilo, barra, Inicio y widgets. Mantén pulsado el ojo para probarla.") : Kit.t("You can change it any time in Taskbar.", "Puedes cambiarlo cuando quieras en Barra de tareas.");
+                    }
+                }
+                VerticalLayout {
+                    padding-top: 6px;
+                    alignment: start;
+                    OrLink {
+                        text: Welcome.whole ? Kit.t("Or just pick a design", "O elige solo un diseño") : Kit.t("Or use a full template", "O usa una plantilla completa");
+                        clicked => {
+                            Welcome.whole = !Welcome.whole;
+                        }
+                    }
+                }
+            }
+            KitScroll {
+                vertical-stretch: 1;
+                pad-bottom: 12px;
+                if !Welcome.whole: DockDesigns {
+                    natives: true;
+                }
+                if Welcome.whole: ThemesPage {
+                    bare: true;
+                }
+            }
+        }
+        if Welcome.step == 2: StepIn {
+            width: parent.width;
+            height: parent.height;
+            align: LayoutAlignment.start;
+            Title {
+                text: Kit.t("The basics", "Lo básico");
+            }
+            HorizontalLayout {
+                padding-top: 14px;
+                spacing: 12px;
+                Card {
+                    // As wide as each other, whatever they hold.
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    MenuDemo { }
+                    CardText {
+                        title: Kit.t("Right-click the bar", "Clic derecho en la barra");
+                        text: Kit.t("Right-click it for its style and shape. Drag a widget to move it.", "Con clic derecho cambias su estilo y su forma. Arrastra un widget para moverlo.");
+                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                    }
+                    Opts {
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: Kit.t("Position", "Posición");
+                                font-size: Kit.small;
+                                color: Kit.text2;
+                                vertical-alignment: center;
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Edge {
+                                    at: "bottom";
+                                }
+                                Edge {
+                                    at: "top";
+                                }
+                                Edge {
+                                    at: "left";
+                                }
+                                Edge {
+                                    at: "right";
+                                }
+                            }
+                        }
+                    }
+                }
+                Card {
+                    // As wide as each other, whatever they hold.
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    WidgetsDemo { }
+                    CardText {
+                        title: "Widgets";
+                        text: Kit.t("Add a few now; “Widgets…” in the bar's menu has many more.", "Añade algunos ya; en el menú de la barra, «Widgets…» tiene muchos más.");
+                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                    }
+                    Opts {
+                        Chips { }
+                    }
+                }
+                Card {
+                    // As wide as each other, whatever they hold.
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    SearchDemo { }
+                    CardText {
+                        title: Kit.t("Search from Start", "Busca desde Inicio");
+                        text: Kit.t("ZLagDock's finds apps, settings and files as you type; start with > to search inside them.", "El de ZLagDock encuentra apps, ajustes y archivos al escribir; empieza por > para buscar dentro de ellos.");
+                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                    }
+                    Opts {
+                        KitSegmented {
+                            options: [Kit.t("ZLagDock's", "De ZLagDock"), Kit.t("Windows'", "De Windows")];
+                            current: Cfg.s("startMenu") != "windows" ? 0 : 1;
+                            // ZLagDock's: the grid, unless one of ZLagDock's is already picked.
+                            picked(i) => {
+                                if i == 1 {
+                                    Cfg.write-str("startMenu", "windows");
+                                } else if Cfg.s("startMenu") == "windows" {
+                                    Cfg.write-str("startMenu", "grid");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if Welcome.step == 3: StepIn {
+            width: parent.width;
+            height: parent.height;
+            align: LayoutAlignment.start;
+            Title {
+                text: Kit.t("A lighter Windows", "Windows, más ligero");
+            }
+            VerticalLayout {
+                padding-top: 6px;
+                padding-bottom: 30px;
+                Lead {
+                    text: Kit.t("While ZLagDock runs, the parts of Windows it replaces rest: they stop taking memory, yet still work if you open them.", "Mientras ZLagDock está abierto, las partes de Windows que sustituye descansan: dejan de ocupar memoria, pero siguen funcionando si las abres.");
+                }
+            }
+            Lighter { }
+            HorizontalLayout {
+                padding-top: 18px;
+                alignment: center;
+                OrLink {
+                    text: Kit.t("Open Optimizer", "Abrir Optimizer");
+                    clicked => {
+                        Welcome.go("debloat");
+                    }
+                }
+            }
+        }
+        if Welcome.step == 4: StepIn {
+            width: parent.width;
+            height: parent.height;
+            align: LayoutAlignment.center;
+            Hero {
+                title: Kit.t("All set", "Todo listo");
+                text: Kit.t("You can see this welcome and what's new again in General.", "Puedes volver a ver esta bienvenida y las novedades en General.");
+                VerticalLayout {
+                    padding-bottom: 8px;
+                    Tick { }
+                }
+            }
+        }
+    }
+    Rectangle {
+        height: 1px;
+        background: Kit.line;
+    }
+    // Skip (until the last step), where it is (centred: both ends as wide), and the way on.
+    HorizontalLayout {
+        property <length> side: max(skip.preferred-width, way.preferred-width);
+        // What's left for Skip beside the dots (74 px) and the way on: on a narrow window it gives
+        // way first, and the dots go off centre.
+        property <length> room: min(root.widest, root.width - 40px) - 2px - 40px - 74px - way.preferred-width;
+        padding-top: 14px;
+        padding-right: 20px;
+        padding-bottom: 14px;
+        padding-left: 20px;
+        skip := HorizontalLayout {
+            width: min(parent.side, max(self.preferred-width, parent.room));
+            alignment: start;
+            if Welcome.step < 4: KitButton {
+                text: Kit.t("Skip", "Saltar");
+                variant: KitVariant.ghost;
+                clicked => {
+                    KitSheets.open = "";
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: center;
+                for i in 5: Rectangle {
+                    width: i == Welcome.step ? 22px : 7px;
+                    height: 7px;
+                    animate width { duration: Kit.ms(300ms); easing: cubic-bezier(0.2, 0.9, 0.2, 1); }
+                    border-radius: 3.5px;
+                    background: i == Welcome.step ? Kit.accent : i < Welcome.step ? #ffffff73 : #ffffff33;
+                    animate background { duration: Kit.ms(300ms); easing: ease-out; }
+                }
+            }
+        }
+        way := HorizontalLayout {
+            width: parent.side;
+            alignment: end;
+            spacing: 8px;
+            if Welcome.step > 0: KitButton {
+                text: Kit.t("Back", "Atrás");
+                variant: KitVariant.ghost;
+                clicked => {
+                    Welcome.to(Welcome.step - 1);
+                }
+            }
+            KitButton {
+                text: Welcome.step == 0 ? Kit.t("Get started", "Empezar") : Welcome.step < 4 ? Kit.t("Next", "Siguiente") : Kit.t("Start using ZLagDock", "Empezar a usar ZLagDock");
+                variant: KitVariant.accent;
+                clicked => {
+                    if Welcome.step < 4 {
+                        Welcome.to(Welcome.step + 1);
+                    } else {
+                        KitSheets.open = "";
+                    }
+                }
+            }
+        }
+    }
+}

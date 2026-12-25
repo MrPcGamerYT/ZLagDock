@@ -1,0 +1,14 @@
+{
+  "keep": { "type": "number", "default": 15, "min": 5, "max": 25, "int": true, "step": 5 },
+  "remember": { "type": "bool", "default": false },
+  "itemClick": { "type": "enum", "default": "paste", "values": ["paste", "copy"] },
+  "hover": {
+    "type": "object",
+    "fields": {
+      "clear": { "type": "bool", "default": true },
+      "items": { "type": "bool", "default": true },
+      "itemRows": { "type": "number", "default": 8, "min": 5, "max": 8, "int": true, "step": 1 },
+      "link": { "type": "bool", "default": true }
+    }
+  }
+}

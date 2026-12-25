@@ -1,0 +1,27 @@
+// The look every menu and panel shares (menus, ZLagDock's notifications panel, the window thumbnails,
+// the widgets' and the tray's panels, their tooltips). Rust sets it on each window as it's made (ui.rs `panel`), from
+// the settings: `panelOpacity`, the bar's corner radius and the accent. The hover panels draw on it
+// with Windows 11's flyout look (fluent.slint).
+export global Panel {
+    in property <color> bg: #2b2b2b; // Windows 11's dark flyout
+    in property <float> alpha: 1; // its opacity (menus apply it to their own colors)
+    in property <length> radius: 14px;
+    // Room around its content box besides the padding (a bubble grown into it, widgets/grow.rs).
+    in property <length> rim;
+    // Text and glyphs on an accent fill: dark on a light accent (Windows' own, dark theme), white on
+    // a dark one (ui.rs `on_accent`).
+    in property <color> on-accent: #000000e4;
+    // Windows 8.1's flat look (ui.rs `panel`, from `notifyStyle: "win8"`): square corners (Rust
+    // sets `radius` to 0), a 2 px frame in the accent, the flat controls of fluent.slint and the
+    // light flat menus. False: every panel as it was.
+    in property <bool> flat: false;
+    // The accent (settings `accent`): the flat panels' frame.
+    in property <color> accent: #4f9dff;
+}
+
+// The bar's hover marks: flat and the bar's whole height (Windows 10's taskbar), else ZLagDock's
+// soft pills. Rust sets it on the dock's window (bar/dock.rs, `indicator` "line" or the tray's
+// "win10" style).
+export global Bar {
+    in property <bool> flat;
+}

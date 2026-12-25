@@ -1,0 +1,12 @@
+{
+  "showValue": { "type": "bool", "default": true },
+  "onlyLow": { "type": "bool", "default": false },
+  "modeSwitch": { "type": "bool", "default": false },
+  "hover": {
+    "type": "object",
+    "fields": {
+      "devices": { "type": "bool", "default": true },
+      "link": { "type": "bool", "default": true }
+    }
+  }
+}
