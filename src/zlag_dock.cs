@@ -1557,6 +1557,11 @@ namespace ZLag
                     });
                 }
             }
+            else if (item.Kind == "clock")
+            {
+                menu.Items.Add("Date and time settings", null, delegate { Start("ms-settings:dateandtime"); });
+                menu.Items.Add("Notifications", null, delegate { if (notifications != null) { notifications.ShowPanel(); } });
+            }
             else if (item.Kind == "net" || item.Kind == "vol")
             {
                 menu.Dispose();

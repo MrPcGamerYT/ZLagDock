@@ -1,5 +1,6 @@
 # Hosted test: the dock runs inside explorer.exe (deskband), not as
-# its own process. Installs with install.ps1 -Hosted, restarts
+# its own process. Installs with a bare install.ps1 (hosted is the
+# shipped default -- this proves the exact path users get), restarts
 # Explorer, then proves the in-process dock is alive (layout spots,
 # no ZLagDock process), the stock taskbar stays hidden, and a globe
 # press reaches the real network flyout anchored above the dock
@@ -80,6 +81,9 @@ public static class ZT {
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int c);
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out PT pt);
+    public static string CursorAt() { PT pt; return GetCursorPos(out pt) ? (pt.X + "," + pt.Y) : "err"; }
     [DllImport("user32.dll")] static extern void mouse_event(int f, int x, int y, int d, int e);
     [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, int f, IntPtr e);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -237,7 +241,9 @@ try {
     Start-Sleep -Seconds 2
 
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $run = Start-Process $ps -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'install.ps1'), '-Hosted' -Wait -PassThru
+    # Bare install: hosted-in-Explorer is the shipped default, so this
+    # exercises exactly what a user gets from install.ps1 / Setup.exe.
+    $run = Start-Process $ps -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'install.ps1') -Wait -PassThru
     $dllThere = Test-Path (Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDockHost.dll')
     $loaderThere = Test-Path (Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDockLoader.exe')
     $taskThere = [bool](Get-ScheduledTask -TaskName 'Z-LAG Dock' -ErrorAction SilentlyContinue)
@@ -319,6 +325,79 @@ try {
     $volStock = [bool]$spotV -and ($fgVol -match 'CoreWindow|ControlCenterWindow' -or $shxVol -match 'CoreWindow|ControlCenterWindow' -or (-not $hasEndpoint -and $volDelivered))
     Save-Screen 'hosted-volpanel'
     Record 'hostedGlobeSpeaker' ($netStock -and $volStock) "netStock=$netStock fgNet=$fgNet netAnchored=$netAnchored netBottom=$netBottom netCx=$netCx volStock=$volStock fgVol=$fgVol hasEndpoint=$hasEndpoint volDelivered=$volDelivered trayLog=[$trayLog]"
+
+    # Every dock icon, clicked, inside Explorer: globe/speaker
+    # right-clicks (own menu, stock bar never shown, cursor never
+    # moved by the dock), the clock, the logo and an app icon. The
+    # dock must survive all of it -- the old right-click delivery
+    # moved the mouse on its own and lost the dock entirely.
+    try {
+        $detail = ''
+        $allOk = $true
+        $startCandidates = @(
+            (Join-Path $env:TEMP 'zlagdock-start.txt'),
+            (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp\zlagdock-start.txt'),
+            (Join-Path $env:USERPROFILE 'AppData\Local\Temp\zlagdock-start.txt'),
+            (Join-Path $env:SystemRoot 'Temp\zlagdock-start.txt'),
+            (Join-Path $env:SystemRoot 'zlagdock-start.txt')
+        )
+
+        [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+        $spotR = Get-Spot 'net'
+        $fgBeforeR = [ZT]::GetForegroundWindow()
+        if ($spotR) { [ZT]::RightClick($spotR[0], $spotR[1]); Start-Sleep -Seconds 2 }
+        $menuNet = [bool]$spotR -and (([ZT]::FindWindow('#32768', $null) -ne [IntPtr]::Zero) -or ([ZT]::GetForegroundWindow() -ne $fgBeforeR))
+        $cur = ([ZT]::CursorAt() -split ',') | ForEach-Object { [int]$_ }
+        $cursorOkNet = [bool]$spotR -and ([Math]::Abs($cur[0] - $spotR[0]) -le 3) -and ([Math]::Abs($cur[1] - $spotR[1]) -le 3)
+        $trayHiddenR = -not [ZT]::IsWindowVisible([ZT]::ExplorerTray())
+        $detail += " rightNet menu=$menuNet cursor=$($cur -join ',') spot=$($spotR -join ',') trayHidden=$trayHiddenR;"
+        if (-not ($menuNet -and $cursorOkNet -and $trayHiddenR)) { $allOk = $false }
+        [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+        [ZT]::Click(10, 10); Start-Sleep -Seconds 1
+
+        $spotRV = Get-Spot 'vol'
+        $fgBeforeRV = [ZT]::GetForegroundWindow()
+        if ($spotRV) { [ZT]::RightClick($spotRV[0], $spotRV[1]); Start-Sleep -Seconds 2 }
+        $menuVol = [bool]$spotRV -and (([ZT]::FindWindow('#32768', $null) -ne [IntPtr]::Zero) -or ([ZT]::GetForegroundWindow() -ne $fgBeforeRV))
+        $curV = ([ZT]::CursorAt() -split ',') | ForEach-Object { [int]$_ }
+        $cursorOkVol = [bool]$spotRV -and ([Math]::Abs($curV[0] - $spotRV[0]) -le 3) -and ([Math]::Abs($curV[1] - $spotRV[1]) -le 3)
+        $trayHiddenRV = -not [ZT]::IsWindowVisible([ZT]::ExplorerTray())
+        $detail += " rightVol menu=$menuVol cursor=$($curV -join ',') spot=$($spotRV -join ',') trayHidden=$trayHiddenRV;"
+        if (-not ($menuVol -and $cursorOkVol -and $trayHiddenRV)) { $allOk = $false }
+        [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+        [ZT]::Click(10, 10); Start-Sleep -Seconds 1
+
+        $spotC = Get-Spot 'clock'
+        if ($spotC) { [ZT]::Click($spotC[0], $spotC[1]); Start-Sleep -Seconds 2 }
+        $clockBack = [bool](Get-Spot 'net')
+        $detail += " clock spot=$([bool]$spotC) dockBack=$clockBack fg=$([ZT]::ForegroundClass());"
+        if (-not ($spotC -and $clockBack)) { $allOk = $false }
+        [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+        [ZT]::Click(10, 10); Start-Sleep -Seconds 1
+
+        $spotZ = Get-Spot 'z'
+        foreach ($candidate in $startCandidates) { try { Set-Content -LiteralPath $candidate '' -ErrorAction SilentlyContinue } catch { } }
+        if ($spotZ) { [ZT]::Click($spotZ[0], $spotZ[1]); Start-Sleep -Seconds 2 }
+        $logoStart = $false
+        foreach ($candidate in $startCandidates) { if ((Test-Path -LiteralPath $candidate) -and (Select-String -Path $candidate -Pattern '^apps=' -Quiet -ErrorAction SilentlyContinue)) { $logoStart = $true; break } }
+        $detail += " logo spot=$([bool]$spotZ) start=$logoStart;"
+        if (-not ($spotZ -and $logoStart)) { $allOk = $false }
+        [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+
+        $spotA = Get-Spot 'app'
+        if ($spotA) {
+            $fgBeforeA = [ZT]::GetForegroundWindow()
+            [ZT]::RightClick($spotA[0], $spotA[1]); Start-Sleep -Seconds 2
+            $menuApp = ([ZT]::FindWindow('#32768', $null) -ne [IntPtr]::Zero) -or ([ZT]::GetForegroundWindow() -ne $fgBeforeA)
+            $detail += " appRight menu=$menuApp;"
+            if (-not $menuApp -and -not (Get-Spot 'net')) { $allOk = $false }
+            [ZT]::Press(0x1B); Start-Sleep -Seconds 1
+        } else { $detail += " appRight noSlot;" }
+
+        $stillThere = [bool](Get-Spot 'net') -and [bool](Get-Process explorer -ErrorAction SilentlyContinue)
+        if (-not $stillThere) { $allOk = $false }
+        Record 'hostedAllIcons' $allOk "stillThere=$stillThere;$detail"
+    } catch { Record 'hostedAllIcons' $false "ERROR: $_" }
 
     # Win key in hosted mode: the hook thread lives in Explorer now;
     # our Start menu must open and the stock Start never appear.
