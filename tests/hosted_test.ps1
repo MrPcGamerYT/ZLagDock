@@ -640,6 +640,8 @@ try {
     # preview. Paint-only: the window is closed without saving,
     # and nothing here polls or animates. Combo boxes top-to-bottom
     # in Settings: Size, Dock background, Zoom size, Preview delay,
+    # (window found via its process: FindWindow with a null class
+    # does not survive PowerShell marshalling as a null pointer)
     # Dock design (index 4), See-through windows, Popups stay for.
     try {
         $toolExe = Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDock.exe'
@@ -674,12 +676,15 @@ public static class ZDesign {
 '@ -ErrorAction SilentlyContinue
             Start-Process -FilePath $toolExe -ArgumentList '--settings' | Out-Null
             $settingsH = [IntPtr]::Zero
-            foreach ($i in 1..20) {
-                $settingsH = [ZT]::FindWindow($null, 'Z LAG Dock')
-                if ($settingsH -ne [IntPtr]::Zero) { break }
+            foreach ($i in 1..30) {
+                $settingsProc = Get-Process ZLagDock -ErrorAction SilentlyContinue |
+                    Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -eq 'Z LAG Dock' } |
+                    Select-Object -First 1
+                if ($settingsProc) { $settingsH = $settingsProc.MainWindowHandle; break }
                 Start-Sleep -Milliseconds 500
             }
             if ($settingsH -ne [IntPtr]::Zero) {
+                [ZT]::ShowWindow($settingsH, 9) | Out-Null
                 [ZDesign]::SetForegroundWindow($settingsH) | Out-Null
                 Start-Sleep -Seconds 1
                 $crect = [ZDesign+R]::new()
