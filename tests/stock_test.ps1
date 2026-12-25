@@ -313,7 +313,9 @@ if (-not $installedMode) {
     try {
         if (-not (Test-Path (Join-Path $root 'ZLagDock.exe'))) { & (Join-Path $root 'build.ps1') }
         $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $run = Start-Process $ps -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'install.ps1') -Wait -PassThru
+        # The stock job exercises the standalone-process dock explicitly;
+        # the shipped default (bare install.ps1) is the hosted dock.
+        $run = Start-Process $ps -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'install.ps1'), '-NoHosted' -Wait -PassThru
         Record 'install' ($run.ExitCode -eq 0) "install.ps1 exit $($run.ExitCode)"
     } catch {
         Record 'install' $false "ERROR: $_"

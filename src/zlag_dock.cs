@@ -1404,7 +1404,9 @@ namespace ZLag
                 // gets seen by the edge watcher, which then holds it
                 // until dismissal). A full-length hold would leave the
                 // topmost stock bar covering the dock's own glyphs.
-                if (!holdSawFlyout)
+                // Right-clicks show our own menu and never touch the
+                // stock bar at all, so no hold bookkeeping for them.
+                if (!right && !holdSawFlyout)
                 {
                     holdTaskbarUntil = DateTime.Now.AddSeconds(2);
                     Taskbar.HoldFor(TimeSpan.FromSeconds(2));
@@ -1414,6 +1416,11 @@ namespace ZLag
 
         private void SystemTrayClickInner(Item item, bool right)
         {
+            // Right-click: our own menu, immediately. No stock-bar
+            // show, no synthesized clicks at hidden taskbar buttons,
+            // no cursor movement -- that delivery path made the dock
+            // vanish and the mouse roam to the hidden bar on its own.
+            if (right) { ShowTrayMenu(item); return; }
             Guid guid = item.Kind == "net" ? TrayHost.NetworkGuid : TrayHost.VolumeGuid;
             // Stock flyouts anchor to the (hidden) taskbar button at
             // the right edge; the user expects them above our icon.
@@ -1434,8 +1441,22 @@ namespace ZLag
             {
                 // Proven on Windows 10 and 11 alike: the shell protocol
                 // opens the real networks surface (flyout / Quick
-                // Settings) directly, taskbar hidden or not.
-                try { Process.Start("ms-availablenetworks:"); return; }
+                // Settings) directly, taskbar hidden or not. Move it
+                // onto our icon the instant it appears (tight poll,
+                // before the 25ms watcher would even tick): the flyout
+                // must never be seen at the stock bottom-right first.
+                try
+                {
+                    Process.Start("ms-availablenetworks:");
+                    for (int i = 0; i < 80; i++)
+                    {
+                        IntPtr fh = Native.GetForegroundWindow();
+                        string fc = Native.ClassOf(fh);
+                        if (fc == "Windows.UI.Core.CoreWindow" || fc == "ControlCenterWindow") { RepositionFlyout(fh); break; }
+                        Thread.Sleep(4);
+                    }
+                    return;
+                }
                 catch (Exception) { }
             }
             if (host != null && host.ClickSystemButton(guid, right)) { return; }
@@ -1463,6 +1484,44 @@ namespace ZLag
             if (host != null && host.ClickToolbarButton(guid, right)) { return; }
             if (host != null && host.ClickByGuid(guid, right, Cursor.Position)) { return; }
             if (!right && notifications != null) { notifications.ShowPanel(); }
+        }
+
+        // Right-click menu for the globe/speaker icons: our own menu
+        // opening above the icon. The stock buttons' context menus
+        // cannot be reached invisibly (no UIA invoke for them; the
+        // synthesized-click route moved the user's cursor and lost
+        // the dock), so right-click delivers the equivalent surfaces
+        // directly and leaves the stock bar completely alone.
+        private void ShowTrayMenu(Item item)
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            if (item.Kind == "net")
+            {
+                menu.Items.Add("Available networks", null, delegate { SystemTrayClick(item, false); });
+                menu.Items.Add("Network settings", null, delegate { Start("ms-settings:network"); });
+                menu.Items.Add("Network Connections", null, delegate { Start("ncpa.cpl"); });
+            }
+            else
+            {
+                menu.Items.Add("Open sound settings", null, delegate { Start("ms-settings:sound"); });
+                menu.Items.Add("Volume mixer", null, delegate { Start("sndvol.exe"); });
+                menu.Items.Add("Playback devices", null, delegate { Start("mmsys.cpl"); });
+            }
+            Native.SetForegroundWindow(Handle);
+            menuOpen = true;
+            menu.Closed += delegate { menuOpen = false; };
+            Point top = PointToScreen(new Point(item.Area.X + item.Area.Width / 2, item.Area.Y));
+            Size pref = menu.GetPreferredSize(new Size(Width, Height));
+            if (pref.Width > 0)
+            {
+                Rectangle area = Screen.PrimaryScreen.WorkingArea;
+                int x = Math.Max(area.Left, Math.Min(top.X - pref.Width / 2, area.Right - pref.Width));
+                menu.Show(new Point(x, top.Y - S(2)), ToolStripDropDownDirection.AboveRight);
+            }
+            else
+            {
+                menu.Show(Cursor.Position, ToolStripDropDownDirection.AboveRight);
+            }
         }
 
         private void ShowMenu(Item item)
@@ -1497,6 +1556,12 @@ namespace ZLag
                         foreach (IntPtr w in app.Windows) { Native.PostMessage(w, 0x10, IntPtr.Zero, IntPtr.Zero); }
                     });
                 }
+            }
+            else if (item.Kind == "net" || item.Kind == "vol")
+            {
+                menu.Dispose();
+                ShowTrayMenu(item);
+                return;
             }
             if (menu.Items.Count == 0) { return; }
             Native.SetForegroundWindow(Handle);
@@ -1556,6 +1621,11 @@ namespace ZLag
             edge.Interval = 25;
             edge.Tick += delegate
             {
+                // While a tray click's hold is active, tick fast so a
+                // flyout is re-anchored onto our icon within a frame
+                // or two of appearing (never visibly at the stock
+                // bottom-right position first).
+                edge.Interval = DateTime.Now < holdTaskbarUntil ? 10 : 25;
                 if (DateTime.Now >= holdTaskbarUntil) { Taskbar.Hide(); }
                 else if (holdTaskbarSince != DateTime.MinValue && DateTime.Now - holdTaskbarSince > TimeSpan.FromMilliseconds(800))
                 {

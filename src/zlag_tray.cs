@@ -281,13 +281,10 @@ namespace ZLag
             catch (Exception) { return -1; }
         }
 
-        private static int savedCursorX, savedCursorY;
-        private static bool savedCursor;
-
+        // Kept for call-site compatibility: tray delivery no longer
+        // touches the pointer at all, so there is nothing to restore.
         public static void RestoreCursor()
         {
-            try { if (savedCursor) { SetCursorPos(savedCursorX, savedCursorY); savedCursor = false; } }
-            catch (Exception) { }
         }
 
         private static string FlyoutForeground()
@@ -322,22 +319,12 @@ namespace ZLag
             return false;
         }
 
-        // Interpolated movement (not a teleport): Explorer's mouse
-        // hook tracks movement into the bottom edge, and the Windows
-        // 11 island realizes content on genuine hover paths.
-        private static void MoveCursorSmoothly(int targetX, int targetY)
-        {
-            try
-            {
-                System.Drawing.Point start = System.Windows.Forms.Cursor.Position;
-                for (int i = 1; i <= 12; i++)
-                {
-                    SetCursorPos(start.X + (targetX - start.X) * i / 12, start.Y + (targetY - start.Y) * i / 12);
-                    Thread.Sleep(18);
-                }
-            }
-            catch (Exception) { }
-        }
+        // NOTE: tray delivery must NEVER move the user's cursor. An
+        // earlier version glided the pointer to the hidden taskbar to
+        // nudge the island into realizing its buttons; users rightly
+        // experienced that as a possessed mouse. The reveal below uses
+        // ShowWindow/SetWindowPos only, and delivery goes through UI
+        // Automation invokes / posted messages that need no pointer.
 
         private static void EnsureTaskbarVisible(IntPtr tray, string which)
         {
@@ -345,19 +332,8 @@ namespace ZLag
             {
                 if (TrayFullyShown(tray))
                 {
-                    // Hovering the tray cluster also nudges the
-                    // Windows 11 island to realize its content (its
-                    // UIA tree is empty until then in CI).
-                    try
-                    {
-                        var boundsShown = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
-                        System.Drawing.Point cursorShown = System.Windows.Forms.Cursor.Position;
-                        savedCursorX = cursorShown.X; savedCursorY = cursorShown.Y; savedCursor = true;
-                        MoveCursorSmoothly(boundsShown.Right - 180, boundsShown.Bottom - 24);
-                        Thread.Sleep(200);
-                        SetCursorPos(cursorShown.X, cursorShown.Y);
-                    }
-                    catch (Exception) { }
+                    // Already shown: nothing to do. (No cursor hover
+                    // nudge -- the pointer is the user's, always.)
                     return;
                 }
                 int before = AppBarState(tray);
@@ -374,16 +350,7 @@ namespace ZLag
                     + " vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
                 if (!TrayFullyShown(tray))
                 {
-                    var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
-                    try
-                    {
-                        System.Drawing.Point cursor = System.Windows.Forms.Cursor.Position;
-                        savedCursorX = cursor.X; savedCursorY = cursor.Y; savedCursor = true;
-                    }
-                    catch (Exception) { }
-                    MoveCursorSmoothly(bounds.Right - 180, bounds.Bottom - 2);
-                    Thread.Sleep(250);
-                    LogTray(which + ": ensureCursor state=" + AppBarState(tray) + " vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
+                    LogTray(which + ": ensureStillHidden state=" + AppBarState(tray) + " vis=" + Native.IsWindowVisible(tray) + " rect=" + TrayRectText(tray));
                 }
                 if (!TrayFullyShown(tray))
                 {
@@ -611,21 +578,13 @@ namespace ZLag
                 catch (Exception) { }
                 if (right)
                 {
-                    // A context menu has no UI Automation invoke: show
-                    // the taskbar and post a real right-click onto the
-                    // button. The dock holds the taskbar up briefly
-                    // (holdTaskbarUntil) so the menu is not dismissed
-                    // by the next watcher tick.
-                    Point center = new Point(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2);
-                    IntPtr target = WindowFromPoint(center);
-                    if (target == IntPtr.Zero) { target = tray; }
-                    Point local = center;
-                    ScreenToClient(target, ref local);
-                    IntPtr lp = new IntPtr(((local.Y & 0xFFFF) << 16) | (local.X & 0xFFFF));
-                    Native.PostMessage(target, 0x204, IntPtr.Zero, lp);   // WM_RBUTTONDOWN
-                    Native.PostMessage(target, 0x205, IntPtr.Zero, lp);   // WM_RBUTTONUP
-                    LogTray(which + ": right-click posted tries=" + tries + " name='" + name + "' rect=" + rect.Width + "x" + rect.Height + "@" + rect.X + "," + rect.Y);
-                    return true;
+                    // Stock right-click delivery is disabled: posting
+                    // WM_RBUTTON to the (hidden) island never reliably
+                    // raised the menu, and showing the bar + synthesized
+                    // clicks made the dock vanish and the mouse move on
+                    // its own. The dock shows its own menu instead.
+                    LogTray(which + ": right-click stock delivery disabled (own menu) tries=" + tries + " name='" + name + "'");
+                    return false;
                 }
                 bool invoked = InvokeElement(chosen);
                 LogTray(which + ": invoke=" + invoked + " tries=" + tries + " name='" + name + "' rect=" + rect.Width + "x" + rect.Height + "@" + rect.X + "," + rect.Y);
@@ -863,25 +822,21 @@ namespace ZLag
 
         [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, IntPtr extraInfo);
 
-        // A genuine input click at a point (cursor saved/restored).
-        // Synthetic posted messages and accDoDefaultAction both fail
-        // to activate Explorer's tray buttons in CI even with the bar
-        // shown and the rect exact, while real cursor input works.
+        // Last-resort LEFT click only: an instantaneous teleport-click-
+        // restore with no dwell and no glide (the old version eased
+        // the pointer across the screen with sleeps, which read as a
+        // possessed mouse). Right-clicks never come here any more --
+        // the dock shows its own menus for those. Primary delivery is
+        // the shell protocol / UIA invoke, which moves nothing.
         private static bool RealClick(int x, int y, bool right)
         {
+            if (right) { return false; }
             try
             {
                 System.Drawing.Point cursor = System.Windows.Forms.Cursor.Position;
                 if (!SetCursorPos(x, y)) { return false; }
-                Thread.Sleep(120);
-                SetCursorPos(x + 3, y - 2);
-                Thread.Sleep(60);
-                SetCursorPos(x, y);
-                Thread.Sleep(80);
-                mouse_event(right ? 0x0008u : 0x0002u, 0, 0, 0, IntPtr.Zero);   // LEFTDOWN / RIGHTDOWN
-                Thread.Sleep(90);
-                mouse_event(right ? 0x0010u : 0x0004u, 0, 0, 0, IntPtr.Zero);   // LEFTUP / RIGHTUP
-                Thread.Sleep(60);
+                mouse_event(0x0002u, 0, 0, 0, IntPtr.Zero);   // LEFTDOWN
+                mouse_event(0x0004u, 0, 0, 0, IntPtr.Zero);   // LEFTUP
                 SetCursorPos(cursor.X, cursor.Y);
                 return true;
             }
