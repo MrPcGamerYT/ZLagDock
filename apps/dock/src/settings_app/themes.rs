@@ -1,8 +1,7 @@
 //! The Templates page's own (ui/settings/themes.slint): the full templates
 //! (zlagdock-core's presets `THEMES`), one section at a time, each card drawn from the settings it
 //! would give over the ones now (before any peek); the eye, held, puts one on the bar and lets go
-//! of it on release (or when the window loses the focus); Apply keeps it, saves what it replaced as
-//! "Before the last change" (General › Your setups) and keeps it here for Undo; the gaming cards'
+//! of it on release (or when the window loses the focus); Apply keeps it and keeps what it replaced here for Undo; the gaming cards'
 //! colour picked. A new widget's options are its type's defaults (options.json) under the
 //! template's.
 //!

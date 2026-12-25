@@ -21,10 +21,24 @@ jobs:
         run: ./scripts/new-widget.ps1 cicheck -DryRun
 
       - name: Test
-        run: cargo test -p zlagdock-core -p zlagdock-dock
+        shell: bash
+        run: |
+          cargo test -p zlagdock-core -p zlagdock-dock 2>&1 | tee cargo-test.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            grep -E '^error|FAILED|failures:' cargo-test.log | head -40 | while IFS= read -r line; do echo "::error title=cargo-test::$line"; done
+          fi
+          exit $rc
 
       - name: Build ZLagDock.exe
-        run: cargo build --release -p zlagdock-dock
+        shell: bash
+        run: |
+          cargo build --release -p zlagdock-dock 2>&1 | tee cargo-build.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            grep -E '^error' cargo-build.log | head -40 | while IFS= read -r line; do echo "::error title=cargo-build::$line"; done
+          fi
+          exit $rc
 
       - name: Version gate
         shell: pwsh
