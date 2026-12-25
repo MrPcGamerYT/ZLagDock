@@ -726,9 +726,8 @@ try {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 2
-    Set-Content $layout ''
+    foreach ($cand in $layoutCandidates) { Remove-Item -LiteralPath $cand -Force -ErrorAction SilentlyContinue }
     $sw.Restart()
-    $restartUtc = [DateTime]::UtcNow
     Start-Process (Join-Path $env:WINDIR 'explorer.exe')
     $spotMs = -1; $goneMs = -1; $trayMs = -1; $modMs = -1
     $deadline = [DateTime]::Now.AddSeconds(45)
@@ -738,7 +737,7 @@ try {
             $fresh = $false
             foreach ($cand in $layoutCandidates) {
                 $lf = Get-Item -LiteralPath $cand -ErrorAction SilentlyContinue
-                if ($lf -and $lf.Length -gt 0 -and $lf.LastWriteTimeUtc -ge $restartUtc) { $fresh = $true; break }
+                if ($lf -and $lf.Length -gt 20) { $fresh = $true; break }
             }
             if ($fresh) { $spotMs = $sw.ElapsedMilliseconds }
         }
