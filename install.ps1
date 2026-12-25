@@ -87,7 +87,7 @@ $taskName = 'Z-LAG Dock'
 $bandGuid = '{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}'
 $bandKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\DeskBands'
 $ssoKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects'
-$ssoDelayKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad'
+$ssoDelayKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad'
 $bhoKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Browser Helper Objects'
 $hostDll = Join-Path $toolDir 'ZLagDockHost.dll'
 $loaderExe = Join-Path $toolDir 'ZLagDockLoader.exe'
@@ -136,6 +136,7 @@ if (Test-Path -LiteralPath $hostDll) { & $regasm /u /nologo $hostDll 2>$null | O
 Remove-ItemProperty -LiteralPath $bandKey -Name $bandGuid -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "$ssoKey\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-ItemProperty -LiteralPath $ssoDelayKey -Name 'ZLagDock' -Force -ErrorAction SilentlyContinue
+Remove-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad' -Name 'ZLagDock' -Force -ErrorAction SilentlyContinue   # pre-fix junk key
 Remove-Item -LiteralPath "$bhoKey\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath "HKLM:\SOFTWARE\Classes\CLSID\$bandGuid" -Recurse -Force -ErrorAction SilentlyContinue
 if ($wasHosted) {
@@ -202,11 +203,11 @@ if ($toolArguments) {
         if ($Hosted) {
         # Watchdog: where Explorer ignores the shell service
         # object, a restarted/crashed Explorer gets its dock
-        # back within a minute instead of at next sign-in.
+        # back within ~15 seconds (the loader parks the stock bar the instant it fires) instead of at next sign-in.
         # The loader exits at once (no side effects) when
         # the dock is already hosted in this Explorer.
-        $repeatTrigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddMinutes(1)) `
-            -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration (New-TimeSpan -Days 3650)
+        $repeatTrigger = New-ScheduledTaskTrigger -Once -At ((Get-Date).AddSeconds(15)) `
+            -RepetitionInterval (New-TimeSpan -Seconds 15) -RepetitionDuration (New-TimeSpan -Days 3650)
         $trigger = @($trigger, $repeatTrigger)
         }
         $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545' -RunLevel Limited
@@ -267,7 +268,7 @@ if ($toolArguments) {
             'start "" /min cmd /c "ping -n 3 127.0.0.1 >nul & rd /s /q "%~dp0.""')
         if ($Hosted) {
             $undoLines += ('reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\' + $bandGuid + '" /f >nul 2>&1')
-            $undoLines += ('reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad" /v ZLagDock /f >nul 2>&1')
+            $undoLines += ('reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" /v ZLagDock /f >nul 2>&1')
             $undoLines += ('reg delete "HKLM\SOFTWARE\Classes\CLSID\' + $bandGuid + '" /f >nul 2>&1')
             $undoLines += 'taskkill /f /im ZLagDockLoader.exe >nul 2>&1'
             $undoLines += 'taskkill /f /im explorer.exe >nul 2>&1'

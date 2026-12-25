@@ -935,6 +935,7 @@ namespace ZLag
         public string Kind;        // z, app, tray, status, arrow, clock
         public App App;
         public TrayIcon Icon;
+        public Rectangle DrawArea;   // magnified draw rect (hover hit-test)
     }
 
     internal sealed class Dock : Form
@@ -1071,6 +1072,7 @@ namespace ZLag
         // directly each frame -- no lag, however fast it moves.
         private float magT;
         private int magLastX = -1;              // screen x of pointer while magnifying (-1: none)
+        private int rowEndX = -1;                // screen x past the row end (widgets incl.), -1: unset
         private int zoomLastTick;               // TickCount of the last magnifier frame
         private bool zoomAnimating;             // true while the magnifier is not at rest
         private int magRowLeft, magRowRight;    // screen px: rest tile row bounds (last draw)
@@ -1555,6 +1557,7 @@ namespace ZLag
                             draw = new Rectangle(draw.X + (draw.Width - nw) / 2 + tileOffset, draw.Bottom - nh, nw, nh);
                         }
                         else if (tileOffset != 0) { draw.Offset(tileOffset, 0); }
+                        item.DrawArea = draw;
                         if (dragMoved && i > 0 && apps[i - 1].Key == dragKey)
                         {
                             // The dragged tile follows the pointer, lifted.
@@ -1655,13 +1658,17 @@ namespace ZLag
                         using (StringFormat center = new StringFormat())
                         {
                             center.Alignment = StringAlignment.Center;
-                            g.DrawString(DateTime.Now.ToShortTimeString(), time, dockTemplate == 12 ? (Brush)DarkInk : Brushes.White, new RectangleF(x, top, clockWidth, S(22)), center);
+                            string timeText = DateTime.Now.ToShortTimeString();
+                            g.DrawString(timeText, time, dockTemplate == 12 ? (Brush)DarkInk : Brushes.White, new RectangleF(x, top, clockWidth, S(22)), center);
                             g.DrawString(DateTime.Now.ToShortDateString(), date, dockTemplate == 12 ? (Brush)DarkDim : Brushes.Silver, new RectangleF(x, top + S(22), clockWidth, S(18)), center);
                             if (notifications != null && notifications.Unread > 0)
                             {
                                 using (SolidBrush dot = new SolidBrush(Color.FromArgb(0, 200, 255)))
                                 {
-                                    g.FillEllipse(dot, x + clockWidth - S(8), top + S(4), S(8), S(8));
+                                    // Dot rides right after the time text, not the clock's far edge.
+                                    float tw = g.MeasureString(timeText, time).Width;
+                                    float dotX = x + Math.Max(0f, (clockWidth - tw) / 2f) + tw + S(3);
+                                    g.FillEllipse(dot, Math.Min(dotX, x + clockWidth - S(7)), top + S(3), S(7), S(7));
                                 }
                             }
                         }
@@ -1672,35 +1679,52 @@ namespace ZLag
                     // lumbak dock popularized): system load, network
                     // throughput, battery and weather -- each its own
                     // press target opening its own surface.
-                    if (widgetSysW > 0) { DrawWidget(g, "wsys", x, top, widgetSysW, "CPU \u00B7 RAM", SysLoadText()); x += widgetSysW + S(10); }
-                    if (widgetNetW > 0) { DrawWidget(g, "wnet", x, top, widgetNetW, "DOWN \u00B7 UP", NetSpeedText()); x += widgetNetW + S(10); }
-                    if (widgetBatW > 0) { DrawWidget(g, "wbat", x, top, widgetBatW, "BATTERY", BatteryText()); x += widgetBatW + S(10); }
-                    if (widgetWxW > 0) { DrawWidget(g, "wwx", x, top, widgetWxW, "WEATHER", WeatherText()); x += widgetWxW + S(10); }
+                    if (widgetSysW > 0) { DrawWidget(g, "wsys", x, top, widgetSysW, "CPU \u00B7 RAM", SysLoadText(), WidgetFactor(x + widgetSysW / 2, left, magUnit, magAmount, icon + gap)); x += widgetSysW + S(10); }
+                    if (widgetNetW > 0) { DrawWidget(g, "wnet", x, top, widgetNetW, "DOWN \u00B7 UP", NetSpeedText(), WidgetFactor(x + widgetNetW / 2, left, magUnit, magAmount, icon + gap)); x += widgetNetW + S(10); }
+                    if (widgetBatW > 0) { DrawWidget(g, "wbat", x, top, widgetBatW, "BATTERY", BatteryText(), WidgetFactor(x + widgetBatW / 2, left, magUnit, magAmount, icon + gap)); x += widgetBatW + S(10); }
+                    if (widgetWxW > 0) { DrawWidget(g, "wwx", x, top, widgetWxW, "WEATHER", WeatherText(), WidgetFactor(x + widgetWxW / 2, left, magUnit, magAmount, icon + gap)); x += widgetWxW + S(10); }
                 }
                 // While the magnifier is active only the pixels move: skipping
                 // the layout write and the topmost re-assert per frame
                 // keeps the frames on schedule (they run again on the
                 // final frame, when zoomAnimating goes false).
+                rowEndX = left + x;
                 if (!zoomAnimating && !dragMoved) { WriteLayout(left, windowTop); }
                 Push(canvas, left, windowTop);
                 if (!zoomAnimating) { RaiseDock(); }
             }
         }
 
-        private void DrawWidget(Graphics g, string kind, int x, int top, int w, string label, string value)
+        // Per-widget hover magnification factor (1 = rest), from the
+        // same falloff the tiles use. Pointer x is screen-space, the
+        // widget center canvas-space; canvasLeft bridges the two.
+        private float WidgetFactor(int centerCanvasX, int canvasLeft, float magUnit, float magAmount, float pitch)
+        {
+            if (magUnit <= 0f || magAmount <= 0f || magLastX < 0 || pitch <= 0f) { return 1f; }
+            float d = (magLastX - canvasLeft) - centerCanvasX;
+            float f = 1f + magUnit * magAmount * MagnifyFalloff(d, pitch);
+            return f > 1.45f ? 1.45f : f;
+        }
+        
+        private void DrawWidget(Graphics g, string kind, int x, int top, int w, string label, string value, float f)
         {
             AddSlot(kind, new Rectangle(x, top, w, S(40)));
-
+            // Hover magnification like the tiles: the contents grow
+            // around the slot's bottom, anchored a little left of centre
+            // so the last widget never spills past the pill's edge.
+            float cx = x + w * 0.42f;
+            float bx = cx - w * f / 2f;
+            float by = top + S(40) - S(40) * f;
             using (StringFormat center = new StringFormat())
             {
                 center.Alignment = StringAlignment.Center;
-                using (Font small = new Font("Segoe UI", 7.5f * scale))
+                using (Font small = new Font("Segoe UI", 7.5f * scale * f))
                 {
-                    g.DrawString(label, small, dockTemplate == 12 ? (Brush)DarkDim : Brushes.Silver, new RectangleF(x, top + S(1), w, S(13)), center);
+                    g.DrawString(label, small, dockTemplate == 12 ? (Brush)DarkDim : Brushes.Silver, new RectangleF(bx, by, w * f, S(13) * f), center);
                 }
-                using (Font val = new Font("Segoe UI Semibold", 10.5f * scale))
+                using (Font val = new Font("Segoe UI Semibold", 10.5f * scale * f))
                 {
-                    g.DrawString(value ?? "", val, dockTemplate == 12 ? (Brush)DarkInk : Brushes.White, new RectangleF(x, top + S(15), w, S(22)), center);
+                    g.DrawString(value ?? "", val, dockTemplate == 12 ? (Brush)DarkInk : Brushes.White, new RectangleF(bx, by + S(15) * f, w * f, S(22) * f), center);
                 }
             }
         }
@@ -2315,6 +2339,23 @@ namespace ZLag
         }
 
         // ---- input -------------------------------------------------------------
+        // Hover hit-test that follows the magnified tiles: while the
+        // magnifier is up the pointer sits on grown draw rects, not the
+        // rest slots, so hover previews/tooltips use these. Clicks and
+        // drags keep using the rest slots (SlotAt) below.
+        private int SlotAtDraw(Point point)
+        {
+            if (magT > 0.01f)
+            {
+                for (int i = 0; i < slots.Count; i++)
+                {
+                    Rectangle d = slots[i].DrawArea;
+                    if (!d.IsEmpty && d.Contains(point)) { return i; }
+                }
+            }
+            return SlotAt(point);
+        }
+        
         private int SlotAt(Point point)
         {
             for (int i = 0; i < slots.Count; i++)
@@ -2380,6 +2421,7 @@ namespace ZLag
                 Rectangle screen = Screen.PrimaryScreen.Bounds;
                 int left = magRowLeft - (magT > 0f ? magReachL : 0);
                 int right = magRowRight + (magT > 0f ? magReachR : 0);
+                if (rowEndX > right) { right = rowEndX; }   // the widget strip counts as row too
                 return p.X >= left && p.X < right && p.Y >= dockScreenTop - magActiveGrow - S(6) && p.Y <= screen.Bottom;
             }
             catch (Exception) { return false; }
@@ -2481,7 +2523,7 @@ namespace ZLag
         protected override void OnMouseMove(MouseEventArgs e)
         {
             if (dragKey != null) { DragMove(e.X); return; }
-            int slot = SlotAt(e.Location);
+            int slot = SlotAtDraw(e.Location);
             if (slot != hover)
             {
                 hover = slot;
@@ -2490,7 +2532,7 @@ namespace ZLag
                 string text = slot < 0 ? "" : (slots[slot].Icon != null ? slots[slot].Icon.Tip
                               : (slots[slot].App != null ? slots[slot].App.Title
                               : (slots[slot].Kind == "net" ? "Network \u00B7 click for available networks \u00B7 right-click for its menu"
-                              : (slots[slot].Kind == "vol" ? "Volume \u00B7 click for controls \u00B7 right-click for its menu"
+                              : (slots[slot].Kind == "vol" ? "Volume \u00B7 click for the mixer \u00B7 right-click for its menu"
                               : (slots[slot].Kind == "wsys" ? "CPU and memory \u00B7 click for Task Manager"
                               : (slots[slot].Kind == "wnet" ? "Download \u00B7 upload \u00B7 click for available networks"
                               : (slots[slot].Kind == "wbat" ? "Battery \u00B7 click for power settings"
@@ -3470,33 +3512,12 @@ namespace ZLag
             }
             if (!right && item.Kind == "vol")
             {
-                // Volume never touches the stock bar: no hold, no
-                // synthesized clicks at hidden buttons, no cursor
-                // movement. Windows 11 gets Quick Settings via
-                // ms-controlcenter: (the globe protocol twin) with
-                // a patient anchor poll; a press while it is
-                // already up toggles it shut. If it never appears
-                // -- slow cold start, missing protocol -- or on
-                // Windows 10 (no protocol for the classic flyout),
-                // our own CoreAudio flyout opens above this icon
-                // instead of the bar-show cascade below.
-                if (Native.OsBuild() >= 22000)
-                {
-                    try
-                    {
-                        IntPtr existing = FindFlyout();
-                        bool wasOpen = existing != IntPtr.Zero && IsFlyoutClass(Native.ClassOf(existing));
-                        Process.Start("ms-controlcenter:");
-                        if (wasOpen) { return; }
-                        if (AnchorFlyoutWithin(1500))
-                        {
-                            try { TrayHost.LogTray("volume: ms-controlcenter anchored"); } catch (Exception) { }
-                            return;
-                        }
-                    }
-                    catch (Exception) { }
-                }
-                ShowVolumeFlyout(item);
+                // Speaker click opens the Volume Mixer (the per-app sliders
+                // surface), never the stock bar: no hold, no synthesized
+                // clicks, no cursor movement. If sndvol cannot start, our
+                // own CoreAudio flyout opens above the icon instead.
+                try { Start("sndvol.exe"); TrayHost.LogTray("volume: mixer opened"); }
+                catch (Exception) { ShowVolumeFlyout(item); }
                 return;
             }
             // Fallbacks against the parked (off-screen) bar: realized

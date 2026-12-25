@@ -24,7 +24,7 @@ namespace ZLag
     {
         // Logical px (lumbak preview.rs constants).
         private const float PAD = 16f;      // shadow margin inside the window
-        private const float CARD_W = 220f;  // widest thumbnail
+        private const float CARD_W = 262f;  // widest thumbnail
         private const float SIDE = 6f;
         private const float GAP = 2f;
         private const float EDGE = 5f;
@@ -483,10 +483,10 @@ namespace ZLag
                         using (GraphicsPath sp = Rounded(sr, Px(8f) + grow))
                         using (SolidBrush sb = new SolidBrush(Color.FromArgb(12, 0, 0, 0))) { g.FillPath(sb, sp); }
                     }
-                    using (GraphicsPath bp = Rounded(box, Px(8f)))
+                    using (GraphicsPath bp = Rounded(box, Px(10f)))
                     {
-                        using (SolidBrush bf = new SolidBrush(Color.FromArgb(248, 30, 21, 52))) { g.FillPath(bf, bp); }
-                        using (Pen pen = new Pen(Color.FromArgb(28, 255, 255, 255), Math.Max(1f, Px(1f)))) { g.DrawPath(pen, bp); }
+                        using (SolidBrush bf = new LinearGradientBrush(box, Color.FromArgb(250, 52, 40, 84), Color.FromArgb(250, 26, 20, 48), LinearGradientMode.Vertical)) { g.FillPath(bf, bp); }
+                        using (Pen pen = new Pen(Color.FromArgb(46, 255, 255, 255), Math.Max(1f, Px(1f)))) { g.DrawPath(pen, bp); }
                     }
                     Bitmap icon = null;
                     try { App a0 = FindApp(shownKey); if (a0 != null) { icon = dock.AppIcon(a0); } } catch (Exception) { }
@@ -517,7 +517,8 @@ namespace ZLag
                             string title = shownWins[i].Title ?? "";
                             g.DrawString(title, font, Brushes.White, tr, fmt);
                             Rectangle thr = ThumbRectPhys(i);
-                            using (SolidBrush tb = new SolidBrush(Color.FromArgb(255, 10, 10, 16))) { g.FillRectangle(tb, thr); }
+                            using (GraphicsPath tp = Rounded(thr, Px(5f)))
+                            using (SolidBrush tb = new SolidBrush(Color.FromArgb(255, 10, 10, 16))) { g.FillPath(tb, tp); }
                             if (i == hot)
                             {
                                 RectangleF xr = new RectangleF(Px(cx + cardW - 28f), Px(PAD + EDGE + 4f), Px(22f), Px(22f));
