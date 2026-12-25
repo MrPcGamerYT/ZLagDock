@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -358,7 +359,7 @@ namespace ZLag
             if (!card.Visible) { card.Show(); }
             for (int i = 0; i < wins.Count; i++)
             {
-                IntPtr t;
+                IntPtr t = IntPtr.Zero;
                 int hr = Native.IsWindow(wins[i].Hwnd) ? Native.DwmRegisterThumbnail(card.Handle, wins[i].Hwnd, out t) : -1;
                 if (hr == 0 && t != IntPtr.Zero) { thumbs.Add(t); thumbPlaced.Add(false); }
                 else { thumbs.Add(IntPtr.Zero); thumbPlaced.Add(true); }
