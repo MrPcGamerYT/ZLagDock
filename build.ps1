@@ -69,7 +69,6 @@ try {
     $options.OutputAssembly = $Output
     $options.CompilerOptions = '/target:winexe /optimize /win32icon:"' + (Join-Path $PSScriptRoot 'assets\zlogo.ico') + '"'
     $sources = [string[]]@((Join-Path $PSScriptRoot 'src\zlag_dock.cs'), (Join-Path $PSScriptRoot 'src\zlag_tray.cs'), (Join-Path $PSScriptRoot 'src\zlag_notify.cs'), (Join-Path $PSScriptRoot 'src\zlag_panels.cs'), (Join-Path $PSScriptRoot 'src\zlag_start.cs'), (Join-Path $PSScriptRoot 'src\zlag_settings.cs'), (Join-Path $PSScriptRoot 'src\zlag_update.cs'), $versionFile)
-    Write-Host "::notice title=stage::before-main-compile"
     $result = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromFile($options, $sources)
     if ($result.Errors.HasErrors) {
         throw (($result.Errors | ForEach-Object { '{0}({1}): {2}' -f ($(if ($_.FileName) { Split-Path -Leaf $_.FileName } else { '<assembly>' })), $_.Line, $_.ErrorText }) -join "`n")
@@ -88,7 +87,6 @@ try {
         # "after install a console opens"). The generated version
         # file rides along so the loader reports the real version too.
         $loaderOptions.CompilerOptions = '/target:winexe /optimize'
-        Write-Host "::notice title=stage::before-loader-compile loaderExe=$LoaderExe versionFile=$versionFile"
         $loaderSources = [string[]]@((Join-Path $PSScriptRoot 'src\zlag_inject.cs'), $versionFile)
         $loaderResult = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromFile($loaderOptions, $loaderSources)
         if ($loaderResult.Errors.HasErrors) {
@@ -107,7 +105,6 @@ try {
         $hostOptions.OutputAssembly = $HostedDll
         $hostOptions.CompilerOptions = '/target:library /optimize'
         $hostSources = [string[]]@($sources + (Join-Path $PSScriptRoot 'src\zlag_band.cs'))
-        Write-Host "::notice title=stage::before-hosted-compile out=$HostedDll sources=$($hostSources.Count)"
         $hostResult = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromFile($hostOptions, $hostSources)
         if ($hostResult.Errors.HasErrors) {
             throw (($hostResult.Errors | ForEach-Object { '{0}({1}): {2}' -f ($(if ($_.FileName) { Split-Path -Leaf $_.FileName } else { '<assembly>' })), $_.Line, $_.ErrorText }) -join "`n")

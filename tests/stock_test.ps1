@@ -1135,12 +1135,3 @@ if ($SkipUninstall) {
 }
 
 Complete-Test
-g]$globalAfter -eq $globalOriginal) }
-    if ($stoppedServer) { try { Start-Service LanmanServer -ErrorAction SilentlyContinue } catch { } }
-    $ok = $ok -and $procGone -and $taskGone -and $folderGone -and $taskbarBack -and $policiesBack -and $panelGone -and $glassBack -and $bannerBack -and $globalBack
-    $detail += "exited=$exited processGone=$procGone taskGone=$taskGone folderGone=$folderGone taskbarBack=$taskbarBack policiesBack=$policiesBack panelGone=$panelGone glassAlpha=$alphaAfter bannerBack=$bannerBack globalBack=$globalBack globalAfter=$globalAfter globalOriginal=$globalOriginal serverStoppedForTest=$stoppedServer"
-    Record 'uninstallRestoresStock' $ok $detail
-    Save-Screen 'restored'
-}
-
-Complete-Test
