@@ -1171,6 +1171,26 @@ try {
 
 $trayProcesses | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
 
+# ---- explorer restart: the stock tray must be replaced by the dock
+# again right away. Kill the shell, restart it, and time from the
+# fresh stock tray appearing until the dock hides it again.
+try {
+    Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    Start-Process (Join-Path $env:WINDIR 'explorer.exe')
+    $trayMs = -1; $goneMs = -1
+    $deadline = [DateTime]::Now.AddSeconds(45)
+    while ([DateTime]::Now -lt $deadline) {
+        Start-Sleep -Milliseconds 150
+        $t = [ZT]::ExplorerTray()
+        if ($trayMs -lt 0 -and $t -ne [IntPtr]::Zero) { $trayMs = $sw.ElapsedMilliseconds }
+        if ($goneMs -lt 0 -and $trayMs -ge 0 -and (Tray-Gone)) { $goneMs = $sw.ElapsedMilliseconds; break }
+    }
+    Write-Host "RESTART-DELAY stock trayAppearedMs=$trayMs trayHiddenMs=$goneMs"
+    Record 'stockRestartDelay' ($goneMs -ge 0) "trayAppearedMs=$trayMs trayHiddenMs=$goneMs budgetMs=20000"
+} catch { Record 'stockRestartDelay' $false "ERROR: $_" }
+
 # ---- uninstall (the Control Panel button runs this) restores stock Windows -------
 if ($SkipUninstall) {
     Record 'uninstallRestoresStock' $true 'skipped (-SkipUninstall)'

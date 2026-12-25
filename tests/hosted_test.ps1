@@ -716,4 +716,30 @@ public static class ZDesign {
 } catch {
     Record 'hostedGlobeSpeaker' $false "ERROR: $_"
 }
+
+# ---- explorer restart: how long until the in-process dock replaces
+# the stock tray again? Kill the shell, restart it, and time both
+# the dock layout spot reappearing and the fresh stock tray being
+# hidden again. The exact milliseconds are logged for the report.
+try {
+    Set-Content $layout ''
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
+    $sw.Restart()
+    Start-Process (Join-Path $env:WINDIR 'explorer.exe')
+    $spotMs = -1; $goneMs = -1; $trayMs = -1
+    $deadline = [DateTime]::Now.AddSeconds(45)
+    while ([DateTime]::Now -lt $deadline) {
+        Start-Sleep -Milliseconds 200
+        if ($spotMs -lt 0 -and (Get-Spot 'net')) { $spotMs = $sw.ElapsedMilliseconds }
+        $t = [ZT]::ExplorerTray()
+        if ($trayMs -lt 0 -and $t -ne [IntPtr]::Zero) { $trayMs = $sw.ElapsedMilliseconds }
+        if ($goneMs -lt 0 -and $trayMs -ge 0 -and (Tray-Gone)) { $goneMs = $sw.ElapsedMilliseconds }
+        if ($spotMs -ge 0 -and $goneMs -ge 0) { break }
+    }
+    Write-Host "RESTART-DELAY hosted spotMs=$spotMs trayAppearedMs=$trayMs trayHiddenMs=$goneMs"
+    Record 'hostedRestartDelay' ($spotMs -ge 0 -and $goneMs -ge 0) "spotMs=$spotMs trayAppearedMs=$trayMs trayHiddenMs=$goneMs budgetMs=20000"
+} catch { Record 'hostedRestartDelay' $false "ERROR: $_" }
+
 Complete-Test

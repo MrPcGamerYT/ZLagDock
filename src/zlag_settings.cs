@@ -46,7 +46,7 @@ namespace ZLag
     {
         private readonly ComboBox size, glass, popup, bg, zoomScale, previewDelay, dockTemplate;
         private readonly CheckBox alwaysHide, tray, status, clock, hoverZoom, recent, autoUpdate, previews, peek;
-        private readonly CheckBox widgetSys, widgetNet, widgetBat, widgetWx;
+        private readonly CheckBox widgetSys, widgetNet, widgetBat, widgetWx, widgetMedia;
         private static readonly int[] Sizes = { 85, 100, 120 };
         private static readonly int[] Alphas = { 255, 240, 226, 205 };
         private static readonly int[] Seconds = { 5, 7, 10, 20 };
@@ -189,6 +189,7 @@ namespace ZLag
             widgetNet = Tick("Network download/upload speed", Settings.Get("widgetnet", 1) == 1);
             widgetBat = Tick("Battery level", Settings.Get("widgetbat", 1) == 1);
             widgetWx = Tick("Weather", Settings.Get("widgetwx", 1) == 1);
+            widgetMedia = Tick("Now-playing media visualizer", Settings.Get("widgetmedia", 1) == 1);
             weatherLoc = TextRow("Weather location (blank = automatic)", Settings.GetText("weatherloc", ""));
             BuildWeatherSearch();
             FinishPage();
@@ -831,7 +832,7 @@ namespace ZLag
                 "previewdelay=" + PreviewDelays[previewDelay.SelectedIndex],
                 "peek=" + (peek.Checked ? 1 : 0), "docktemplate=" + dockTemplate.SelectedIndex,
                 "widgetsys=" + (widgetSys.Checked ? 1 : 0), "widgetnet=" + (widgetNet.Checked ? 1 : 0),
-                "widgetbat=" + (widgetBat.Checked ? 1 : 0), "widgetwx=" + (widgetWx.Checked ? 1 : 0),
+                "widgetbat=" + (widgetBat.Checked ? 1 : 0), "widgetwx=" + (widgetWx.Checked ? 1 : 0), "widgetmedia=" + (widgetMedia.Checked ? 1 : 0),
                 "showrecent=" + (recent.Checked ? 1 : 0),
                 "glass=" + Alphas[glass.SelectedIndex], "popup=" + Seconds[popup.SelectedIndex],
                 "autoupdate=" + (autoUpdate.Checked ? 1 : 0),
