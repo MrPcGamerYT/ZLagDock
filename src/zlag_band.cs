@@ -285,7 +285,18 @@ namespace ZLag
                         catch (ObjectDisposedException) { return; }
                         if (stopped) { return; }
                         watchIterations++;
-                        try { if (!TraySubclass.Active && !TraySubclass.Retired) { if (Taskbar.HeldActive) { Taskbar.ShowLight(); } else { Taskbar.Hide(); } } }
+                        try
+                        {
+                            if (!TraySubclass.Retired)
+                            {
+                                if (Taskbar.HeldActive) { if (!TraySubclass.Active) { Taskbar.ShowLight(); } }
+                                // Even with the subclass installed, keep parking a bar
+                                // that is still painted on-screen: during shell startup
+                                // the clamp can install before it takes effect, and the
+                                // stock bar must never sit visible for seconds.
+                                else if (!TraySubclass.Active || Taskbar.PrimaryOnScreen()) { Taskbar.Hide(); }
+                            }
+                        }
                         catch (Exception e)
                         {
                             if (!watchErrLogged) { watchErrLogged = true; Log("watcher err " + e); }

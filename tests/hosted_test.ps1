@@ -729,7 +729,7 @@ try {
     foreach ($cand in $layoutCandidates) { Remove-Item -LiteralPath $cand -Force -ErrorAction SilentlyContinue }
     $sw.Restart()
     Start-Process (Join-Path $env:WINDIR 'explorer.exe')
-    $spotMs = -1; $goneMs = -1; $trayMs = -1; $modMs = -1
+    $spotMs = -1; $goneMs = -1; $trayMs = -1; $modMs = -1; $shotN = 0; $nextShotMs = 0
     $deadline = [DateTime]::Now.AddSeconds(45)
     while ([DateTime]::Now -lt $deadline) {
         Start-Sleep -Milliseconds 200
@@ -749,6 +749,11 @@ try {
                 $ep = Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1
                 if ($ep -and ($ep.Modules | Where-Object { $_.ModuleName -eq 'ZLagDockHost.dll' })) { $modMs = $sw.ElapsedMilliseconds }
             } catch { }
+        }
+        if ($trayMs -ge 0 -and $shotN -lt 12 -and $sw.ElapsedMilliseconds -ge $nextShotMs) {
+            $shotN++
+            Save-Screen ('restart-' + $shotN)
+            $nextShotMs = $sw.ElapsedMilliseconds + 300
         }
         if ($spotMs -ge 0 -and $goneMs -ge 0 -and $modMs -ge 0) { break }
     }
