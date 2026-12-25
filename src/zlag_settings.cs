@@ -27,6 +27,17 @@ namespace ZLag
             return fallback;
         }
 
+        // Text-valued keys (weatherloc): the raw rest of the line.
+        public static string GetText(string name, string fallback)
+        {
+            if (!File.Exists(File_)) { return fallback; }
+            foreach (string line in File.ReadAllLines(File_))
+            {
+                if (line.StartsWith(name + "=")) { return line.Substring(name.Length + 1).Trim(); }
+            }
+            return fallback;
+        }
+
         // The running dock restarts itself when this changes.
         public static DateTime Stamp { get { return File.GetLastWriteTimeUtc(File_); } }
     }
@@ -42,6 +53,7 @@ namespace ZLag
         private static readonly int[] Bgs = { 120, 165, 205 };
         private static readonly int[] ZoomScales = { 130, 150, 160, 180, 200 };
         private static readonly int[] PreviewDelays = { 200, 400, 700, 1000 };
+        private readonly TextBox weatherLoc;
         private int row;
         // Sidebar-page layout (lumbak-style Settings panel, our backend):
         // helpers add controls to `page` while it is set, else to the form.
@@ -170,6 +182,7 @@ namespace ZLag
             widgetNet = Tick("Network download/upload speed", Settings.Get("widgetnet", 1) == 1);
             widgetBat = Tick("Battery level", Settings.Get("widgetbat", 1) == 1);
             widgetWx = Tick("Weather", Settings.Get("widgetwx", 1) == 1);
+            weatherLoc = TextRow("Weather location (blank = automatic)", Settings.GetText("weatherloc", ""));
             FinishPage();
 
             // -- Start menu
@@ -365,6 +378,24 @@ namespace ZLag
             if (page != null) { page.Height = row + 12; page = null; }
         }
 
+        private TextBox TextRow(string text, string current)
+        {
+            Label label = new Label();
+            label.Text = text;
+            label.ForeColor = Color.FromArgb(220, 220, 235);
+            label.SetBounds(16, row + 3, 200, 22);
+            TextBox box = new TextBox();
+            box.Text = current;
+            box.BackColor = Color.FromArgb(52, 40, 110);
+            box.ForeColor = Color.White;
+            box.BorderStyle = BorderStyle.FixedSingle;
+            box.SetBounds(224, row, 300, 24);
+            HostControl.Controls.Add(label);
+            HostControl.Controls.Add(box);
+            row += 36;
+            return box;
+        }
+
         private void Heading(string text)
         {
             Label label = new Label();
@@ -544,7 +575,8 @@ namespace ZLag
                 "widgetbat=" + (widgetBat.Checked ? 1 : 0), "widgetwx=" + (widgetWx.Checked ? 1 : 0),
                 "showrecent=" + (recent.Checked ? 1 : 0),
                 "glass=" + Alphas[glass.SelectedIndex], "popup=" + Seconds[popup.SelectedIndex],
-                "autoupdate=" + (autoUpdate.Checked ? 1 : 0)
+                "autoupdate=" + (autoUpdate.Checked ? 1 : 0),
+                "weatherloc=" + weatherLoc.Text.Trim()
             });
         }
     }

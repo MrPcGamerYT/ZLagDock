@@ -1040,6 +1040,13 @@ namespace ZLag
         private Bitmap logo;
         private string signature = "";
         private int hover = -1, dockWidth;
+        // Icon drag-to-rearrange: press an app tile, drag sideways,
+        // release to drop. The order persists in dock-order.txt.
+        private string dragKey;
+        private int dragStartX, dragCurX, dragTarget = -1;
+        private bool dragMoved;
+        private readonly string orderFile = System.IO.Path.Combine(Settings.Folder, "dock-order.txt");
+        private bool hasSavedOrder;
         private bool hidden, covered, menuOpen;
         private bool restored;   // in-process restore escape consumed: this dock is done
         private readonly bool alwaysHide = Settings.Get("alwayshide", 0) == 1;
@@ -1115,12 +1122,37 @@ namespace ZLag
         {
             if (File.Exists(pinFile)) { pins.AddRange(File.ReadAllLines(pinFile)); }
             else { pins.Add(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")); }
+            // A saved icon drag order seeds the running order and from
+            // then on is the final word on tile positions.
+            try
+            {
+                if (File.Exists(orderFile))
+                {
+                    foreach (string line in File.ReadAllLines(orderFile))
+                    {
+                        string key = line.Trim();
+                        if (key.Length > 0 && !order.Contains(key)) { order.Add(key); }
+                    }
+                    hasSavedOrder = order.Count > 0;
+                }
+            }
+            catch (Exception) { }
         }
 
         private void SavePins()
         {
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(pinFile));
             File.WriteAllLines(pinFile, pins.ToArray());
+        }
+
+        private void SaveOrder()
+        {
+            try
+            {
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(orderFile));
+                File.WriteAllLines(orderFile, order.ToArray());
+            }
+            catch (Exception) { }
         }
 
         // ---- windows ---------------------------------------------------------
@@ -1209,6 +1241,20 @@ namespace ZLag
             order.RemoveAll(delegate(string key) { return !byKey.ContainsKey(key); });
             running.Sort(delegate(App a, App b) { return order.IndexOf(a.Key).CompareTo(order.IndexOf(b.Key)); });
             apps.AddRange(running);
+            // After a drag, the saved order rules across the
+            // pinned/running boundary too (stable for unsaved apps).
+            if (hasSavedOrder && order.Count > 0)
+            {
+                App[] before = apps.ToArray();
+                apps.Sort(delegate(App a, App b)
+                {
+                    int ia = order.IndexOf(a.Key), ib = order.IndexOf(b.Key);
+                    if (ia < 0) { ia = int.MaxValue; }
+                    if (ib < 0) { ib = int.MaxValue; }
+                    if (ia != ib) { return ia.CompareTo(ib); }
+                    return Array.IndexOf(before, a).CompareTo(Array.IndexOf(before, b));
+                });
+            }
         }
 
         private Bitmap IconFor(App app)
@@ -1413,7 +1459,7 @@ namespace ZLag
             // offset (screen px), from the pointer position the
             // stepping timer last saw. At rest everything is 1/0 and
             // the layout below stays the rest layout the tests read.
-            float magAmount = MagnifyAmount(magT);
+            float magAmount = dragMoved ? 0f : MagnifyAmount(magT);   // at rest while dragging
             float[] magScales = new float[apps.Count + 1];
             int[] magOffsets = new int[apps.Count + 1];
             for (int i = 0; i < magScales.Length; i++) { magScales[i] = 1f; }
@@ -1455,11 +1501,41 @@ namespace ZLag
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                    RectangleF body = new RectangleF(S(10), lift, dockWidth, height - S(2));
-                    DrawBubble(g, body);
+                    // Widgets sit in their own pill beside the main one
+                    // (the hero preview's separate bubbles), same glass
+                    // paint, small gap between. Slot math is unchanged;
+                    // only the background splits in two.
+                    int wcNow = (widgetSysW > 0 ? 1 : 0) + (widgetNetW > 0 ? 1 : 0) + (widgetBatW > 0 ? 1 : 0) + (widgetWxW > 0 ? 1 : 0);
+                    if (wcNow > 0)
+                    {
+                        int widgetStartX = S(10) + pad + reachL + (apps.Count + 1) * (icon + gap) + S(14) + trayArea
+                            + (showStatus ? statusWidth + smallGap : 0) + (showClock ? clockWidth + gap : 0) + magShiftAfter;
+                        float mainRight = widgetStartX - S(6) - S(8);
+                        DrawBubble(g, new RectangleF(S(10), lift, Math.Max(S(30), mainRight - S(10)), height - S(2)));
+                        DrawBubble(g, new RectangleF(widgetStartX - S(6), lift, S(10) + dockWidth - S(6) - (widgetStartX - S(6)), height - S(2)));
+                    }
+                    else
+                    {
+                        DrawBubble(g, new RectangleF(S(10), lift, dockWidth, height - S(2)));
+                    }
 
+                    Item[] prevSlots = dragMoved ? slots.ToArray() : null;
                     slots.Clear();
                     int x = S(10) + pad + reachL, top = lift + S(9);
+                    if (prevSlots != null)
+                    {
+                        // Drop-position bar between the other tiles.
+                        List<Rectangle> tileAreas = new List<Rectangle>();
+                        foreach (Item pi in prevSlots) { if (pi.Kind == "app" && (pi.App == null || pi.App.Key != dragKey)) { tileAreas.Add(pi.Area); } }
+                        if (tileAreas.Count > 0)
+                        {
+                            int bx;
+                            if (dragTarget <= 0) { bx = tileAreas[0].X - S(6); }
+                            else if (dragTarget >= tileAreas.Count) { bx = tileAreas[tileAreas.Count - 1].Right + S(6); }
+                            else { bx = (tileAreas[dragTarget - 1].Right + tileAreas[dragTarget].X) / 2; }
+                            using (Pen bar = new Pen(Color.FromArgb(0, 200, 255), Math.Max(2f, 2.5f * scale))) { g.DrawLine(bar, bx, top + S(2), bx, top + icon - S(2)); }
+                        }
+                    }
                     for (int i = 0; i <= apps.Count; i++)
                     {
                         Item item = AddSlot(i == 0 ? "z" : "app", new Rectangle(x, top, icon, icon));
@@ -1479,6 +1555,12 @@ namespace ZLag
                             draw = new Rectangle(draw.X + (draw.Width - nw) / 2 + tileOffset, draw.Bottom - nh, nw, nh);
                         }
                         else if (tileOffset != 0) { draw.Offset(tileOffset, 0); }
+                        if (dragMoved && i > 0 && apps[i - 1].Key == dragKey)
+                        {
+                            // The dragged tile follows the pointer, lifted.
+                            draw = Rectangle.Inflate(draw, S(2), S(2));
+                            draw.Offset(dragCurX - dragStartX, -S(5));
+                        }
                         if (dockTemplate == 6)
                         {
                             // Windows 7 template (templates.jpg): every tile
@@ -1599,7 +1681,7 @@ namespace ZLag
                 // the layout write and the topmost re-assert per frame
                 // keeps the frames on schedule (they run again on the
                 // final frame, when zoomAnimating goes false).
-                if (!zoomAnimating) { WriteLayout(left, windowTop); }
+                if (!zoomAnimating && !dragMoved) { WriteLayout(left, windowTop); }
                 Push(canvas, left, windowTop);
                 if (!zoomAnimating) { RaiseDock(); }
             }
@@ -1782,7 +1864,12 @@ namespace ZLag
         private static void FetchWeather()
         {
             try { System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12; } catch (Exception) { }
-            System.Net.HttpWebRequest req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://wttr.in/?format=j1");
+            // Weather location: blank keeps wttr.in's automatic
+            // position; otherwise the configured place (city name
+            // or "latitude,longitude", Settings > Widgets).
+            string wloc = Settings.GetText("weatherloc", "");
+            string wurl = wloc.Length > 0 ? "https://wttr.in/" + Uri.EscapeDataString(wloc) + "?format=j1" : "https://wttr.in/?format=j1";
+            System.Net.HttpWebRequest req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(wurl);
             req.Timeout = 8000;
             req.UserAgent = "ZLagDock";
             using (System.Net.HttpWebResponse resp = (System.Net.HttpWebResponse)req.GetResponse())
@@ -2109,6 +2196,7 @@ namespace ZLag
             SetHidden(covered);
             if (hidden && volumeFlyout != null && volumeFlyout.Visible) { volumeFlyout.CloseFlyout(); }
             if (covered) { return; }
+            if (dragKey != null) { return; }   // mid icon-drag: keep the frame being dragged
             RaiseDock();
             if (IsHandleCreated)
             {
@@ -2327,8 +2415,72 @@ namespace ZLag
             }
         }
 
+        // Pressing an app tile arms a possible drag: sideways past a
+        // few pixels it becomes one (the tile follows the pointer and
+        // a drop bar shows the landing spot); releasing without moving
+        // stays a plain click in OnMouseUp below.
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) { return; }
+            int slot = SlotAt(e.Location);
+            if (slot < 0 || slots[slot].Kind != "app" || slots[slot].App == null) { return; }
+            dragKey = slots[slot].App.Key;
+            dragStartX = dragCurX = e.X;
+            dragTarget = -1;
+            dragMoved = false;
+            Capture = true;
+        }
+
+        private void DragMove(int x)
+        {
+            dragCurX = x;
+            if (!dragMoved && Math.Abs(x - dragStartX) > S(6))
+            {
+                dragMoved = true;
+                hover = -1;
+                if (previews != null) { previews.LeftDock(); }
+                tip.SetToolTip(this, "");
+            }
+            if (dragMoved)
+            {
+                dragTarget = DragTargetIndex(x);
+                Draw();
+            }
+        }
+
+        // Landing index for the pointer x: how many *other* app
+        // tiles sit left of it (rest slot centers).
+        private int DragTargetIndex(int x)
+        {
+            int target = 0;
+            foreach (Item item in slots)
+            {
+                if (item.Kind != "app" || item.App == null || item.App.Key == dragKey) { continue; }
+                if (x >= item.Area.X + item.Area.Width / 2) { target++; }
+            }
+            return target;
+        }
+
+        private void DropDraggedApp(string key, int target)
+        {
+            int from = -1;
+            for (int i = 0; i < apps.Count; i++) { if (apps[i].Key == key) { from = i; break; } }
+            if (from < 0) { return; }
+            if (target < 0) { target = 0; }
+            if (target > apps.Count - 1) { target = apps.Count - 1; }
+            App dragged = apps[from];
+            apps.RemoveAt(from);
+            apps.Insert(target, dragged);
+            order.Clear();
+            foreach (App a in apps) { order.Add(a.Key); }
+            hasSavedOrder = true;
+            SaveOrder();
+            signature = "";
+        }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
+            if (dragKey != null) { DragMove(e.X); return; }
             int slot = SlotAt(e.Location);
             if (slot != hover)
             {
@@ -2351,6 +2503,7 @@ namespace ZLag
 
         protected override void OnMouseLeave(EventArgs e)
         {
+            if (dragKey != null) { return; }   // captured mid-drag: the pointer will be back
             // Shrink back smoothly (ZoomTick drives it to 0 and stops).
             if (hover != -1) { hover = -1; if (animateZoom && maxScale > 1f) { zoomLastTick = 0; zoomTimer.Start(); } }
             if (previews != null) { previews.LeftDock(); }
@@ -2550,6 +2703,16 @@ namespace ZLag
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
+            if (dragKey != null)
+            {
+                string key = dragKey;
+                int target = dragTarget;
+                bool wasDrag = dragMoved && e.Button == MouseButtons.Left;
+                dragKey = null; dragMoved = false; dragTarget = -1;
+                Capture = false;
+                if (wasDrag) { DropDraggedApp(key, target); Draw(); return; }
+                // Plain click: fall through to the usual activation.
+            }
             int slot = SlotAt(e.Location);
             if (slot < 0) { return; }
             Item item = slots[slot];
