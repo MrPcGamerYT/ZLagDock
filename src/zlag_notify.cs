@@ -167,7 +167,12 @@ namespace ZLag
         {
             get
             {
-                try { return File.Exists(GlobalBackup) && File.ReadAllText(GlobalBackup).Trim() == "0"; }
+                try
+                {
+                    if (!File.Exists(GlobalBackup)) { return false; }
+                    string[] lines = File.ReadAllLines(GlobalBackup);
+                    return lines.Length > 0 && lines[0].Trim() == "0";
+                }
                 catch (Exception) { return false; }
             }
         }
@@ -189,12 +194,31 @@ namespace ZLag
                     {
                         if (key != null) { before = key.GetValue("ToastEnabled"); }
                     }
+                    object nocBefore = null;
+                    using (RegistryKey key = Registry.CurrentUser.OpenSubKey(Settings))
+                    {
+                        if (key != null) { nocBefore = key.GetValue("NOC_GLOBAL_SETTING_TOASTS_ENABLED"); }
+                    }
                     Directory.CreateDirectory(Path.GetDirectoryName(GlobalBackup));
-                    File.WriteAllText(GlobalBackup, before == null ? "" : before.ToString());
+                    // Line 1: previous PushNotifications ToastEnabled.
+                    // Line 2: previous NOC_GLOBAL_SETTING_TOASTS_ENABLED
+                    // ("" = value absent; old backups have only line 1
+                    // and their NOC value is left alone on restore).
+                    File.WriteAllText(GlobalBackup,
+                        (before == null ? "" : before.ToString()) + "\n" +
+                        (nocBefore == null ? "" : nocBefore.ToString()));
                 }
                 using (RegistryKey key = Registry.CurrentUser.CreateSubKey(PushSettings))
                 {
                     key.SetValue("ToastEnabled", 0, RegistryValueKind.DWord);
+                }
+                // Windows 11 24H2 ignores the value above on its own:
+                // its Settings toggle writes BOTH switches together
+                // (this one = 1 means banners silent). Without it the
+                // stock banner shows AND ours on top of it: twice.
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(Settings))
+                {
+                    key.SetValue("NOC_GLOBAL_SETTING_TOASTS_ENABLED", 1, RegistryValueKind.DWord);
                 }
             }
             catch (Exception) { }   // if this fails the per-app settings below still apply
@@ -272,12 +296,23 @@ namespace ZLag
             // remembered "" means the value did not exist).
             if (File.Exists(GlobalBackup))
             {
-                string remembered = File.ReadAllText(GlobalBackup).Trim();
+                string[] remembered = File.ReadAllLines(GlobalBackup);
+                string toastBefore = remembered.Length > 0 ? remembered[0].Trim() : "";
                 using (RegistryKey key = Registry.CurrentUser.CreateSubKey(PushSettings))
                 {
                     int before;
-                    if (int.TryParse(remembered, out before)) { key.SetValue("ToastEnabled", before, RegistryValueKind.DWord); }
+                    if (int.TryParse(toastBefore, out before)) { key.SetValue("ToastEnabled", before, RegistryValueKind.DWord); }
                     else { key.DeleteValue("ToastEnabled", false); }
+                }
+                if (remembered.Length > 1)
+                {
+                    string nocBefore = remembered[1].Trim();
+                    using (RegistryKey key = Registry.CurrentUser.CreateSubKey(Settings))
+                    {
+                        int before;
+                        if (int.TryParse(nocBefore, out before)) { key.SetValue("NOC_GLOBAL_SETTING_TOASTS_ENABLED", before, RegistryValueKind.DWord); }
+                        else { key.DeleteValue("NOC_GLOBAL_SETTING_TOASTS_ENABLED", false); }
+                    }
                 }
                 File.Delete(GlobalBackup);
             }
@@ -644,6 +679,8 @@ namespace ZLag
         private readonly float scale;
         private int remaining;          // half seconds
         private int targetX;
+        private int ageTicks;         // Age() calls so far (2/sec)
+        private int maxTicks;         // hard cap even while hovered
         private readonly Timer slide = new Timer();
 
         public Popup(Toast toast, float scale)
@@ -651,6 +688,7 @@ namespace ZLag
             Toast = toast;
             this.scale = scale;
             remaining = toast.Stays ? int.MaxValue : Settings.Get("popup", 7) * 2;
+            maxTicks = toast.Stays ? int.MaxValue : Settings.Get("popup", 7) * 8;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
@@ -684,7 +722,13 @@ namespace ZLag
         // Called twice a second; false once the popup should go.
         public bool Age()
         {
-            if (!Bounds.Contains(Cursor.Position) && remaining != int.MaxValue) { remaining--; }
+            if (remaining == int.MaxValue) { return true; }   // Stays (reminder/alarm): waits to be answered
+            // Hover pauses the countdown, but only up to a hard cap:
+            // a cursor resting where popups appear (bottom-right)
+            // must never freeze one on screen forever.
+            ageTicks++;
+            if (ageTicks > maxTicks) { return false; }
+            if (!Bounds.Contains(Cursor.Position)) { remaining--; }
             return remaining > 0;
         }
 
@@ -869,7 +913,8 @@ namespace ZLag
         private Dictionary<string, string> ours = new Dictionary<string, string>();
         private Panel_ panel;
         private DateTime panelClosed = DateTime.MinValue;
-        private long stamp, newest = -1, seen;   // newest: latest arrival time read
+        private long stamp, newest = -1, seen;
+        private readonly Dictionary<string, DateTime> recentShown = new Dictionary<string, DateTime>();   // newest: latest arrival time read
         private int beats, unreadable;
 
         public int Changes;
@@ -924,6 +969,10 @@ namespace ZLag
         public void ShowExternal(Toast toast)
         {
             if (toast == null || panel != null) { return; }
+            string key = toast.Arrived + "|" + toast.App + "|" + toast.Title;
+            DateTime shownAt;
+            if (recentShown.TryGetValue(key, out shownAt) && (DateTime.Now - shownAt).TotalSeconds < 120) { return; }
+            recentShown[key] = DateTime.Now;
             popups.Add(new Popup(toast, scale));
             if (popups.Count > 3) { popups[0].Dispose(); popups.RemoveAt(0); }
             Arrange();
@@ -1006,8 +1055,14 @@ namespace ZLag
             fresh.Reverse();
             foreach (Toast toast in fresh)
             {
-                // Never show our own popup twice for the same arrival.
+                // Never show our own popup twice for the same notification:
+                // neither while it is up, nor again within two minutes
+                // (a re-read must not resurrect it).
+                string key = toast.Arrived + "|" + toast.App + "|" + toast.Title;
+                DateTime shownAt;
+                if (recentShown.TryGetValue(key, out shownAt) && (DateTime.Now - shownAt).TotalSeconds < 120) { continue; }
                 if (toast.Arrived != 0 && popups.Exists(delegate(Popup p) { return p.Toast.Arrived == toast.Arrived; })) { continue; }
+                recentShown[key] = DateTime.Now;
                 popups.Add(new Popup(toast, scale));
                 if (popups.Count > 3) { popups[0].Dispose(); popups.RemoveAt(0); }
             }

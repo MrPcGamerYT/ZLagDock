@@ -527,9 +527,6 @@ namespace ZLag
         private int dockScreenLeft, dockScreenTop;   // where the dock was last drawn
         private int flyoutAnchorX, flyoutAnchorY;    // top-center of the last pressed status icon
         private bool flyoutAnchored;
-        private VolPopup volPopup;
-        private NetPopup netPopup;
-        private DateTime volPopupClosed = DateTime.MinValue, netPopupClosed = DateTime.MinValue;
 
         // The stock taskbar must never be seen, not even for the
         // frames Explorer shows it on hover/appbar changes. This
@@ -1201,7 +1198,7 @@ namespace ZLag
         // changes are logged for diagnosis/tests.
         private static volatile string netStateField = "none";
 
-        internal static string NetState()
+        private static string NetState()
         {
             StartSampler();
             return netStateField;
@@ -1810,46 +1807,7 @@ namespace ZLag
             }
         }
 
-        // Left-click on globe/speaker opens OUR panel (zlag_panels.cs),
-        // placed above the icon before it ever shows -- no stock bar,
-        // no protocol roulette, no anchoring race. The stock delivery
-        // chain below remains as the panels' "Windows controls"
-        // fallback. Right-click keeps our own menu.
         private void SystemTrayClickInner(Item item, bool right)
-        {
-            if (right) { ShowTrayMenu(item); return; }
-            flyoutAnchorX = dockScreenLeft + item.Area.X + item.Area.Width / 2;
-            flyoutAnchorY = dockScreenTop + item.Area.Y;
-            flyoutAnchored = true;
-            if (item.Kind == "vol") { ShowVolumePopup(item); }
-            else { ShowNetworkPopup(item); }
-        }
-
-        private void ShowVolumePopup(Item item)
-        {
-            if (volPopup != null) { volPopup.Close(); return; }
-            if (DateTime.Now < volPopupClosed.AddMilliseconds(400)) { return; }
-            Item captured = item;
-            volPopup = new VolPopup(scale, flyoutAnchorX, flyoutAnchorY, delegate { StockTrayClickInner(captured, false); });
-            volPopup.FormClosed += delegate { volPopup = null; volPopupClosed = DateTime.Now; };
-            volPopup.Show();
-            volPopup.Activate();
-            try { TrayHost.LogTray("volume: custom popup"); } catch (Exception) { }
-        }
-
-        private void ShowNetworkPopup(Item item)
-        {
-            if (netPopup != null) { netPopup.Close(); return; }
-            if (DateTime.Now < netPopupClosed.AddMilliseconds(400)) { return; }
-            Item captured = item;
-            netPopup = new NetPopup(scale, flyoutAnchorX, flyoutAnchorY, delegate { StockTrayClickInner(captured, false); });
-            netPopup.FormClosed += delegate { netPopup = null; netPopupClosed = DateTime.Now; };
-            netPopup.Show();
-            netPopup.Activate();
-            try { TrayHost.LogTray("network: custom popup"); } catch (Exception) { }
-        }
-
-        private void StockTrayClickInner(Item item, bool right)
         {
             // Right-click: our own menu, immediately. No stock-bar
             // show, no synthesized clicks at hidden taskbar buttons,
