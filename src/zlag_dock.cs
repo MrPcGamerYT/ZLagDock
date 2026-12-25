@@ -1049,7 +1049,11 @@ namespace ZLag
                               showWidgetBat = Settings.Get("widgetbat", 1) == 1, showWidgetWx = Settings.Get("widgetwx", 1) == 1;
         private readonly bool animateZoom = Settings.Get("hoverzoom", 1) == 1;
         private readonly float maxScale = Math.Max(1f, Math.Min(2f, Settings.Get("zoomscale", 160) / 100f));
-        private readonly int dockTemplate = Math.Max(0, Math.Min(11, Settings.Get("docktemplate", 9)));
+        private readonly int dockTemplate = Math.Max(0, Math.Min(12, Settings.Get("docktemplate", 9)));
+        // Dark ink for the White template's milky pill (styles.jpg);
+        // every other template keeps the light brushes.
+        private static readonly Brush DarkInk = new SolidBrush(Color.FromArgb(28, 28, 34));
+        private static readonly Brush DarkDim = new SolidBrush(Color.FromArgb(96, 102, 116));
         private readonly int bgAlpha = Math.Max(60, Math.Min(255, Settings.Get("bgalpha", 165)));
         private readonly System.Windows.Forms.Timer edge = new System.Windows.Forms.Timer();
         private readonly System.Windows.Forms.Timer zoomTimer = new System.Windows.Forms.Timer();
@@ -1257,22 +1261,28 @@ namespace ZLag
         // (black), 6 "Windows 7" (Aero frosted), 7 "Windows 8.1"
         // (clear purple), 8 "Liquid Glass", 9 "Dock" (lumbak's
         // own default: clear white glass pill), 10 "Bar",
-        // 11 "Islands" (frosted). Fresh installs default to 9.
+        // 11 "Islands" (frosted), 12 "White" (milky light pill;
+        // its text flips dark). Fresh installs default to 9.
+        // Paints follow lumbak's README previews (styles.jpg /
+        // templates.jpg): full-pill radii for the floating glass
+        // templates, a soft rim glow under their edge, gradient
+        // fills lit from the top.
         // Paint only; geometry, layout file and hit areas are
         // identical for every template.
         private Brush DockFillBrush(RectangleF body)
         {
             if (dockTemplate == 1) { return new LinearGradientBrush(body, Color.FromArgb(150, 58, 62, 78), Color.FromArgb(175, 24, 26, 36), LinearGradientMode.Vertical); }
             if (dockTemplate == 2) { return new LinearGradientBrush(body, Color.FromArgb(205, 96, 150, 205), Color.FromArgb(215, 38, 78, 130), LinearGradientMode.Vertical); }
-            if (dockTemplate == 3) { return new SolidBrush(Color.FromArgb(bgAlpha, 18, 18, 22)); }
-            if (dockTemplate == 4) { return new SolidBrush(Color.FromArgb(bgAlpha, 8, 13, 31)); }
+            if (dockTemplate == 3) { return new LinearGradientBrush(body, Color.FromArgb(150, 34, 40, 58), Color.FromArgb(168, 18, 22, 34), LinearGradientMode.Vertical); }
+            if (dockTemplate == 4) { return new LinearGradientBrush(body, Color.FromArgb(bgAlpha, 46, 60, 96), Color.FromArgb(bgAlpha, 8, 13, 31), LinearGradientMode.Vertical); }
             if (dockTemplate == 5) { return new SolidBrush(Color.FromArgb(bgAlpha, 10, 10, 10)); }
-            if (dockTemplate == 6) { return new LinearGradientBrush(body, Color.FromArgb(214, 120, 165, 215), Color.FromArgb(224, 45, 95, 165), LinearGradientMode.Vertical); }
+            if (dockTemplate == 6) { return new LinearGradientBrush(body, Color.FromArgb(185, 130, 170, 205), Color.FromArgb(200, 66, 104, 150), LinearGradientMode.Vertical); }
             if (dockTemplate == 7) { return new SolidBrush(Color.FromArgb(235, 70, 23, 180)); }
             if (dockTemplate == 8) { return new LinearGradientBrush(body, Color.FromArgb(56, 210, 225, 245), Color.FromArgb(38, 160, 190, 225), LinearGradientMode.Vertical); }
-            if (dockTemplate == 9) { return new SolidBrush(Color.FromArgb(52, 255, 255, 255)); }
-            if (dockTemplate == 10) { return new SolidBrush(Color.FromArgb(205, 20, 22, 28)); }
-            if (dockTemplate == 11) { return new LinearGradientBrush(body, Color.FromArgb(66, 217, 224, 242), Color.FromArgb(50, 185, 195, 220), LinearGradientMode.Vertical); }
+            if (dockTemplate == 9) { return new LinearGradientBrush(body, Color.FromArgb(56, 255, 255, 255), Color.FromArgb(30, 255, 255, 255), LinearGradientMode.Vertical); }
+            if (dockTemplate == 10) { return new LinearGradientBrush(body, Color.FromArgb(96, 240, 244, 252), Color.FromArgb(52, 205, 215, 235), LinearGradientMode.Vertical); }
+            if (dockTemplate == 11) { return new LinearGradientBrush(body, Color.FromArgb(76, 217, 224, 242), Color.FromArgb(58, 185, 195, 220), LinearGradientMode.Vertical); }
+            if (dockTemplate == 12) { return new LinearGradientBrush(body, Color.FromArgb(190, 248, 248, 251), Color.FromArgb(168, 228, 231, 240), LinearGradientMode.Vertical); }
             return new SolidBrush(Color.FromArgb(bgAlpha, 22, 10, 58));
         }
 
@@ -1285,21 +1295,34 @@ namespace ZLag
             if (dockTemplate == 6) { return new Pen(Color.FromArgb(190, 220, 240, 255), 1.2f * scale); }
             if (dockTemplate == 7) { return new Pen(Color.FromArgb(40, 255, 255, 255), 1f * scale); }
             if (dockTemplate == 8) { return new Pen(Color.FromArgb(200, 255, 255, 255), 1.5f * scale); }
-            if (dockTemplate == 9) { return new Pen(Color.FromArgb(80, 255, 255, 255), 1.2f * scale); }
-            if (dockTemplate == 10) { return new Pen(Color.FromArgb(50, 255, 255, 255), 1f * scale); }
+            if (dockTemplate == 3) { return new Pen(Color.FromArgb(80, 255, 255, 255), 1.1f * scale); }
+            if (dockTemplate == 9) { return new Pen(Color.FromArgb(110, 255, 255, 255), 1.2f * scale); }
+            if (dockTemplate == 10) { return new Pen(Color.FromArgb(70, 255, 255, 255), 1f * scale); }
             if (dockTemplate == 11) { return new Pen(Color.FromArgb(130, 255, 255, 255), 1.5f * scale); }
+            if (dockTemplate == 12) { return new Pen(Color.FromArgb(115, 140, 146, 162), 1.2f * scale); }
             return new Pen(Color.FromArgb(35, 255, 255, 255), 1f * scale);
         }
 
         private void DrawBubble(Graphics g, RectangleF body)
         {
-            int corner = dockTemplate == 7 ? 0 : dockTemplate == 5 ? S(2) : dockTemplate == 10 ? S(4) : dockTemplate == 3 ? S(5) : dockTemplate == 4 ? S(8) : dockTemplate == 2 ? S(10) : dockTemplate == 6 ? S(12) : dockTemplate == 1 ? S(22) : dockTemplate == 9 ? S(22) : dockTemplate == 11 ? S(22) : dockTemplate == 8 ? S(24) : S(20);
+            // Floating glass templates are true pills (radius = half
+            // the bubble height), as in lumbak's previews.
+            int corner = dockTemplate == 3 || dockTemplate == 8 || dockTemplate == 9 || dockTemplate == 11 || dockTemplate == 12
+                ? (int)(body.Height / 2)
+                : dockTemplate == 7 ? 0 : dockTemplate == 5 ? S(2) : dockTemplate == 10 ? S(4) : dockTemplate == 4 ? S(8) : dockTemplate == 2 ? S(10) : dockTemplate == 6 ? S(12) : dockTemplate == 1 ? S(22) : S(20);
             using (GraphicsPath path = Rounded(body, corner))
             {
-                using (Brush fill = DockFillBrush(body)) { g.FillPath(fill, path); }
-                if (dockTemplate == 1 || dockTemplate == 2 || dockTemplate == 6 || dockTemplate == 8 || dockTemplate == 9 || dockTemplate == 11)
+                // Glass rim glow (the bright pill edge in lumbak's
+                // previews): a wide soft stroke under the fill whose
+                // outer half shows as a halo around the bubble.
+                if (dockTemplate == 8 || dockTemplate == 9 || dockTemplate == 11)
                 {
-                    int ga = dockTemplate == 6 ? 110 : dockTemplate == 8 ? 70 : dockTemplate == 11 ? 44 : dockTemplate == 2 ? 64 : 28;
+                    using (Pen glow = new Pen(Color.FromArgb(dockTemplate == 8 ? 46 : 30, 255, 255, 255), 3.5f * scale)) { g.DrawPath(glow, path); }
+                }
+                using (Brush fill = DockFillBrush(body)) { g.FillPath(fill, path); }
+                if (dockTemplate == 1 || dockTemplate == 2 || dockTemplate == 3 || dockTemplate == 4 || dockTemplate == 5 || dockTemplate == 6 || dockTemplate == 8 || dockTemplate == 9 || dockTemplate == 11)
+                {
+                    int ga = dockTemplate == 6 ? 110 : dockTemplate == 8 ? 70 : dockTemplate == 2 ? 64 : dockTemplate == 11 ? 44 : dockTemplate == 9 ? 36 : dockTemplate == 4 ? 30 : dockTemplate == 3 ? 20 : dockTemplate == 5 ? 14 : 28;
                     using (GraphicsPath clip = (GraphicsPath)path.Clone())
                     {
                         g.SetClip(clip);
@@ -1456,6 +1479,17 @@ namespace ZLag
                             draw = new Rectangle(draw.X + (draw.Width - nw) / 2 + tileOffset, draw.Bottom - nh, nw, nh);
                         }
                         else if (tileOffset != 0) { draw.Offset(tileOffset, 0); }
+                        if (dockTemplate == 6)
+                        {
+                            // Windows 7 template (templates.jpg): every tile
+                            // sits in a glossy Aero button.
+                            Rectangle btn = Rectangle.Inflate(draw, S(5), S(5));
+                            using (GraphicsPath bp = Rounded(btn, S(8)))
+                            {
+                                using (LinearGradientBrush bb = new LinearGradientBrush(btn, Color.FromArgb(130, 255, 255, 255), Color.FromArgb(36, 70, 120, 170), LinearGradientMode.Vertical)) { g.FillPath(bb, bp); }
+                                using (Pen be = new Pen(Color.FromArgb(150, 225, 243, 255), scale)) { g.DrawPath(be, bp); }
+                            }
+                        }
                         if (i == 0)
                         {
                             if (logo != null) { g.DrawImage(logo, draw); }
@@ -1467,10 +1501,18 @@ namespace ZLag
                             g.DrawImage(IconFor(app), draw);
                             if (app.Windows.Count > 0)
                             {
+                                // Floating glass templates (previews): a dot
+                                // per running app, stretched to a pill under
+                                // the active one. Others keep the dash.
                                 int mark = app.Active ? S(18) : S(5);
-                                using (SolidBrush dot = new SolidBrush(app.Active ? Color.FromArgb(0, 200, 255) : Color.FromArgb(200, 185, 255)))
+                                bool pillDot = dockTemplate == 3 || dockTemplate == 8 || dockTemplate == 9 || dockTemplate == 11 || dockTemplate == 12;
+                                Color dotColor = app.Active
+                                    ? (dockTemplate == 12 ? Color.FromArgb(0, 120, 200) : Color.FromArgb(0, 200, 255))
+                                    : (dockTemplate == 12 ? Color.FromArgb(120, 124, 135) : Color.FromArgb(200, 185, 255));
+                                using (SolidBrush dot = new SolidBrush(dotColor))
                                 {
-                                    g.FillRectangle(dot, draw.X + (draw.Width - mark) / 2, top + icon + S(3), mark, S(3));
+                                    if (pillDot) { g.FillEllipse(dot, draw.X + (draw.Width - mark) / 2, top + icon + S(4), mark, S(5)); }
+                                    else { g.FillRectangle(dot, draw.X + (draw.Width - mark) / 2, top + icon + S(3), mark, S(3)); }
                                 }
                             }
                         }
@@ -1478,7 +1520,7 @@ namespace ZLag
                         if (i == 0)
                         {
                             int sepX = x + (magOffsets.Length > 0 ? magOffsets[0] : 0);
-                            using (Pen line = new Pen(Color.FromArgb(90, 150, 130, 255), scale)) { g.DrawLine(line, sepX, top + S(4), sepX, top + icon - S(4)); }
+                            using (Pen line = new Pen(dockTemplate == 12 ? Color.FromArgb(120, 120, 128, 140) : Color.FromArgb(90, 150, 130, 255), scale)) { g.DrawLine(line, sepX, top + S(4), sepX, top + icon - S(4)); }
                             x += S(14);
                         }
                     }
@@ -1512,13 +1554,13 @@ namespace ZLag
                             Item net = AddSlot("net", new Rectangle(x, top, netWidth, icon));
                             using (Font glyphs = new Font("Segoe MDL2 Assets", 10.5f * scale))
                             {
-                                g.DrawString(NetGlyph(), glyphs, Brushes.Gainsboro, net.Area, middle);
+                                g.DrawString(NetGlyph(), glyphs, dockTemplate == 12 ? (Brush)DarkInk : Brushes.Gainsboro, net.Area, middle);
                             }
                             x += netWidth;
                             Item vol = AddSlot("vol", new Rectangle(x, top, volWidth, icon));
                             using (Font glyphs = new Font("Segoe MDL2 Assets", 10.5f * scale))
                             {
-                                g.DrawString(VolGlyphs(), glyphs, Brushes.Gainsboro, vol.Area, middle);
+                                g.DrawString(VolGlyphs(), glyphs, dockTemplate == 12 ? (Brush)DarkInk : Brushes.Gainsboro, vol.Area, middle);
                             }
                             x += volWidth + smallGap;
                         }
@@ -1531,8 +1573,8 @@ namespace ZLag
                         using (StringFormat center = new StringFormat())
                         {
                             center.Alignment = StringAlignment.Center;
-                            g.DrawString(DateTime.Now.ToShortTimeString(), time, Brushes.White, new RectangleF(x, top, clockWidth, S(22)), center);
-                            g.DrawString(DateTime.Now.ToShortDateString(), date, Brushes.Silver, new RectangleF(x, top + S(22), clockWidth, S(18)), center);
+                            g.DrawString(DateTime.Now.ToShortTimeString(), time, dockTemplate == 12 ? (Brush)DarkInk : Brushes.White, new RectangleF(x, top, clockWidth, S(22)), center);
+                            g.DrawString(DateTime.Now.ToShortDateString(), date, dockTemplate == 12 ? (Brush)DarkDim : Brushes.Silver, new RectangleF(x, top + S(22), clockWidth, S(18)), center);
                             if (notifications != null && notifications.Unread > 0)
                             {
                                 using (SolidBrush dot = new SolidBrush(Color.FromArgb(0, 200, 255)))
@@ -1572,11 +1614,11 @@ namespace ZLag
                 center.Alignment = StringAlignment.Center;
                 using (Font small = new Font("Segoe UI", 7.5f * scale))
                 {
-                    g.DrawString(label, small, Brushes.Silver, new RectangleF(x, top + S(1), w, S(13)), center);
+                    g.DrawString(label, small, dockTemplate == 12 ? (Brush)DarkDim : Brushes.Silver, new RectangleF(x, top + S(1), w, S(13)), center);
                 }
                 using (Font val = new Font("Segoe UI Semibold", 10.5f * scale))
                 {
-                    g.DrawString(value ?? "", val, Brushes.White, new RectangleF(x, top + S(15), w, S(22)), center);
+                    g.DrawString(value ?? "", val, dockTemplate == 12 ? (Brush)DarkInk : Brushes.White, new RectangleF(x, top + S(15), w, S(22)), center);
                 }
             }
         }

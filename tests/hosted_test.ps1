@@ -636,14 +636,14 @@ try {
     } catch { Record 'hostedExplorerRestart' $false "ERROR: $_" }
     # Dock design preview sweep: open our own Settings page (the
     # ZLagDock.exe --settings Control Panel command, our backend),
-    # switch through all twelve dock designs and screenshot each
+    # switch through all thirteen dock designs and screenshot each
     # preview. Paint-only: the window is closed without saving,
     # and nothing here polls or animates. The design combo lives on
     # the Look & designs page (the default page) and is found as the
-    # only 12-item combo, so page layout changes do not break it.
+    # only 13-item combo, so page layout changes do not break it.
     try {
         $toolExe = Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDock.exe'
-        $designNames = @('Z-Neon','Glass','Aero','Minimal','Windows-11','Windows-10','Windows-7','Windows-8.1','Liquid-Glass','Dock','Bar','Islands')
+        $designNames = @('Z-Neon','Glass','Aero','Minimal','Windows-11','Windows-10','Windows-7','Windows-8.1','Liquid-Glass','Dock','Bar','Islands','White')
         $shots = 0; $haveCombo = $false
         if (Test-Path -LiteralPath $toolExe) {
             Add-Type -TypeDefinition @'
@@ -659,7 +659,7 @@ public static class ZDesign {
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint m, IntPtr wp, IntPtr lp);
     public static void Press(byte k) { keybd_event(k, 0, 0, IntPtr.Zero); keybd_event(k, 0, 2, IntPtr.Zero); }
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr w, uint m, IntPtr wp, IntPtr lp);
-    // The dock design combo (the only 12-item ComboBox in Settings),
+    // The dock design combo (the only 13-item ComboBox in Settings),
     // found by item count so the sweep does not care which Settings
     // page layout surrounds it.
     public static bool DesignComboRect(IntPtr parent, out R rect) {
@@ -667,7 +667,7 @@ public static class ZDesign {
         EnumChildWindows(parent, delegate(IntPtr w, IntPtr p) {
             StringBuilder sb = new StringBuilder(64);
             GetClassName(w, sb, 64);
-            if (sb.ToString() == "ComboBox" && (int)SendMessage(w, 0x146, IntPtr.Zero, IntPtr.Zero) == 12) { R r; if (GetWindowRect(w, out r)) found.Add(r); }
+            if (sb.ToString() == "ComboBox" && (int)SendMessage(w, 0x146, IntPtr.Zero, IntPtr.Zero) == 13) { R r; if (GetWindowRect(w, out r)) found.Add(r); }
             return true;
         }, IntPtr.Zero);
         if (found.Count > 0) { rect = found[0]; return true; }
@@ -710,7 +710,7 @@ public static class ZDesign {
                     Stop-Process -Force -ErrorAction SilentlyContinue
             }
         }
-        Record 'hostedDesignPreview' ($shots -eq 12) "shots=$shots/12 combo=$haveCombo tool=$toolExe"
+        Record 'hostedDesignPreview' ($shots -eq 13) "shots=$shots/13 combo=$haveCombo tool=$toolExe"
     } catch { Record 'hostedDesignPreview' $false "ERROR: $_" }
 
 } catch {

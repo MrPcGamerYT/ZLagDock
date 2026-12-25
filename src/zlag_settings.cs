@@ -140,7 +140,7 @@ namespace ZLag
             page.Controls.Add(designPreview);
             row += 62;
             Heading("Dock design");
-            dockTemplate = Choice("Design (template)", new string[] { "Z Neon", "Glass", "Aero", "Minimal", "Windows 11", "Windows 10", "Windows 7", "Windows 8.1", "Liquid Glass", "Dock (default)", "Bar", "Islands" }, new int[] { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 }, Settings.Get("docktemplate", 9));
+            dockTemplate = Choice("Design (template)", new string[] { "Z Neon", "Glass", "Aero", "Minimal", "Windows 11", "Windows 10", "Windows 7", "Windows 8.1", "Liquid Glass", "Dock (default)", "Bar", "Islands", "White" }, new int[] { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 }, Settings.Get("docktemplate", 9));
             designPreview.Template = dockTemplate.SelectedIndex;
             dockTemplate.SelectedIndexChanged += delegate { designPreview.Template = dockTemplate.SelectedIndex; designPreview.Invalidate(); };
             size = Choice("Size", new string[] { "Small", "Medium", "Large" }, Sizes, Settings.Get("size", 100));
@@ -456,15 +456,16 @@ namespace ZLag
             {
                 if (template == 1) { return new LinearGradientBrush(body, Color.FromArgb(150, 58, 62, 78), Color.FromArgb(175, 24, 26, 36), LinearGradientMode.Vertical); }
                 if (template == 2) { return new LinearGradientBrush(body, Color.FromArgb(205, 96, 150, 205), Color.FromArgb(215, 38, 78, 130), LinearGradientMode.Vertical); }
-                if (template == 3) { return new SolidBrush(Color.FromArgb(165, 18, 18, 22)); }
-                if (template == 4) { return new SolidBrush(Color.FromArgb(165, 8, 13, 31)); }
+                if (template == 3) { return new LinearGradientBrush(body, Color.FromArgb(150, 34, 40, 58), Color.FromArgb(168, 18, 22, 34), LinearGradientMode.Vertical); }
+                if (template == 4) { return new LinearGradientBrush(body, Color.FromArgb(165, 46, 60, 96), Color.FromArgb(165, 8, 13, 31), LinearGradientMode.Vertical); }
                 if (template == 5) { return new SolidBrush(Color.FromArgb(165, 10, 10, 10)); }
-                if (template == 6) { return new LinearGradientBrush(body, Color.FromArgb(214, 120, 165, 215), Color.FromArgb(224, 45, 95, 165), LinearGradientMode.Vertical); }
+                if (template == 6) { return new LinearGradientBrush(body, Color.FromArgb(185, 130, 170, 205), Color.FromArgb(200, 66, 104, 150), LinearGradientMode.Vertical); }
                 if (template == 7) { return new SolidBrush(Color.FromArgb(235, 70, 23, 180)); }
                 if (template == 8) { return new LinearGradientBrush(body, Color.FromArgb(56, 210, 225, 245), Color.FromArgb(38, 160, 190, 225), LinearGradientMode.Vertical); }
-                if (template == 9) { return new SolidBrush(Color.FromArgb(52, 255, 255, 255)); }
-                if (template == 10) { return new SolidBrush(Color.FromArgb(205, 20, 22, 28)); }
-                if (template == 11) { return new LinearGradientBrush(body, Color.FromArgb(66, 217, 224, 242), Color.FromArgb(50, 185, 195, 220), LinearGradientMode.Vertical); }
+                if (template == 9) { return new LinearGradientBrush(body, Color.FromArgb(56, 255, 255, 255), Color.FromArgb(30, 255, 255, 255), LinearGradientMode.Vertical); }
+                if (template == 10) { return new LinearGradientBrush(body, Color.FromArgb(96, 240, 244, 252), Color.FromArgb(52, 205, 215, 235), LinearGradientMode.Vertical); }
+                if (template == 11) { return new LinearGradientBrush(body, Color.FromArgb(76, 217, 224, 242), Color.FromArgb(58, 185, 195, 220), LinearGradientMode.Vertical); }
+                if (template == 12) { return new LinearGradientBrush(body, Color.FromArgb(190, 248, 248, 251), Color.FromArgb(168, 228, 231, 240), LinearGradientMode.Vertical); }
                 return new SolidBrush(Color.FromArgb(165, 22, 10, 58));
             }
 
@@ -473,13 +474,13 @@ namespace ZLag
                 Graphics g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 RectangleF body = new RectangleF(2, 2, Width - 4, Height - 4);
-                int corner = Template == 7 ? 2 : Template == 5 ? 4 : Template == 10 ? 8 : Template == 3 ? 10 : Template == 4 ? 16 : Template == 2 ? 20 : Template == 6 ? 24 : Template == 1 ? 42 : Template == 9 ? 40 : Template == 11 ? 40 : Template == 8 ? 44 : 38;
+                int corner = Template == 7 ? 2 : Template == 5 ? 4 : Template == 10 ? 8 : Template == 4 ? 16 : Template == 2 ? 20 : Template == 6 ? 24 : Template == 1 ? 42 : (Template == 3 || Template == 8 || Template == 9 || Template == 11 || Template == 12) ? 22 : 38;
                 using (GraphicsPath path = Rounded(body, corner))
                 {
                     using (Brush fill = FillFor(Template, body)) { g.FillPath(fill, path); }
-                    if (Template == 1 || Template == 2 || Template == 6 || Template == 8 || Template == 9 || Template == 11)
+                    if (Template == 1 || Template == 2 || Template == 3 || Template == 4 || Template == 5 || Template == 6 || Template == 8 || Template == 9 || Template == 11)
                     {
-                        int ga = Template == 6 ? 110 : Template == 8 ? 70 : Template == 11 ? 44 : Template == 2 ? 64 : 28;
+                        int ga = Template == 6 ? 110 : Template == 8 ? 70 : Template == 2 ? 64 : Template == 11 ? 44 : Template == 9 ? 36 : Template == 4 ? 30 : Template == 3 ? 20 : Template == 5 ? 14 : 28;
                         using (GraphicsPath clip = (GraphicsPath)path.Clone())
                         {
                             g.SetClip(clip);
@@ -498,7 +499,7 @@ namespace ZLag
                     }
                     else
                     {
-                        Color edgeColor = Template == 11 ? Color.FromArgb(130, 255, 255, 255) : Template == 9 ? Color.FromArgb(80, 255, 255, 255) : Template == 8 ? Color.FromArgb(200, 255, 255, 255) : Template == 6 ? Color.FromArgb(190, 220, 240, 255) : Template == 1 ? Color.FromArgb(110, 255, 255, 255) : Template == 2 ? Color.FromArgb(140, 190, 220, 255) : Color.FromArgb(60, 255, 255, 255);
+                        Color edgeColor = Template == 12 ? Color.FromArgb(115, 140, 146, 162) : Template == 10 ? Color.FromArgb(70, 255, 255, 255) : Template == 3 ? Color.FromArgb(80, 255, 255, 255) : Template == 11 ? Color.FromArgb(130, 255, 255, 255) : Template == 9 ? Color.FromArgb(110, 255, 255, 255) : Template == 8 ? Color.FromArgb(200, 255, 255, 255) : Template == 6 ? Color.FromArgb(190, 220, 240, 255) : Template == 1 ? Color.FromArgb(110, 255, 255, 255) : Template == 2 ? Color.FromArgb(140, 190, 220, 255) : Color.FromArgb(60, 255, 255, 255);
                         using (Pen edge = new Pen(edgeColor, (Template == 8 || Template == 11) ? 2f : 1.2f)) { g.DrawPath(edge, path); }
                     }
                     // Five little app icons, spread over the card width;
