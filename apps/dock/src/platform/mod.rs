@@ -1285,12 +1285,13 @@ impl Layered {
         });
     }
 
-    /// Keep the pointer for `r` (screen px) even where this window draws almost nothing.
-    pub fn solid_rect(&self, r: Option<RECT>) {
+    /// Keep the pointer for each of `r` (screen px) even where this window draws almost
+    /// nothing there. Only the rects given: everywhere else stays transparent to the pointer.
+    pub fn solid_rect(&self, r: &[RECT]) {
         let h = self.hwnd.0 as isize;
         SOLIDS.with_borrow_mut(|v| {
             v.retain(|x| x.0 != h);
-            v.extend(r.filter(|r| r.right > r.left && r.bottom > r.top).map(|r| (h, r)));
+            v.extend(r.iter().filter(|r| r.right > r.left && r.bottom > r.top).map(|r| (h, *r)));
         });
     }
 
