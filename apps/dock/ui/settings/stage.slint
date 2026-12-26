@@ -1,0 +1,122 @@
+// Previews' parts shared by Widgets and the Tray page's icon editor: a bit of wallpaper (Stage),
+// a widget's card as the bar draws it (WidgetCard), its panel as it opens (PanelPreview), and the
+// two together (CardStage, PanelStage). The card and panel are the bar's own drawings
+// (ui/widgets/mod.slint) on sample data: widgets/mod.rs `Sample`, nothing of the user's.
+import { Kit } from "../kit/kit.slint";
+import { WData } from "../widgets/card.slint";
+import { Preview } from "preview.slint";
+import { WidgetView, WidgetPanel } from "../widgets/mod.slint";
+
+// A widget's card on a glass bubble of its own, as tall as a bar whose widgets scale from `icon`
+// (widgets::scale: the bar is that plus 14 px) and with its corners, its content as far in as the
+// bar's (bar/dock.rs: the bubble's 14 px and the widget's 4 px a side). `glass`: lighter, closer
+// around its content and no shadow, for a row with no wallpaper under it. Nothing to show (`d.w`
+// 0): nothing.
+export component WidgetCard inherits Rectangle {
+    in property <WData> d;
+    in property <length> icon: 34px;
+    in property <bool> glass;
+    property <length> pad: root.glass ? 9px : 18px;
+    width: root.d.w > 0 ? root.d.w + 2 * root.pad : 0px;
+    height: root.icon + (root.glass ? 10px : 14px);
+    visible: root.d.w > 0;
+    border-radius: Preview.live.corner * root.height;
+    background: root.glass ? @linear-gradient(135deg, #ffffff24 0%, #ffffff0a 100%) : #141c1c8c;
+    border-width: 1px;
+    border-color: root.glass ? #ffffff14 : #ffffff1a;
+    drop-shadow-blur: root.glass ? 0px : 20px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: root.glass ? transparent : #00000059;
+    clip: !root.glass; // closer than the bar: three lines of text reach its edges
+    Rectangle {
+        x: root.border-radius;
+        y: 1px;
+        width: parent.width - 2 * root.border-radius;
+        height: 1px;
+        background: #ffffff2e;
+    }
+    WidgetView {
+        x: root.pad;
+        y: 0;
+        width: root.d.w;
+        height: root.height;
+        d: root.d;
+        fg: #ffffff;
+        accent: Kit.accent;
+        icon: root.icon;
+    }
+}
+
+// A widget's panel as it opens over the bar, `w` x `h` (its content and widgets::POP_PAD around
+// it: settings_app/samples.rs). Only to look at: the pointer and clicks stop at it.
+export component PanelPreview inherits Rectangle {
+    in property <WData> d;
+    in property <length> w;
+    in property <length> h;
+    width: root.w;
+    height: root.h;
+    WidgetPanel {
+        width: root.width;
+        height: root.height;
+        d: root.d;
+        accent: Kit.accent;
+        drop-shadow-blur: 20px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: #00000059;
+    }
+    TouchArea { }
+}
+
+// A bit of wallpaper under a preview. Put the preview inside, centred.
+export component Stage inherits Rectangle {
+    border-radius: 14px;
+    background: Kit.wall;
+    clip: true;
+    @children
+}
+
+// A widget's card alone on a bit of wallpaper, centred.
+export component CardStage inherits Rectangle {
+    in property <WData> card;
+    in property <length> icon: 34px;
+    in property <length> radius: 14px;
+    height: max(112px, root.icon + 14px + 48px);
+    Stage {
+        width: root.width;
+        height: root.height;
+        border-radius: root.radius;
+        WidgetCard {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            d: root.card;
+            icon: root.icon;
+        }
+    }
+}
+
+// A widget's panel open over its card, as the pointer shows it on the bar.
+export component PanelStage inherits Rectangle {
+    in property <WData> card;
+    in property <length> icon: 34px;
+    in property <WData> panel;
+    in property <length> panel-w;
+    in property <length> panel-h;
+    height: 18px + root.panel-h + 10px + root.icon + 14px + 16px;
+    Stage {
+        width: root.width;
+        height: root.height;
+        PanelPreview {
+            x: (parent.width - self.width) / 2;
+            y: 18px;
+            d: root.panel;
+            w: root.panel-w;
+            h: root.panel-h;
+        }
+        WidgetCard {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - 16px;
+            d: root.card;
+            icon: root.icon;
+        }
+    }
+}

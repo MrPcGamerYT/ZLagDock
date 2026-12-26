@@ -1,0 +1,2157 @@
+// Z LAG Dock's own Start menu (start.rs), in several layouts (`kind`): 0 classic (Windows 7's: a white
+// pane of programs on the glass, the search line under it; the user's picture, places and shut
+// down on the right), 1 grid (Windows 11's two columns: the user, search and power on top, the
+// A-Z list on the left, a panel of pinned apps and a row of folders on the right), 2 full (the
+// whole monitor, darkened), 3 Windows 10, 4 Windows 8.1 (the whole monitor, the bar too, in the
+// accent: tiles in their icons' colours in groups that scroll sideways, and an Apps view), 5 the
+// search box, 6 the board, 7 the side panel, 8 blocks (bento.slint draws those; one block draws the four: cards, tiles and buttons
+// wherever start.rs `arrange` put them, and a list). Rust
+// lays it out in logical px and does the hit tests; this only draws, with the context menu's look
+// (menu.slint).
+import { Icon, MenuColors } from "menu.slint";
+import { AppCell, AppRow, Folder, NewDot, StartRow, StartTile } from "startcells.slint";
+import { BentoBlock, BentoGrid, BentoSpot } from "bento.slint";
+import { Day, DayCell } from "../calendar.slint";
+import { Panel } from "../panel.slint";
+
+export struct StartPlace {
+    y: length,
+    label: string,
+    icon: string, // SVG path commands, 24x24 viewBox (unused by the submenu's rows)
+}
+
+// A card, or anything with a place in the box (search box, board, side panel).
+export struct StartCard {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+}
+
+// A letter of the side panel's index, `h` tall; `on`: the one the list is at.
+export struct StartLetter {
+    x: length,
+    y: length,
+    h: length,
+    label: string,
+    on: bool,
+}
+
+// Windows 7's selection (list, buttons, menus): a pale blue gradient in a #7DA2CE rounded border,
+// a light line inside it.
+component Win7Sel inherits Rectangle {
+    border-radius: 3px;
+    border-width: 1px;
+    border-color: #7da2ce;
+    background: @linear-gradient(180deg, #dcebfc 0%, #c1dbfc 100%);
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-radius: 2px;
+        border-width: 1px;
+        border-color: #ebf4fd;
+    }
+}
+
+// An etched line: `dark` over `light`, fading out at both ends (Main_separator, Main2_separator).
+component Etch inherits Rectangle {
+    in property <color> dark;
+    in property <color> light;
+    height: 2px;
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 1px;
+        background: @linear-gradient(90deg, dark.with-alpha(0) 0%, dark 12%, dark 88%, dark.with-alpha(0) 100%);
+    }
+    Rectangle {
+        x: 0px;
+        y: 1px;
+        width: parent.width;
+        height: 1px;
+        background: @linear-gradient(90deg, light.with-alpha(0) 0%, light 12%, light 88%, light.with-alpha(0) 100%);
+    }
+}
+
+// The user's picture, round (the generic person without one).
+component Face inherits Rectangle {
+    in property <image> pic;
+    in property <color> accent;
+    width: 30px;
+    height: 30px;
+    border-radius: 15px;
+    clip: true;
+    background: pic.width > 0 ? transparent : accent; // the picture alone: fading out, the accent showed through it
+    if pic.width > 0: Image {
+        width: 30px;
+        height: 30px;
+        source: pic;
+    }
+    if pic.width == 0: Icon {
+        x: 6px;
+        y: 6px;
+        width: 18px;
+        height: 18px;
+        d: "M8 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M4.5 20a7.5 7.5 0 0 1 15 0";
+        tint: #ffffff;
+    }
+}
+
+// The search, in a pill.
+component SearchPill inherits Rectangle {
+    in-out property <string> query;
+    in property <string> hint;
+    in property <MenuColors> c;
+    height: 36px;
+    border-radius: 18px;
+    background: c.line;
+    border-width: 1px;
+    border-color: c.border;
+    Icon {
+        x: 14px;
+        y: 9px;
+        width: 18px;
+        height: 18px;
+        d: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M20 20l-4-4";
+        tint: c.dim;
+    }
+    if query == "": Text {
+        x: 42px;
+        height: 100%;
+        width: parent.width - 56px;
+        vertical-alignment: center;
+        text: hint;
+        color: c.dim;
+        font-size: 13px;
+        overflow: elide;
+    }
+    TextInput {
+        x: 42px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 56px;
+        height: self.preferred-height;
+        text <=> query;
+        color: c.fg;
+        selection-background-color: c.accent;
+        selection-foreground-color: #ffffff;
+        font-size: 13px;
+        init => { self.focus(); }
+    }
+}
+
+// Power's menu (Lock, Sleep, Restart, Shut down, Sign out).
+component PowerMenu inherits Rectangle {
+    in property <[StartPlace]> rows;
+    in property <MenuColors> c;
+    in property <int> lit;
+    border-radius: 8px;
+    background: c.bg;
+    border-width: 1px;
+    border-color: c.border;
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: #00000060;
+    for s[k] in rows: Rectangle {
+        x: 4px;
+        y: s.y;
+        width: parent.width - 8px;
+        height: 36px;
+        border-radius: 6px;
+        background: k == lit ? c.hover : transparent;
+        animate background { duration: 83ms; easing: ease-out; }
+        Icon {
+            x: 10px;
+            y: 9px;
+            width: 18px;
+            height: 18px;
+            d: s.icon;
+            tint: c.fg;
+        }
+        Text {
+            x: 38px;
+            width: parent.width - 46px;
+            height: parent.height;
+            vertical-alignment: center;
+            text: s.label;
+            color: c.fg;
+            font-size: 13px;
+        }
+    }
+}
+
+export component StartUi inherits Window {
+    background: transparent;
+    default-font-family: "Segoe UI"; // Main_font="Segoe UI",normal,-9
+    in property <MenuColors> colors;
+    in property <int> kind; // 0 classic, 1 grid, 2 full, 3 Windows 10, 4 Windows 8.1
+    in property <length> box-x;
+    in property <length> box-y;
+    in property <length> box-w;
+    in property <length> box-h;
+    in property <length> search-x;
+    in property <length> search-y;
+    in property <length> search-w;
+    in property <length> cell-w;
+    in property <length> cell-h;
+    in property <length> icon-size;
+    in property <[StartRow]> rows; // only those on screen
+    in property <int> lit: -1; // into `rows`
+    in property <length> thumb-x;
+    in property <length> thumb-y;
+    in property <length> thumb-h; // 0: the list fits
+    in property <length> list-top; // the rows' area (box coords): they're clipped to it
+    in property <length> list-h;
+    in-out property <string> query; // the search field's text (Rust reads it back after each key)
+    in property <string> hint; // while `query` is empty
+    in property <string> user;
+    in property <length> user-x; // the avatar; the name beside it, `user-w` wide (classic: the picture's frame)
+    in property <length> user-y;
+    in property <length> user-w;
+    in property <[string]> power; // icons, in a row at `power-x`, `power-y` (classic: shut down's button)
+    in property <length> power-x;
+    in property <length> power-y;
+    in property <int> power-lit: -1;
+    in property <string> power-label; // the hovered power button's name
+    in property <length> label-x;
+    in property <length> label-y;
+    in property <length> label-w;
+    in property <bool> shown; // false on the first frame, then true; false again as it closes
+    // Closing (with `shown` false): what slides goes back. Before the first `shown` nothing animates,
+    // so the setup puts it at its starting point at once. (The window itself: Layered::come.)
+    in property <bool> leaving;
+
+    // Classic only.
+    in property <length> pane-x; // the white pane
+    in property <length> pane-y;
+    in property <length> pane-w;
+    in property <length> pane-h;
+    in property <length> more-y; // "All Programs" / "Back", 30 tall, at the list's x (pane-x + 4)
+    in property <string> more-label;
+    in property <int> more-kind; // 0 right triangle (All Programs), 1 left (Back), 2 magnifier (See more results)
+    in property <bool> more-lit;
+    in property <[StartPlace]> places; // the right column, 30 tall each
+    in property <length> places-x;
+    in property <length> places-w;
+    in property <int> place-lit: -1;
+    in property <[length]> seps; // the lines between places' groups
+    in property <image> pic; // the user's picture, 48 px 1:1 (none: their initial)
+    in property <string> initial;
+    in property <string> pic-glyph; // the hovered place's glyph, over the picture (no icon for it)
+    in property <image> pic-icon; // the hovered place's own icon, 48 px, over the picture
+    in property <bool> clear; // the search line's right end is a cross (something typed)
+    in property <bool> clear-lit;
+    in property <bool> user-lit; // grid, full: the pointer is on the user (their profile)
+    in property <string> shut-label;
+    in property <length> shut-w;
+    in property <length> arrow-w;
+    in property <int> shut-lit; // 0 none, 1 the button, 2 its arrow
+    in property <[StartPlace]> sub; // the arrow's submenu: rows 22 tall at `y`, 3 px in
+    in property <length> sub-sep; // its line
+    in property <length> sub-h;
+    in property <bool> sub-open;
+    in property <int> sub-lit: -1;
+    in property <length> sub-x;
+    in property <length> sub-y;
+    in property <length> sub-w;
+    in property <[StartTile]> tiles; // Windows 10: the pinned tiles, and their group headings
+    in property <[StartTile]> tile-heads; // only `y`, `label` and `gone` used
+    in property <int> tile-lit: -1;
+    in property <string> all-label; // grid: the list's heading ("All", "Results" while typing)
+
+    // Windows 8.1 only. It also uses `rows` / `lit` / `list-top` / `list-h` / `icon-size` / `cell-*` for the
+    // Apps view's columns (x already scrolled), `tiles` / `tile-heads` / `tile-lit` for the Start screen's
+    // (content coordinates: `scroll` moves them), `search-*` / `query` / `hint` for the Apps view's search
+    // box (it takes the typing on the Start screen too, unseen), `user*` / `pic` for the user, `power-x` /
+    // `power-y` for the round arrow, `more-label` / `more-lit` for the sort button, `shut-lit` for the
+    // power (1) and search (2) buttons, `sub*` for power's menu.
+    in property <int> view; // 0 the Start screen, 1 Apps
+    in property <string> heading; // "Start" / "Apps", big at the top left
+    in property <length> scroll; // how far the screen is scrolled sideways
+    in property <int> tile-down: -1; // the tile being pressed (it shrinks a little)
+    in property <bool> arrow-lit;
+    in property <length> bar-x; // the thin scrollbar along the bottom
+    in property <length> bar-w; // 0: it all fits
+
+    // Search box, board and side panel only (they also use `tiles` / `tile-heads`, `rows` and the list's,
+    // `more-label` / `more-lit` for "All apps" (`more-kind` 1: "Back"), `places` for the board's folders,
+    // `all-label` for its list's heading, `sub*` for power's menu).
+    in property <bool> home; // nothing typed, not in "All apps": the tiles show
+    in property <[StartCard]> cards;
+    in property <StartCard> clock-card; // (0 wide: none)
+    in property <StartCard> cal-card;
+    in property <StartCard> empty-card; // where `empty` goes
+    in property <StartCard> more-card;
+    in property <string> empty; // nothing is pinned
+    in property <string> clock;
+    in property <string> date;
+    in property <string> month-title;
+    in property <[string]> day-heads;
+    in property <[DayCell]> days; // six weeks
+    in property <int> month-lit; // the arrow under the pointer: -1 back, 1 on
+    in property <[StartLetter]> letters;
+    in property <int> letter-lit: -1;
+    // The blocks one: them, its buttons, and what of them is under the pointer (bento.slint).
+    in property <[BentoBlock]> blocks;
+    in property <[BentoSpot]> buttons;
+    in property <bool> editing;
+    in property <string> edit-note;
+    in property <string> edit-add;
+    in property <length> edit-add-y;
+    in property <string> edit-styles;
+    in property <length> edit-styles-y;
+    in property <BentoSpot> ghost;
+    in property <int> button-lit: -1;
+    in property <int> block-lit: -1;
+    in property <int> drop-lit: -1;
+    in property <int> size-lit: -1;
+    callback panel-action(string, string, float); // of a widget's panel: its type, what, how much
+    // Out of its island (src/platform/cast.rs draws the shape, and lays this over it).
+    in property <bool> poured;
+    property <bool> carded: kind >= 5;
+    // Its box is the shape.
+    property <bool> bare: kind == 2 || kind == 4 || (poured && kind != 0);
+    // The blocks grow and shrink between home and the list.
+    property <duration> morph: kind == 8 && shown && !poured ? 140ms : 0ms;
+    // The board's clock: wakes Rust, which sets it (start.rs `time`).
+    Timer {
+        interval: 1s;
+        running: kind == 6 && shown;
+    }
+
+    Rectangle {
+        width: root.width;
+        height: root.height;
+        Rectangle {
+            x: box-x;
+            y: box-y;
+            width: box-w;
+            height: box-h;
+            animate y, height { duration: morph; easing: ease-out; }
+            border-radius: carded ? Panel.radius : kind == 2 || kind == 3 || kind == 4 ? 0px : kind == 0 ? 6px : 12px;
+            // Windows 8.1: the accent, dark (Windows' own default is a purple #180052 over the accent #4617B4).
+            background: poured && kind != 0 ? transparent : kind == 4 ? colors.accent.mix(#000000, 0.4) : kind == 2 ? #0c0d12f2 : kind == 0 ? #1b2838 : carded && Panel.flat ? #1f1f1f : colors.bg;
+            border-width: bare ? 0px : carded && Panel.flat ? 2px : 1px;
+            border-color: kind == 0 ? #0b1119 : carded && Panel.flat ? colors.accent : colors.border; // classic: opaque (a translucent border made the whole box see-through)
+            drop-shadow-blur: bare || poured ? 0px : 12px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: bare || poured ? transparent : #00000060;
+
+            /* ---------------- classic ---------------- */
+            if kind == 0: Rectangle {
+                width: box-w;
+                height: box-h;
+                // Glass: dark (the box's background), tinted with the accent; a highlight on top;
+                // the frame's 1 px light inner line inside its 1 px dark outer one (the box's border).
+                Rectangle {
+                    width: box-w;
+                    height: box-h;
+                    border-radius: 6px;
+                    background: @linear-gradient(180deg, colors.accent.mix(#1b2838, 0.34) 0%, colors.accent.mix(#1b2838, 0.16) 55%, colors.accent.mix(#1b2838, 0.28) 100%);
+                }
+                Rectangle {
+                    x: 1px;
+                    y: 1px;
+                    width: box-w - 2px;
+                    height: 48px;
+                    border-radius: 5px;
+                    background: @linear-gradient(180deg, #ffffff38 0%, #ffffff00 100%);
+                }
+                Rectangle {
+                    x: 1px;
+                    y: 1px;
+                    width: box-w - 2px;
+                    height: box-h - 2px;
+                    border-radius: 5px;
+                    border-width: 1px;
+                    border-color: #ffffff59;
+                }
+
+                // The white pane, inset: a light line round it on the glass, a dark edge, a soft
+                // shadow inside along its top and left.
+                Rectangle {
+                    x: pane-x - 1px;
+                    y: pane-y - 1px;
+                    width: pane-w + 2px;
+                    height: pane-h + 2px;
+                    border-radius: 4px;
+                    border-width: 1px;
+                    border-color: #ffffff40;
+                }
+                Rectangle {
+                    x: pane-x;
+                    y: pane-y;
+                    width: pane-w;
+                    height: pane-h;
+                    border-radius: 3px;
+                    clip: true;
+                    background: #ffffff;
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: 5px;
+                        background: @linear-gradient(180deg, #0000001f 0%, #00000000 100%);
+                    }
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: 4px;
+                        height: parent.height;
+                        background: @linear-gradient(90deg, #00000014 0%, #00000000 100%);
+                    }
+                    Rectangle {
+                        width: parent.width;
+                        height: parent.height;
+                        border-radius: 3px;
+                        border-width: 1px;
+                        border-color: #00000059;
+                    }
+                }
+                // The list, clipped to its rows: a scroll glides through them (start.rs `pos`).
+                Rectangle {
+                    x: 0px;
+                    y: list-top;
+                    width: box-w;
+                    height: list-h;
+                    clip: true;
+                    for r[i] in rows: row := Rectangle {
+                        // Main_icon / Programs_icon padding: 3 px round 32 px icons, 2 round 16 px ones.
+                        property <length> pad: (cell-h - icon-size) / 2;
+                        x: r.x + r.indent;
+                        y: r.y - list-top;
+                        width: cell-w - r.indent;
+                        height: cell-h;
+                        // Windows 7 highlights newly installed programs (a pale orange).
+                        if r.recent && i != lit: Rectangle {
+                            border-radius: 3px;
+                            border-width: 1px;
+                            border-color: #f2d58e;
+                            background: #fff2cc;
+                        }
+                        if i == lit: Win7Sel {
+                            width: parent.width;
+                            height: parent.height;
+                        }
+                        if r.img.width > 0: Image {
+                            // 1:1, centred on the box: a styled icon's room for its effects goes around it (Apps::icon_at).
+                            x: row.pad - (self.width - icon-size) / 2;
+                            y: row.pad - (self.height - icon-size) / 2;
+                            width: self.source.width * 1phx;
+                            height: self.width;
+                            source: r.img;
+                        }
+                        if r.folder: Folder {
+                            x: row.pad;
+                            y: row.pad;
+                            width: icon-size;
+                            height: icon-size;
+                        }
+                        // Search results' "Programs (N)": List_separator_text_color=#003399, a line after it.
+                        hd := Text {
+                            x: 6px;
+                            width: r.head ? self.preferred-width : 0px;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            text: r.head ? r.label : "";
+                            color: #003399;
+                            font-size: 12px;
+                        }
+                        if r.head: Etch {
+                            x: 12px + hd.width;
+                            y: parent.height / 2;
+                            width: max(0px, parent.width - self.x - 6px);
+                            dark: #00000021;
+                            light: #ffffff;
+                        }
+                        // Main_text_padding / Programs_text_padding: the name 1 px past the icon's padding.
+                        if !r.head: Text {
+                            x: row.pad * 2 + icon-size + 1px;
+                            width: parent.width - self.x - 8px;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            text: r.label;
+                            color: #000000;
+                            font-size: 12px;
+                            overflow: elide;
+                        }
+                        // After the last pin: the etched line (Main_separator).
+                        if r.sep: Etch {
+                            x: 6px;
+                            y: parent.height - 1px;
+                            width: parent.width - 12px;
+                            dark: #00000026;
+                            light: #ffffff;
+                        }
+                    }
+                }
+                if thumb-h > 0: Rectangle {
+                    x: thumb-x;
+                    y: thumb-y;
+                    width: 3px;
+                    height: thumb-h;
+                    border-radius: 1.5px;
+                    background: #b4b4b4;
+                }
+                // "All Programs" with a right triangle, "Back" with a left one, or (typing) "See
+                // more results" with a magnifier; the etched line over it.
+                Rectangle {
+                    x: pane-x + 4px;
+                    y: more-y;
+                    width: cell-w;
+                    height: 26px;
+                    Etch {
+                        x: 6px;
+                        y: -5px;
+                        width: parent.width - 12px;
+                        dark: #00000026;
+                        light: #ffffff;
+                    }
+                    if more-lit: Win7Sel {
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                    if more-kind < 2: Path {
+                        x: 12px;
+                        y: 9px;
+                        width: 5px;
+                        height: 8px;
+                        viewbox-width: 5;
+                        viewbox-height: 8;
+                        commands: more-kind == 1 ? "M5 0L0 4L5 8Z" : "M0 0L5 4L0 8Z";
+                        fill: #000000;
+                    }
+                    if more-kind == 2: Icon {
+                        x: 7px;
+                        y: 5px;
+                        width: 16px;
+                        height: 16px;
+                        d: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M20 20l-4-4";
+                        tint: #3c5a80;
+                    }
+                    Text {
+                        x: 26px;
+                        width: parent.width - 30px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: more-label;
+                        color: #000000;
+                        font-size: 12px;
+                        overflow: elide;
+                    }
+                }
+                // Search line, on the glass under the pane (typing goes here). Its right end: a
+                // magnifier, or while typing a cross that empties it (as in Windows 7).
+                Rectangle {
+                    x: search-x;
+                    y: search-y;
+                    width: search-w;
+                    height: 24px;
+                    border-radius: 2px;
+                    background: #ffffff;
+                    border-width: 1px;
+                    border-color: #8e9bb2;
+                    Rectangle {
+                        x: 1px;
+                        y: 1px;
+                        width: parent.width - 2px;
+                        height: 3px;
+                        background: @linear-gradient(180deg, #00000014 0%, #00000000 100%);
+                    }
+                    if query == "": Text {
+                        x: 7px;
+                        width: parent.width - 32px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: hint;
+                        color: #7f7f7f;
+                        font-italic: true; // Search_hint_font="Segoe UI",italic,-9
+                        font-size: 12px;
+                        overflow: elide;
+                    }
+                    // A real text field: caret, selection, clipboard and the editing keys are Slint's.
+                    TextInput {
+                        x: 7px;
+                        y: (parent.height - self.height) / 2;
+                        width: parent.width - 32px;
+                        height: self.preferred-height;
+                        text <=> query;
+                        color: #000000;
+                        selection-background-color: #3399ff;
+                        selection-foreground-color: #ffffff;
+                        font-size: 12px;
+                        init => { self.focus(); }
+                    }
+                    if clear && clear-lit: Win7Sel {
+                        x: parent.width - 22px;
+                        y: 2px;
+                        width: 20px;
+                        height: 20px;
+                    }
+                    Icon {
+                        x: parent.width - (clear ? 17px : 21px);
+                        y: clear ? 7px : 4px;
+                        width: clear ? 10px : 16px;
+                        height: clear ? 10px : 16px;
+                        d: clear ? "M5 5L19 19M19 5L5 19" : "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M20 20l-4-4";
+                        tint: clear ? #404040 : #3c5a80;
+                    }
+                }
+
+                // The right column (Main2_text_color=#FFFFFF): white names,
+                // a glassy highlight when hovered; lines between its groups.
+                for p[j] in places: Rectangle {
+                    x: places-x;
+                    y: p.y;
+                    width: places-w;
+                    height: 30px;
+                    if j == place-lit: Rectangle {
+                        width: parent.width;
+                        height: parent.height;
+                        border-radius: 3px;
+                        border-width: 1px;
+                        border-color: #00000059;
+                        background: @linear-gradient(180deg, #ffffff40 0%, #ffffff1f 49%, #ffffff0d 50%, #ffffff26 100%);
+                        Rectangle {
+                            x: 1px;
+                            y: 1px;
+                            width: parent.width - 2px;
+                            height: parent.height - 2px;
+                            border-radius: 2px;
+                            border-width: 1px;
+                            border-color: #ffffff66;
+                        }
+                    }
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: p.label;
+                        color: #ffffff;
+                        font-size: 12px;
+                        overflow: elide;
+                    }
+                }
+                for sy in seps: Etch {
+                    x: places-x + 8px;
+                    y: sy;
+                    width: places-w - 16px;
+                    dark: #00000059;
+                    light: #ffffff33;
+                }
+
+                // The user's picture in its frame, over the top edge; a hovered place's icon instead.
+                Rectangle {
+                    x: user-x;
+                    y: user-y;
+                    // Windows 7's frame: 56 square, a thin glass edge (white at the top, the
+                    // glass's blue down the sides, a cyan reflection along the bottom) inside a
+                    // dark outline; the picture square inside it.
+                    width: 56px;
+                    height: 56px;
+                    border-radius: 4px;
+                    background: @linear-gradient(180deg, #f1f6fbf2 0%, #a2c9e2cc 45%, #789fb7cc 80%, #1ab5d1e6 100%);
+                    border-width: 1px;
+                    border-color: #0a2239cc;
+                    drop-shadow-blur: 3px;
+                    drop-shadow-color: #00000040;
+                    Rectangle {
+                        x: 4px;
+                        y: 4px;
+                        width: 48px;
+                        height: 48px;
+                        border-radius: 1px;
+                        clip: true;
+                        background: pic-icon.width > 0 ? transparent : colors.accent;
+                        if pic-icon.width > 0: Image {
+                            width: 48px;
+                            height: 48px;
+                            source: pic-icon;
+                        }
+                        if pic-icon.width == 0 && pic-glyph != "": Icon {
+                            x: 8px;
+                            y: 8px;
+                            width: 32px;
+                            height: 32px;
+                            d: pic-glyph;
+                            tint: #ffffff;
+                        }
+                        if pic-icon.width == 0 && pic-glyph == "" && pic.width > 0: Image {
+                            width: 48px;
+                            height: 48px;
+                            source: pic;
+                        }
+                        if pic-icon.width == 0 && pic-glyph == "" && pic.width == 0: Text {
+                            width: 48px;
+                            height: 48px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            text: initial;
+                            color: #ffffff;
+                            font-size: 22px;
+                            font-weight: 600;
+                        }
+                    }
+                }
+
+                // Shut down: a glassy dark-blue split button, white text; the arrow its own segment.
+                Rectangle {
+                    x: power-x;
+                    y: power-y;
+                    width: shut-w + arrow-w;
+                    height: 24px;
+                    border-radius: 3px;
+                    border-width: 1px;
+                    border-color: #000000a6;
+                    background: @linear-gradient(180deg, #6a8db5d9 0%, #3f6693d9 49%, #234a78e6 50%, #2e5d90e6 100%);
+                    if shut-lit > 0: Rectangle {
+                        x: shut-lit == 1 ? 1px : shut-w;
+                        y: 1px;
+                        width: shut-lit == 1 ? shut-w - 1px : arrow-w - 1px;
+                        height: parent.height - 2px;
+                        border-radius: 2px;
+                        background: @linear-gradient(180deg, #ffffff59 0%, #ffffff26 49%, #6fc3ff4d 50%, #9fdcff80 100%);
+                    }
+                    Rectangle {
+                        x: 1px;
+                        y: 1px;
+                        width: parent.width - 2px;
+                        height: parent.height - 2px;
+                        border-radius: 2px;
+                        border-width: 1px;
+                        border-color: #ffffff40;
+                    }
+                    // Shutdown_text_padding=10,5,12,6: `shut-w` is the label's width plus those.
+                    // A 1 px dark shadow under the white text.
+                    Text {
+                        x: 10px;
+                        y: 1px;
+                        width: shut-w - 22px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: shut-label;
+                        color: #00000099;
+                        font-size: 12px;
+                    }
+                    Text {
+                        x: 10px;
+                        width: shut-w - 22px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: shut-label;
+                        color: #ffffff;
+                        font-size: 12px;
+                    }
+                    Rectangle {
+                        x: shut-w - 1px;
+                        y: 2px;
+                        width: 1px;
+                        height: parent.height - 4px;
+                        background: #00000073;
+                    }
+                    Rectangle {
+                        x: shut-w;
+                        y: 2px;
+                        width: 1px;
+                        height: parent.height - 4px;
+                        background: #ffffff33;
+                    }
+                    Path {
+                        x: shut-w + 7px; // Shutdown_arrow_padding=7,9
+                        y: 8px;
+                        width: 5px;
+                        height: 8px;
+                        viewbox-width: 5;
+                        viewbox-height: 8;
+                        commands: "M0 0L5 4L0 8Z";
+                        fill: #ffffff;
+                    }
+                }
+                // Its submenu: a white Windows 7 menu (WHITE_SUBMENUS=1): the icon gutter, a line
+                // between Lock and Restart, the list's selection.
+                if sub-open: Rectangle {
+                    x: sub-x;
+                    y: sub-y;
+                    width: sub-w;
+                    height: sub-h;
+                    background: #ffffff;
+                    border-width: 1px;
+                    border-color: #979797;
+                    drop-shadow-blur: 4px;
+                    drop-shadow-offset-x: 2px;
+                    drop-shadow-offset-y: 2px;
+                    drop-shadow-color: #00000059;
+                    Rectangle {
+                        x: 27px;
+                        y: 2px;
+                        width: 1px;
+                        height: parent.height - 4px;
+                        background: #e2e3e3;
+                    }
+                    Rectangle {
+                        x: 28px;
+                        y: 2px;
+                        width: 1px;
+                        height: parent.height - 4px;
+                        background: #ffffff;
+                    }
+                    Rectangle {
+                        x: 29px;
+                        y: sub-sep;
+                        width: parent.width - 32px;
+                        height: 1px;
+                        background: #e0e0e0;
+                    }
+                    for s[k] in sub: Rectangle {
+                        x: 3px;
+                        y: s.y;
+                        width: parent.width - 6px;
+                        height: 22px;
+                        if k == sub-lit: Win7Sel {
+                            width: parent.width;
+                            height: parent.height;
+                        }
+                        Text {
+                            x: 30px;
+                            width: parent.width - 34px;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            text: s.label;
+                            color: #000000;
+                            font-size: 12px;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+
+
+            /* ---------------- Windows 10 ---------------- */
+            // The rail (48 wide): hamburger on top; user, documents, pictures, settings, power at the
+            // bottom, 48 tall each. Then the A-Z list under its letters, then the groups of tiles.
+            if kind == 3: Rectangle {
+                width: box-w;
+                height: box-h;
+                Icon {
+                    x: 14px;
+                    y: 14px;
+                    width: 20px;
+                    height: 20px;
+                    d: "M3 6h18M3 12h18M3 18h18";
+                    tint: colors.fg;
+                }
+                Rectangle {
+                    x: 0px;
+                    y: user-y - 9px;
+                    width: 48px;
+                    height: 48px;
+                    background: user-lit ? colors.hover : transparent;
+                    animate background { duration: 83ms; easing: ease-out; }
+                }
+                Face {
+                    x: user-x;
+                    y: user-y;
+                    pic: pic;
+                    accent: colors.accent;
+                }
+                for p[j] in places: Rectangle {
+                    x: 0px;
+                    y: p.y;
+                    width: 48px;
+                    height: 48px;
+                    background: j == place-lit ? colors.hover : transparent;
+                    animate background { duration: 83ms; easing: ease-out; }
+                    Icon {
+                        x: 14px;
+                        y: 14px;
+                        width: 20px;
+                        height: 20px;
+                        d: p.icon;
+                        tint: colors.fg;
+                    }
+                }
+                Rectangle {
+                    x: 0px;
+                    y: power-y;
+                    width: 48px;
+                    height: 48px;
+                    background: shut-lit > 0 || sub-open ? colors.hover : transparent;
+                    animate background { duration: 83ms; easing: ease-out; }
+                    Icon {
+                        x: 14px;
+                        y: 14px;
+                        width: 20px;
+                        height: 20px;
+                        d: power[3];
+                        tint: colors.fg;
+                    }
+                }
+
+                // The search field in the strip over the list (typing anywhere goes here).
+                if query == "": Text {
+                    x: 64px;
+                    y: 0px;
+                    width: 240px;
+                    height: 40px;
+                    vertical-alignment: center;
+                    text: hint;
+                    color: colors.dim;
+                    font-size: 13px;
+                    overflow: elide;
+                }
+                TextInput {
+                    x: 64px;
+                    y: (40px - self.height) / 2;
+                    width: 240px;
+                    height: self.preferred-height;
+                    text <=> query;
+                    color: colors.fg;
+                    selection-background-color: colors.accent;
+                    selection-foreground-color: #ffffff;
+                    font-size: 14px;
+                    init => { self.focus(); }
+                }
+
+                // The list, clipped to its rows: a scroll glides through them (start.rs `pos`).
+                Rectangle {
+                    x: 0px;
+                    y: list-top;
+                    width: box-w;
+                    height: list-h;
+                    clip: true;
+                    for r[i] in rows: Rectangle {
+                        x: r.x;
+                        y: r.y - list-top;
+                        width: cell-w;
+                        height: cell-h;
+                        background: i == lit && !r.head ? colors.hover : transparent;
+                        animate background { duration: 83ms; easing: ease-out; }
+                        if r.img.width > 0: Image {
+                            // 1:1, centred on the box: a styled icon's room for its effects goes around it (Apps::icon_at).
+                            x: 16px + r.indent - (self.width - icon-size) / 2;
+                            y: (parent.height - icon-size) / 2 - (self.height - icon-size) / 2;
+                            width: self.source.width * 1phx;
+                            height: self.width;
+                            source: r.img;
+                        }
+                        if r.recent: NewDot {
+                            x: 16px + r.indent + icon-size - 4px;
+                            y: (parent.height - icon-size) / 2 - 2px;
+                            background: colors.accent;
+                        }
+                        if r.folder: Folder {
+                            x: 16px;
+                            y: (parent.height - icon-size) / 2;
+                            width: icon-size;
+                            height: icon-size;
+                        }
+                        if r.folder: Icon {
+                            x: parent.width - 28px;
+                            y: (parent.height - 12px) / 2;
+                            width: 12px;
+                            height: 12px;
+                            d: r.open ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6";
+                            tint: colors.fg;
+                        }
+                        if r.search: Icon {
+                            x: 16px;
+                            y: (parent.height - icon-size) / 2;
+                            width: icon-size;
+                            height: icon-size;
+                            d: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M20 20l-4-4";
+                            tint: colors.fg;
+                        }
+                        Text {
+                            x: r.head ? 16px : 52px + r.indent;
+                            width: parent.width - self.x - (r.folder ? 36px : 12px);
+                            height: parent.height;
+                            vertical-alignment: center;
+                            text: r.label;
+                            color: colors.fg;
+                            font-size: r.head ? 15px : 14px;
+                            font-weight: r.head ? 600 : 400;
+                            overflow: elide;
+                        }
+                    }
+                }
+                if thumb-h > 0: Rectangle {
+                    x: thumb-x;
+                    y: thumb-y;
+                    width: 3px;
+                    height: thumb-h;
+                    border-radius: 1.5px;
+                    background: colors.dim;
+                }
+
+                // Tiles (medium, 100 square, 4 apart), hidden while a search is typed.
+                if query == "": Rectangle {
+                    width: box-w;
+                    height: box-h;
+                    for h[k] in tile-heads: Text {
+                        x: 324px; // start.rs T_X
+                        y: h.y;
+                        opacity: h.gone ? 0 : 1;
+                        animate opacity { duration: 150ms; easing: ease-out; }
+                        animate y { duration: 200ms; easing: cubic-bezier(0.1, 0.9, 0.2, 1); }
+                        width: 308px;
+                        height: 28px;
+                        vertical-alignment: center;
+                        text: h.label;
+                        color: colors.fg;
+                        font-size: 13px;
+                        overflow: elide;
+                    }
+                    for t[i] in tiles: Rectangle {
+                        x: t.x;
+                        y: t.y;
+                        width: t.w;
+                        height: t.h;
+                        opacity: t.gone ? 0 : 1;
+                        animate opacity { duration: 150ms; easing: ease-out; }
+                        animate x, y { duration: 200ms; easing: cubic-bezier(0.1, 0.9, 0.2, 1); }
+                        background: i == tile-lit ? #ffffff29 : #ffffff1a;
+                        animate background { duration: 83ms; easing: ease-out; }
+                        if i == tile-lit: Rectangle {
+                            width: parent.width;
+                            height: parent.height;
+                            border-width: 2px;
+                            border-color: #ffffff80;
+                        }
+                        if t.img.width > 0: Image {
+                            // 1:1, centred on the box: a styled icon's room for its effects goes around it (Apps::icon_at).
+                            x: (parent.width - 32px) / 2 - (self.width - 32px) / 2;
+                            y: 22px - (self.height - 32px) / 2;
+                            width: self.source.width * 1phx;
+                            height: self.width;
+                            source: t.img;
+                        }
+                        Text {
+                            x: 8px;
+                            y: parent.height - 28px;
+                            width: parent.width - 16px;
+                            height: 20px;
+                            vertical-alignment: center;
+                            text: t.label;
+                            color: colors.fg;
+                            font-size: 12px;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                // The power flyout (Sleep, Shut down, Restart) over its button.
+                if sub-open: Rectangle {
+                    x: sub-x;
+                    y: sub-y;
+                    width: sub-w;
+                    height: sub-h;
+                    background: #2b2b2b;
+                    border-width: 1px;
+                    border-color: #ffffff2e;
+                    drop-shadow-blur: 8px;
+                    drop-shadow-color: #00000080;
+                    for s[k] in sub: Rectangle {
+                        y: s.y;
+                        width: parent.width;
+                        height: 40px;
+                        background: k == sub-lit ? #ffffff1f : transparent;
+                        animate background { duration: 83ms; easing: ease-out; }
+                        Icon {
+                            x: 14px;
+                            y: 10px;
+                            width: 20px;
+                            height: 20px;
+                            d: s.icon;
+                            tint: #ffffff;
+                        }
+                        Text {
+                            x: 52px;
+                            width: parent.width - 60px;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            text: s.label;
+                            color: #ffffff;
+                            font-size: 14px;
+                        }
+                    }
+                }
+            }
+
+            /* ---------------- grid ---------------- */
+            // Uses classic's `pane-*` for its right panel and `places-x` for its folders' row.
+            if kind == 1: Rectangle {
+                width: box-w;
+                height: box-h;
+                // The user over the left column: their picture (the generic person without one), name.
+                Rectangle {
+                    x: user-x - 4px;
+                    y: user-y - 2px;
+                    width: 46px + min(user-w, gname.preferred-width);
+                    height: 34px;
+                    border-radius: 8px;
+                    background: user-lit ? colors.hover : transparent;
+                    animate background { duration: 120ms; easing: ease-out; }
+                }
+                Face {
+                    x: user-x;
+                    y: user-y;
+                    pic: pic;
+                    accent: colors.accent;
+                }
+                gname := Text {
+                    x: user-x + 38px;
+                    y: user-y;
+                    height: 30px;
+                    width: user-w;
+                    vertical-alignment: center;
+                    text: user;
+                    color: colors.fg;
+                    font-size: 13px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+
+                // The search, a pill over the right panel.
+                SearchPill {
+                    x: search-x;
+                    y: search-y;
+                    width: search-w;
+                    query <=> root.query;
+                    hint: hint;
+                    c: colors;
+                }
+
+                // Power: opens its flyout.
+                Rectangle {
+                    x: power-x;
+                    y: power-y;
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 8px;
+                    background: shut-lit > 0 || sub-open ? colors.hover : transparent;
+                    animate background { duration: 120ms; easing: ease-out; }
+                    Icon {
+                        x: 9px;
+                        y: 9px;
+                        width: 18px;
+                        height: 18px;
+                        d: power[3];
+                        tint: colors.fg;
+                    }
+                }
+
+                // The left column: its heading, every app under its letter (the results while typing).
+                Text {
+                    x: 16px;
+                    y: pane-y;
+                    height: 32px;
+                    width: pane-x - 32px;
+                    vertical-alignment: center;
+                    text: all-label;
+                    color: colors.fg;
+                    font-size: 14px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                // The list, clipped to its rows: a scroll glides through them (start.rs `pos`).
+                Rectangle {
+                    x: 0px;
+                    y: list-top;
+                    width: box-w;
+                    height: list-h;
+                    clip: true;
+                    for r[i] in rows: AppRow {
+                        x: r.x;
+                        y: r.y - list-top;
+                        width: cell-w;
+                        height: cell-h;
+                        r: r;
+                        c: colors;
+                        lit: i == lit;
+                        icon-size: icon-size;
+                    }
+                }
+                if thumb-h > 0: Rectangle {
+                    x: thumb-x;
+                    y: thumb-y;
+                    width: 3px;
+                    height: thumb-h;
+                    border-radius: 1.5px;
+                    background: colors.dim;
+                }
+
+                // The right panel: pinned apps (then the most used), the folders' row at its bottom.
+                Rectangle {
+                    x: pane-x;
+                    y: pane-y;
+                    width: pane-w;
+                    height: pane-h;
+                    border-radius: 10px;
+                    background: colors.line;
+                }
+                for h[k] in tile-heads: Text {
+                    x: pane-x + 20px;
+                    y: h.y;
+                    opacity: h.gone ? 0 : 1;
+                    animate opacity { duration: 150ms; easing: ease-out; }
+                    animate y { duration: 200ms; easing: cubic-bezier(0.1, 0.9, 0.2, 1); }
+                    width: pane-w - 40px;
+                    height: 28px;
+                    vertical-alignment: center;
+                    text: h.label;
+                    color: colors.fg;
+                    font-size: 14px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                for t[i] in tiles: AppCell {
+                    t: t;
+                    c: colors;
+                    lit: i == tile-lit;
+                }
+                for p[j] in places: Rectangle {
+                    x: places-x + j * 44px; // start.rs G_PLACE
+                    y: p.y;
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 8px;
+                    background: j == place-lit ? colors.hover : transparent;
+                    animate background { duration: 83ms; easing: ease-out; }
+                    Icon {
+                        x: 9px;
+                        y: 9px;
+                        width: 18px;
+                        height: 18px;
+                        d: p.icon;
+                        tint: colors.fg;
+                    }
+                }
+
+                // Power's flyout (Lock, Sleep, Restart, Shut down, Sign out), under its button.
+                if sub-open: PowerMenu {
+                    x: sub-x;
+                    y: sub-y;
+                    width: sub-w;
+                    height: sub-h;
+                    rows: sub;
+                    c: colors;
+                    lit: sub-lit;
+                }
+            }
+
+            /* ---------------- full ---------------- */
+            // Search line.
+            if kind == 2: Rectangle {
+                x: search-x;
+                y: search-y;
+                width: search-w;
+                height: 36px;
+                border-radius: 8px;
+                background: colors.line;
+                Icon {
+                    x: 10px;
+                    y: 9px;
+                    width: 18px;
+                    height: 18px;
+                    d: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M20 20l-4-4";
+                    tint: colors.dim;
+                }
+                if query == "": Text {
+                    x: 36px;
+                    height: 100%;
+                    width: parent.width - 46px;
+                    vertical-alignment: center;
+                    text: hint;
+                    color: colors.dim;
+                    font-size: 13px;
+                    overflow: elide;
+                }
+                TextInput {
+                    x: 36px;
+                    y: (parent.height - self.height) / 2;
+                    width: parent.width - 46px;
+                    height: self.preferred-height;
+                    text <=> query;
+                    color: colors.fg;
+                    selection-background-color: colors.accent;
+                    selection-foreground-color: #ffffff;
+                    font-size: 13px;
+                    init => { self.focus(); }
+                }
+            }
+
+            // The icon over the name.
+            if kind == 2: Rectangle {
+                width: box-w;
+                height: box-h;
+                // The list, clipped to its rows: a scroll glides through them (start.rs `pos`).
+                Rectangle {
+                    x: 0px;
+                    y: list-top;
+                    width: box-w;
+                    height: list-h;
+                    clip: true;
+                    for r[i] in rows: cell := Rectangle {
+                        property <length> ix: (cell-w - icon-size) / 2;
+                        property <length> iy: (cell-h - icon-size - 26px) / 2;
+                        x: r.x;
+                        y: r.y - list-top;
+                        width: cell-w;
+                        height: cell-h;
+                        border-radius: 10px;
+                        background: i == lit ? colors.hover : transparent;
+                        if r.img.width > 0: Image {
+                            // 1:1, centred on the box: a styled icon's room for its effects goes around it (Apps::icon_at).
+                            x: cell.ix - (self.width - icon-size) / 2;
+                            y: cell.iy - (self.height - icon-size) / 2;
+                            width: self.source.width * 1phx;
+                            height: self.width;
+                            source: r.img;
+                        }
+                        if r.recent: NewDot {
+                            x: cell.ix + icon-size - 4px;
+                            y: cell.iy - 2px;
+                            width: 9px;
+                            height: 9px;
+                            border-radius: 4.5px;
+                            background: colors.accent;
+                        }
+                        if r.search: Icon {
+                            x: cell.ix + icon-size * 0.05;
+                            y: cell.iy + icon-size * 0.05;
+                            width: icon-size * 0.9;
+                            height: icon-size * 0.9;
+                            d: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M20 20l-4-4";
+                            tint: colors.fg;
+                        }
+                        Text {
+                            x: 4px;
+                            y: cell.iy + icon-size + 6px;
+                            width: parent.width - 8px;
+                            height: 20px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            text: r.label;
+                            color: colors.fg;
+                            font-size: 13px;
+                            overflow: elide;
+                        }
+                    }
+                }
+                if thumb-h > 0: Rectangle {
+                    x: thumb-x;
+                    y: thumb-y;
+                    width: 3px;
+                    height: thumb-h;
+                    border-radius: 1.5px;
+                    background: colors.dim;
+                }
+            }
+
+            // The user: their picture (the generic person without one); clicking goes to their profile.
+            if kind == 2: Rectangle {
+                x: user-x - 4px;
+                y: user-y - 2px;
+                width: 46px + min(user-w, 120px);
+                height: 34px;
+                border-radius: 8px;
+                background: user-lit ? colors.hover : transparent;
+                animate background { duration: 120ms; easing: ease-out; }
+            }
+            if kind == 2: Face {
+                x: user-x;
+                y: user-y;
+                pic: pic;
+                accent: colors.accent;
+            }
+            if kind == 2: Text {
+                x: user-x + 38px;
+                y: user-y;
+                height: 30px;
+                width: user-w;
+                vertical-alignment: center;
+                text: user;
+                color: colors.fg;
+                font-size: 14px;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            // Power.
+            if kind == 2: Text {
+                x: label-x;
+                y: label-y;
+                height: 18px;
+                width: label-w;
+                horizontal-alignment: TextHorizontalAlignment.right;
+                vertical-alignment: center;
+                text: power-label;
+                color: colors.dim;
+                font-size: 11.5px;
+            }
+            if kind == 2: Rectangle {
+                width: box-w;
+                height: box-h;
+                for ic[k] in power: Rectangle {
+                    x: power-x + k * 34px;
+                    y: power-y;
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 8px;
+                    background: k == power-lit ? colors.hover : transparent;
+                    Icon {
+                        x: 7px;
+                        y: 7px;
+                        width: 18px;
+                        height: 18px;
+                        d: ic;
+                        tint: colors.fg;
+                    }
+                }
+            }
+
+            /* ---------------- search box, board, side panel ---------------- */
+            if carded: Rectangle {
+                property <length> round: min(10px, Panel.radius);
+                width: box-w;
+                height: box-h;
+                for k in cards: Rectangle {
+                    x: k.x;
+                    y: k.y;
+                    width: k.w;
+                    height: k.h;
+                    border-radius: round;
+                    background: colors.line;
+                }
+
+                // The search: the search box's own top, big, with a line under it; else a pill.
+                if kind != 5 && !editing: SearchPill {
+                    x: search-x;
+                    y: search-y;
+                    width: search-w;
+                    query <=> root.query;
+                    hint: hint;
+                    c: colors;
+                }
+                if kind == 5: Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: box-w;
+                    height: 64px; // start.rs S_FIELD
+                    Icon {
+                        x: 22px;
+                        y: 21px;
+                        width: 22px;
+                        height: 22px;
+                        d: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M20 20l-4-4";
+                        tint: colors.dim;
+                    }
+                    if query == "": Text {
+                        x: 60px;
+                        width: parent.width - 84px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: hint;
+                        color: colors.dim;
+                        font-size: 20px;
+                        overflow: elide;
+                    }
+                    TextInput {
+                        x: 60px;
+                        y: (parent.height - self.height) / 2;
+                        width: parent.width - 84px;
+                        height: self.preferred-height;
+                        text <=> query;
+                        color: colors.fg;
+                        selection-background-color: colors.accent;
+                        selection-foreground-color: #ffffff;
+                        font-size: 20px;
+                        init => { self.focus(); }
+                    }
+                    Rectangle {
+                        x: 0px;
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: colors.line;
+                    }
+                }
+                // Its footer's line.
+                if kind == 5: Rectangle {
+                    x: 0px;
+                    y: box-h - 48px; // start.rs S_FOOT
+                    animate y { duration: morph; easing: ease-out; }
+                    height: 1px;
+                    background: colors.line;
+                }
+
+                // The clock and the month.
+                if clock-card.w > 0: Text {
+                    x: clock-card.x + 16px;
+                    y: clock-card.y + 8px;
+                    width: clock-card.w - 32px;
+                    height: 48px;
+                    vertical-alignment: center;
+                    text: clock;
+                    color: colors.fg;
+                    font-size: 38px;
+                    font-weight: 300;
+                    overflow: elide;
+                }
+                if clock-card.w > 0: Text {
+                    x: clock-card.x + 17px;
+                    y: clock-card.y + 58px;
+                    width: clock-card.w - 32px;
+                    height: 20px;
+                    vertical-alignment: center;
+                    text: date;
+                    color: colors.dim;
+                    font-size: 13px;
+                    overflow: elide;
+                }
+                if cal-card.w > 0: Rectangle {
+                    property <length> day-w: (self.width - 20px) / 7;
+                    property <length> day-h: (self.height - 76px) / 6;
+                    x: cal-card.x;
+                    y: cal-card.y;
+                    width: cal-card.w;
+                    height: cal-card.h;
+                    Text {
+                        x: 16px;
+                        y: 7px;
+                        width: parent.width - 96px;
+                        height: 32px;
+                        vertical-alignment: center;
+                        text: month-title;
+                        color: colors.fg;
+                        font-size: 13px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    for d in [-1, 1]: Rectangle {
+                        x: parent.width - (d < 0 ? 70px : 40px);
+                        y: 9px;
+                        width: 28px;
+                        height: 28px;
+                        border-radius: min(6px, Panel.radius);
+                        background: d == month-lit ? colors.hover : transparent;
+                        animate background { duration: 83ms; easing: ease-out; }
+                        Icon {
+                            x: 7px;
+                            y: 7px;
+                            width: 14px;
+                            height: 14px;
+                            d: d < 0 ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6";
+                            tint: colors.fg;
+                        }
+                    }
+                    for h[j] in day-heads: Text {
+                        x: 10px + j * day-w;
+                        y: 42px;
+                        width: day-w;
+                        height: 24px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        text: h;
+                        color: colors.dim;
+                        font-size: 11px;
+                        font-weight: 600;
+                    }
+                    for d[k] in days: Day {
+                        x: 10px + mod(k, 7) * day-w;
+                        y: 67px + floor(k / 7) * day-h;
+                        width: day-w;
+                        height: day-h;
+                        d: d;
+                        fg: colors.fg;
+                        dim: colors.dim;
+                        accent: colors.accent;
+                    }
+                }
+                // The board's folders.
+                if kind == 6: Rectangle {
+                    for p[j] in places: Rectangle {
+                        x: 20px;
+                        y: p.y;
+                        width: 256px;
+                        height: 36px;
+                        border-radius: min(6px, Panel.radius);
+                        background: j == place-lit ? colors.hover : transparent;
+                        animate background { duration: 83ms; easing: ease-out; }
+                        Icon {
+                            x: 10px;
+                            y: 9px;
+                            width: 18px;
+                            height: 18px;
+                            d: p.icon;
+                            tint: colors.fg;
+                        }
+                        Text {
+                            x: 40px;
+                            width: parent.width - 48px;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            text: p.label;
+                            color: colors.fg;
+                            font-size: 13px;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                if kind == 8: BentoGrid {
+                    width: box-w;
+                    height: box-h;
+                    blocks: blocks;
+                    buttons: buttons;
+                    c: colors;
+                    tile-lit: tile-lit;
+                    place-lit: place-lit;
+                    button-lit: button-lit;
+                    block-lit: block-lit;
+                    drop-lit: drop-lit;
+                    size-lit: size-lit;
+                    home: home;
+                    editing: editing;
+                    note: edit-note;
+                    add: edit-add;
+                    add-y: edit-add-y;
+                    styles: edit-styles;
+                    styles-y: edit-styles-y;
+                    ghost: ghost;
+                    rows: rows;
+                    lit: lit;
+                    cell-w: cell-w;
+                    cell-h: cell-h;
+                    icon-size: icon-size;
+                    list-top: list-top;
+                    list-h: list-h;
+                    action(kind, id, v) => {
+                        root.panel-action(kind, id, v);
+                    }
+                }
+                // The tiles, or the list in their place (the side panel has both).
+                if home && kind != 8: Rectangle {
+                    for h[k] in tile-heads: Text {
+                        x: h.x;
+                        y: h.y;
+                        opacity: h.gone ? 0 : 1;
+                        animate opacity { duration: 150ms; easing: ease-out; }
+                        width: min(300px, box-w - h.x - 16px);
+                        height: 34px;
+                        vertical-alignment: center;
+                        text: h.label;
+                        color: colors.fg;
+                        font-size: 13px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    for t[i] in tiles: AppCell {
+                        t: t;
+                        c: colors;
+                        lit: i == tile-lit;
+                    }
+                    if empty-card.w > 0: Text {
+                        x: empty-card.x;
+                        y: empty-card.y;
+                        width: empty-card.w;
+                        height: empty-card.h;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        text: empty;
+                        color: colors.dim;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+                if kind == 6 && !home: Text {
+                    x: 314px;
+                    y: 64px;
+                    width: 300px;
+                    height: 36px;
+                    vertical-alignment: center;
+                    text: all-label;
+                    color: colors.fg;
+                    font-size: 13px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                // The list, clipped to its rows: a scroll glides through them (start.rs `pos`).
+                if kind != 8 || !home: Rectangle {
+                    x: 0px;
+                    y: list-top;
+                    width: box-w;
+                    height: list-h;
+                    clip: true;
+                    for r[i] in rows: AppRow {
+                        x: r.x;
+                        y: r.y - list-top;
+                        width: cell-w;
+                        height: cell-h;
+                        r: r;
+                        c: colors;
+                        lit: i == lit;
+                        icon-size: icon-size;
+                        marks: true;
+                        enter: query != "" && kind != 7;
+                    }
+                }
+                if thumb-h > 0 && !editing: Rectangle {
+                    x: thumb-x;
+                    y: thumb-y;
+                    width: 3px;
+                    height: thumb-h;
+                    border-radius: 1.5px;
+                    background: colors.dim;
+                }
+                for l[k] in letters: Rectangle {
+                    x: l.x;
+                    y: l.y;
+                    width: 22px; // start.rs D_RAIL
+                    height: l.h;
+                    border-radius: min(6px, Panel.radius);
+                    background: k == letter-lit ? colors.hover : transparent;
+                    Text {
+                        text: l.label;
+                        color: l.on ? colors.accent : k == letter-lit ? colors.fg : colors.dim;
+                        font-size: 11px;
+                        font-weight: l.on ? 700 : 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // "All apps" / "Back".
+                if more-card.w > 0: Rectangle {
+                    x: more-card.x;
+                    y: more-card.y;
+                    animate y { duration: morph; easing: ease-out; }
+                    width: more-card.w;
+                    height: more-card.h;
+                    border-radius: min(6px, Panel.radius);
+                    background: more-lit ? colors.hover : transparent;
+                    animate background { duration: 83ms; easing: ease-out; }
+                    Text {
+                        x: more-kind == 1 ? 28px : 12px;
+                        width: parent.width - 40px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: more-label;
+                        color: colors.fg;
+                        font-size: 13px;
+                    }
+                    Icon {
+                        x: more-kind == 1 ? 9px : parent.width - 22px;
+                        y: 9px;
+                        width: 12px;
+                        height: 12px;
+                        d: more-kind == 1 ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6";
+                        tint: colors.dim;
+                    }
+                }
+
+                // The user and power.
+                if !editing: Rectangle {
+                    x: user-x - 4px;
+                    y: user-y - 2px;
+                    animate y { duration: morph; easing: ease-out; }
+                    width: 46px + min(user-w, uname.preferred-width);
+                    height: 34px;
+                    border-radius: min(8px, Panel.radius);
+                    background: user-lit ? colors.hover : transparent;
+                    animate background { duration: 83ms; easing: ease-out; }
+                    Face {
+                        x: 4px;
+                        y: 2px;
+                        pic: pic;
+                        accent: colors.accent;
+                    }
+                    uname := Text {
+                        x: 42px;
+                        width: user-w;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: user;
+                        color: colors.fg;
+                        font-size: 13px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                }
+                if !editing: Rectangle {
+                    x: power-x;
+                    y: power-y;
+                    animate y { duration: morph; easing: ease-out; }
+                    width: 36px;
+                    height: 36px;
+                    border-radius: min(8px, Panel.radius);
+                    background: shut-lit > 0 || sub-open ? colors.hover : transparent;
+                    animate background { duration: 83ms; easing: ease-out; }
+                    Icon {
+                        x: 9px;
+                        y: 9px;
+                        width: 18px;
+                        height: 18px;
+                        d: power[3];
+                        tint: colors.fg;
+                    }
+                }
+                if sub-open: PowerMenu {
+                    x: sub-x;
+                    y: sub-y;
+                    width: sub-w;
+                    height: sub-h;
+                    rows: sub;
+                    c: colors;
+                    lit: sub-lit;
+                }
+            }
+
+            /* ---------------- Windows 8.1 ---------------- */
+            // The Start screen (`view` 0): the title, the user, power and search on top, groups of flat
+            // tiles in their icons' colours that scroll sideways (they come in from the right). Apps
+            // (`view` 1): the title, the sort button and the search box on top, every app in columns.
+            // A round arrow at the bottom left goes between them.
+            // Measures (start.rs W8_*): the first column at x = 120, the first row at y = 185.
+            if kind == 4: Rectangle {
+                width: box-w;
+                height: box-h;
+                clip: true;
+
+                Text {
+                    x: 120px;
+                    y: 45px;
+                    width: max(200px, user-x - user-w - 160px - 120px);
+                    height: 70px;
+                    vertical-alignment: center;
+                    text: heading;
+                    color: #ffffff;
+                    font-size: 56px;
+                    font-weight: 300;
+                    overflow: elide;
+                }
+
+                // The user, top right: the name, then their picture (clicking: their profile).
+                if view == 0: Text {
+                    x: user-x - 10px - user-w;
+                    y: user-y;
+                    width: user-w;
+                    height: 40px;
+                    horizontal-alignment: TextHorizontalAlignment.right;
+                    vertical-alignment: center;
+                    text: user;
+                    color: user-lit ? #ffffff : #ffffffd9;
+                    font-size: 20px;
+                    font-weight: 300;
+                    overflow: elide;
+                }
+                if view == 0: Rectangle {
+                    x: user-x;
+                    y: user-y;
+                    width: 40px;
+                    height: 40px;
+                    clip: true;
+                    background: pic.width > 0 ? transparent : colors.accent; // the picture alone: fading out, the accent showed through it
+                    if pic.width > 0: Image {
+                        width: 40px;
+                        height: 40px;
+                        source: pic;
+                    }
+                    if pic.width == 0: Icon {
+                        x: 8px;
+                        y: 8px;
+                        width: 24px;
+                        height: 24px;
+                        d: "M8 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M4.5 20a7.5 7.5 0 0 1 15 0";
+                        tint: #ffffff;
+                    }
+                }
+
+                // The Start screen: group titles and tiles, in content coordinates under `scroll`. On
+                // opening they glide in from the right, as Windows 8.1's tiles fly in.
+                if view == 0: Rectangle {
+                    x: shown ? 0px : 160px;
+                    animate x { duration: shown ? 500ms : leaving ? 100ms : 0ms; easing: cubic-bezier(0.1, 0.9, 0.2, 1); }
+                    y: 0px;
+                    width: box-w;
+                    height: box-h;
+                    Rectangle {
+                        x: -scroll;
+                        y: 0px;
+                        width: box-w;
+                        height: box-h;
+                        for h[k] in tile-heads: Text {
+                            x: h.x;
+                            y: h.y;
+                            opacity: h.gone ? 0 : 1;
+                            animate opacity { duration: 150ms; easing: ease-out; }
+                            animate x, y { duration: 200ms; easing: cubic-bezier(0.1, 0.9, 0.2, 1); }
+                            width: 400px;
+                            height: 28px;
+                            vertical-alignment: center;
+                            text: h.label;
+                            color: #ffffffd9;
+                            font-size: 17px;
+                            font-weight: 300;
+                            overflow: elide;
+                        }
+                        for t[i] in tiles: Rectangle {
+                            x: t.x;
+                            y: t.y;
+                            width: t.w;
+                            height: t.h;
+                            opacity: t.gone ? 0 : 1;
+                            animate opacity { duration: 150ms; easing: ease-out; }
+                            animate x, y, width, height { duration: 200ms; easing: cubic-bezier(0.1, 0.9, 0.2, 1); }
+                            // Flat, square, in its icon's colour (a grey icon's: the accent); pressed it shrinks
+                            // to 97.5 % (not Windows Phone's tilt).
+                            Rectangle {
+                                property <bool> pressed: i == tile-down;
+                                property <length> logo: t.w < 100px ? 32px : 64px;
+                                x: pressed ? parent.width * 0.0125 : 0px;
+                                y: pressed ? parent.height * 0.0125 : 0px;
+                                width: pressed ? parent.width * 0.975 : parent.width;
+                                height: pressed ? parent.height * 0.975 : parent.height;
+                                animate x, y, width, height { duration: 100ms; easing: ease-out; }
+                                background: t.tinted ? t.bg : colors.accent;
+                                if i == tile-lit: Rectangle {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    border-width: 2px;
+                                    border-color: #ffffff59;
+                                }
+                                if t.img.width > 0: Image {
+                                    // 1:1, centred on the box: a styled icon's room for its effects goes around it (Apps::icon_at).
+                                    x: (parent.width - parent.logo) / 2 - (self.width - parent.logo) / 2;
+                                    y: (parent.height - parent.logo) / 2 - (t.w < 100px ? 0px : 8px) - (self.height - parent.logo) / 2;
+                                    width: self.source.width * 1phx;
+                                    height: self.width;
+                                    source: t.img;
+                                }
+                                // The name at the bottom left (a small tile has none).
+                                if t.w >= 100px: Text {
+                                    x: 12px;
+                                    y: parent.height - 32px;
+                                    width: parent.width - 24px;
+                                    height: 24px;
+                                    vertical-alignment: center;
+                                    text: t.label;
+                                    color: #ffffff;
+                                    font-size: 13px;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Power and search (8.1 Update), right of the user's picture (start.rs W8_POWER_R /
+                // W8_FIND_R / W8_BTN).
+                if view == 0: Rectangle {
+                    x: box-w - 146px;
+                    y: user-y;
+                    width: 40px;
+                    height: 40px;
+                    background: shut-lit == 1 ? #ffffff2e : transparent;
+                    animate background { duration: 83ms; easing: ease-out; }
+                    Icon {
+                        x: 10px;
+                        y: 10px;
+                        width: 20px;
+                        height: 20px;
+                        d: "M12 3v8M6.4 6.4a8 8 0 1 0 11.2 0";
+                        tint: #ffffff;
+                    }
+                }
+                if view == 0: Rectangle {
+                    x: box-w - 88px;
+                    y: user-y;
+                    width: 40px;
+                    height: 40px;
+                    background: shut-lit == 2 ? #ffffff2e : transparent;
+                    animate background { duration: 83ms; easing: ease-out; }
+                    Icon {
+                        x: 10px;
+                        y: 10px;
+                        width: 20px;
+                        height: 20px;
+                        d: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M20 20l-4-4";
+                        tint: #ffffff;
+                    }
+                }
+
+                // Power's menu under it: white, black text, the hovered row grey (8.1 Update's).
+                if view == 0 && sub-open: Rectangle {
+                    x: sub-x;
+                    y: sub-y;
+                    width: sub-w;
+                    height: sub-h;
+                    background: #ffffff;
+                    border-width: 1px;
+                    border-color: #00000033;
+                    for r[k] in sub: Rectangle {
+                        x: 0px;
+                        y: r.y;
+                        width: parent.width;
+                        height: 40px;
+                        background: k == sub-lit ? #dedede : transparent;
+                        Text {
+                            x: 20px;
+                            width: parent.width - 28px;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            text: r.label;
+                            color: #000000;
+                            font-size: 15px;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                // Apps: the columns on screen, clipped to their rows.
+                if view == 1: Rectangle {
+                    x: 0px;
+                    y: list-top;
+                    width: box-w;
+                    height: list-h;
+                    clip: true;
+                    for r[i] in rows: Rectangle {
+                        x: r.x;
+                        y: r.y - list-top;
+                        width: cell-w;
+                        height: cell-h;
+                        background: i == lit ? #ffffff2e : transparent;
+                        animate background { duration: 83ms; easing: ease-out; }
+                        if r.img.width > 0: Image {
+                            // 1:1, centred on the box: a styled icon's room for its effects goes around it (Apps::icon_at).
+                            x: 8px - (self.width - icon-size) / 2;
+                            y: (parent.height - icon-size) / 2 - (self.height - icon-size) / 2;
+                            width: self.source.width * 1phx;
+                            height: self.width;
+                            source: r.img;
+                        }
+                        // On the accent: white.
+                        if r.recent: NewDot {
+                            x: 8px + icon-size - 4px;
+                            y: (parent.height - icon-size) / 2 - 2px;
+                            background: #ffffff;
+                        }
+                        Text {
+                            x: 8px + icon-size + 12px;
+                            width: parent.width - self.x - 8px;
+                            height: parent.height;
+                            vertical-alignment: center;
+                            text: r.label;
+                            color: #ffffff;
+                            font-size: 15px;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                // The sort button under the title (Apps; start.rs W8_SORT_Y / W8_SORT_W).
+                if view == 1 && more-label != "": Rectangle {
+                    x: 120px;
+                    y: 124px;
+                    width: 190px;
+                    height: 30px;
+                    background: more-lit ? #ffffff2e : transparent;
+                    animate background { duration: 83ms; easing: ease-out; }
+                    Text {
+                        x: 8px;
+                        width: parent.width - 36px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: more-label;
+                        color: #ffffff;
+                        font-size: 16px;
+                        font-weight: 300;
+                        overflow: elide;
+                    }
+                    Icon {
+                        x: parent.width - 26px;
+                        y: 9px;
+                        width: 12px;
+                        height: 12px;
+                        d: "M6 9l6 6 6-6";
+                        tint: #ffffff;
+                    }
+                }
+
+                // The search box, top right. It is always there (typing on the Start screen goes to it
+                // and opens Apps) but only seen in Apps.
+                Rectangle {
+                    x: search-x;
+                    y: search-y;
+                    width: search-w;
+                    height: 36px;
+                    opacity: view == 1 ? 1 : 0;
+                    background: #ffffff;
+                    Icon {
+                        x: parent.width - 30px;
+                        y: 9px;
+                        width: 18px;
+                        height: 18px;
+                        d: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M20 20l-4-4";
+                        tint: #444444;
+                    }
+                    if query == "": Text {
+                        x: 10px;
+                        height: 100%;
+                        width: parent.width - 46px;
+                        vertical-alignment: center;
+                        text: hint;
+                        color: #00000099;
+                        font-size: 14px;
+                        overflow: elide;
+                    }
+                    TextInput {
+                        x: 10px;
+                        y: (parent.height - self.height) / 2;
+                        width: parent.width - 46px;
+                        height: self.preferred-height;
+                        text <=> query;
+                        color: #000000;
+                        selection-background-color: colors.accent;
+                        selection-foreground-color: #ffffff;
+                        font-size: 14px;
+                        init => { self.focus(); }
+                    }
+                }
+
+                // The round arrow, bottom left: down to Apps, up to Start (start.rs W8_ARROW).
+                Rectangle {
+                    x: power-x;
+                    y: power-y;
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 16px;
+                    border-width: 2px;
+                    border-color: arrow-lit ? #ffffff : #ffffffb3;
+                    background: arrow-lit ? #ffffff2e : transparent;
+                    animate background { duration: 83ms; easing: ease-out; }
+                    Icon {
+                        x: 8px;
+                        y: 8px;
+                        width: 16px;
+                        height: 16px;
+                        d: view == 0 ? "M6 9l6 6 6-6" : "M6 15l6-6 6 6";
+                        tint: #ffffff;
+                    }
+                }
+
+                // The thin scrollbar along the bottom.
+                if bar-w > 0px: Rectangle {
+                    x: bar-x;
+                    y: box-h - 8px;
+                    width: bar-w;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: #ffffff59;
+                }
+            }
+        }
+    }
+}

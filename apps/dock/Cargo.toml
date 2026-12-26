@@ -1,0 +1,37 @@
+[package]
+name = "zlagdock-dock"
+version = "6.6.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/MrPcGamerYT/ZLagDock"
+
+[[bin]]
+name = "ZLagDock"
+path = "src/main.rs"
+
+[build-dependencies]
+embed-resource = "3.0.12"
+
+[dependencies]
+zlagdock-core = { path = "../../crates/core" }
+zlagdock-ui = { path = "ui" }
+png = "0.18.1"
+serde_json = "1"
+base64 = "0.23.1"
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-systemfonts"] }
+# Same version as slint's: its wheel event with a phase (WindowEvent::internal), the one that scrolls
+# smoothly; the public PointerScrolled jumps (platform/mod.rs `forward`).
+i-slint-core = "=1.19.1"
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Graphics_Imaging", "Win32_System_Threading", "Win32_System_Com", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader", "Win32_Security", "Win32_System_Registry", "Win32_Globalization", "Win32_System_SystemInformation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_JobObjects", "Win32_System_RemoteDesktop", "Foundation", "Graphics_Effects", "System", "UI_Composition", "UI_Composition_Desktop", "Graphics", "Graphics_Capture", "Graphics_DirectX", "Graphics_DirectX_Direct3D11", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT", "Win32_System_WinRT_Composition", "Win32_System_WinRT_Graphics_Direct2D"] }
+windows-core = "0.62.2" # #[implement] expands to `::windows_core`
+windows-numerics = "0.3.1" # the compositor's vectors (platform/backdrop.rs)
+
+[dev-dependencies]
+zlagdock-core = { path = "../../crates/core", features = ["tests"] }
+
+# scripts/live.ps1: the .slint files read from disk as they are, not compiled in.
+[features]
+live = ["slint/live-preview"]
+
+[lints]
+workspace = true

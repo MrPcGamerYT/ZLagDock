@@ -1,0 +1,233 @@
+// Keep awake ("No suspender el PC"): its panel. The icon itself, in the tray or on the bar, is the
+// tray's drawing (sysicon.slint). Rust (widgets/awake.rs) reads the state (crate::awake) and lays
+// the panel out; this only draws, with Windows 11's flyout look (fluent.slint).
+//   pop:  s = [0 title, 1 state line, 2 link, 3..6 the durations' labels (30 min, 1 h, 2 h, 4 h),
+//              7 "indefinitely", 8 "until <time>", 9 "keep the screen on"]
+//         n = [0 state y, 1 on (0/1), 2 durations y, 3 the duration running (0..3, 4: until it's
+//              turned off, -1: none), 4 until y, 5 until running (0/1), 6 screen y,
+//              7 screen kept on (0/1), 8 link y, 9 can be earlier (0/1), 10 can be later (0/1)]
+//         (a y of -1: not shown)
+//   Actions: "switch" (on / off), "for" (the duration's index), "forever", "until", "earlier",
+//   "later" (the until time by half hours), "screen" (kept on or not), "settings" (the link).
+import { WData } from "card.slint";
+import { Fl, FlButton, FlFooter, FlSwitch } from "../fluent.slint";
+
+// The cup (the tray's and the menu's), on a 24 x 24 grid: outlined in `ink` while off; while on,
+// in the accent, filled and steaming.
+component Cup inherits Rectangle {
+    in property <bool> on;
+    in property <color> ink;
+    in property <color> accent;
+    property <length> sw: max(1px, root.width * 1.8 / 24);
+    Path {
+        width: root.width;
+        height: root.height;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M4.5 9h12v5a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5z";
+        fill: root.accent.with-alpha(0.35);
+        opacity: root.on ? 1 : 0;
+        animate opacity { duration: 150ms; }
+    }
+    Path {
+        width: root.width;
+        height: root.height;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M4.5 9h12v5a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5z M16.5 10.5h1.5a2.5 2.5 0 0 1 0 5h-1.5";
+        fill: transparent;
+        stroke: root.on ? root.accent : root.ink;
+        stroke-width: root.sw;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        animate stroke { duration: 150ms; }
+    }
+    Path {
+        width: root.width;
+        height: root.height;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M8 3.5v2.5 M11 3.5v2.5 M14 3.5v2.5";
+        fill: transparent;
+        stroke: root.accent;
+        stroke-width: root.sw;
+        stroke-line-cap: round;
+        opacity: root.on ? 1 : 0;
+        animate opacity { duration: 150ms; }
+    }
+}
+
+// The panel: the state and its switch; the durations and "until" as Quick settings' buttons (the
+// one running lit); the screen's switch; the link to Windows' power settings in the footer band.
+export component AwakePop inherits Rectangle {
+    in property <WData> d;
+    in property <color> accent;
+    callback action(string, float);
+    property <bool> on: d.n[1] > 0.5;
+    property <int> picked: d.n[3];
+    // A duration button's width: four to a row, 6 px apart.
+    property <length> bw: (root.width - 18px) / 4;
+
+    // The state: the cup, "Keep awake", its state line; the on / off switch at the right.
+    if root.d.n[0] >= 0: Rectangle {
+        y: root.d.n[0] * 1px;
+        width: root.width;
+        height: 40px;
+        Cup {
+            x: 0px;
+            y: 5px;
+            width: 30px;
+            height: 30px;
+            on: root.on;
+            ink: Fl.text2;
+            accent: root.accent;
+        }
+        Text {
+            x: 42px;
+            y: 0px;
+            width: root.width - 42px - 48px;
+            height: 22px;
+            vertical-alignment: center;
+            text: root.d.s[0];
+            font-size: 14px;
+            font-weight: 600;
+            color: Fl.text;
+            overflow: elide;
+        }
+        Text {
+            x: 42px;
+            y: 22px;
+            width: root.width - 42px - 48px;
+            height: 18px;
+            vertical-alignment: center;
+            text: root.d.s[1];
+            font-size: 12px;
+            color: Fl.text2;
+            overflow: elide;
+        }
+        FlSwitch {
+            x: root.width - 40px;
+            y: 10px;
+            state: root.on ? 1 : 0;
+            accent: root.accent;
+            toggled => {
+                root.action("switch", 0);
+            }
+        }
+    }
+
+    // The durations: 30 min, 1 h, 2 h, 4 h; under them, indefinitely (until it's turned off).
+    if root.d.n[2] >= 0: Rectangle {
+        y: root.d.n[2] * 1px;
+        width: root.width;
+        height: 70px;
+        for i in 4: FlButton {
+            x: i * (root.bw + 6px);
+            y: 0px;
+            width: root.bw;
+            height: 32px;
+            text: root.d.s[3 + i];
+            on: root.picked == i;
+            accent: root.accent;
+            clicked => {
+                root.action("for", i);
+            }
+        }
+        FlButton {
+            x: 0px;
+            y: 38px;
+            width: root.width;
+            height: 32px;
+            text: root.d.s[7];
+            on: root.picked == 4;
+            accent: root.accent;
+            clicked => {
+                root.action("forever", 0);
+            }
+        }
+    }
+
+    // Until a time: ‹ earlier, the time (lit while it runs), later ›.
+    if root.d.n[4] >= 0: Rectangle {
+        y: root.d.n[4] * 1px;
+        width: root.width;
+        height: 32px;
+        FlButton {
+            x: 0px;
+            y: 0px;
+            width: 32px;
+            height: 32px;
+            text: "‹";
+            font-size: 16px;
+            enabled: root.d.n[9] > 0.5;
+            accent: root.accent;
+            clicked => {
+                root.action("earlier", 0);
+            }
+        }
+        FlButton {
+            x: 38px;
+            y: 0px;
+            width: root.width - 76px;
+            height: 32px;
+            text: root.d.s[8];
+            on: root.d.n[5] > 0.5;
+            accent: root.accent;
+            clicked => {
+                root.action("until", 0);
+            }
+        }
+        FlButton {
+            x: root.width - 32px;
+            y: 0px;
+            width: 32px;
+            height: 32px;
+            text: "›";
+            font-size: 16px;
+            enabled: root.d.n[10] > 0.5;
+            accent: root.accent;
+            clicked => {
+                root.action("later", 0);
+            }
+        }
+    }
+
+    // The screen kept on too, or let turn off as usual.
+    if root.d.n[6] >= 0: Rectangle {
+        y: root.d.n[6] * 1px;
+        width: root.width;
+        height: 32px;
+        Text {
+            x: 0px;
+            y: 0px;
+            width: root.width - 52px;
+            height: 32px;
+            vertical-alignment: center;
+            text: root.d.s[9];
+            font-size: 12px;
+            color: Fl.text;
+            overflow: elide;
+        }
+        FlSwitch {
+            x: root.width - 40px;
+            y: 6px;
+            state: root.d.n[7] > 0.5 ? 1 : 0;
+            accent: root.accent;
+            toggled => {
+                root.action("screen", 0);
+            }
+        }
+    }
+
+    // Windows' power settings, in the footer band (from 2 px above its section: widgets::FOOT_H).
+    if root.d.n[8] >= 0: FlFooter {
+        x: 0px;
+        y: root.d.n[8] * 1px - 2px;
+        width: root.width;
+        height: root.height - self.y;
+        text: root.d.s[2];
+        clicked => {
+            root.action("settings", 0);
+        }
+    }
+}

@@ -1,0 +1,566 @@
+// One dock (one per monitor). All lengths are logical px; Rust (dock.rs) computes the geometry
+// and the magnified tiles every animation frame, this file only draws them.
+// Rust's geometry is in the bar's own axes: "x" along the bar, "y" across it. On a bar at the
+// left or right edge (`vert`) the window is turned: along is the window's y, across its x, and
+// every element here swaps them. What has a face (icons, texts, widgets) is drawn upright.
+// On top of the bar: Start, active-app marks and labels, the tray row (at tray-x) and the widget
+// cards (ui/widgets/: WidgetView by kind, at `wpos`). The glass (glass.rs) is one image of the wallpaper behind the
+// whole window; every bubble shows the part behind itself.
+import { TrayRow, TraySlot } from "../tray.slint";
+
+import { Tile, TileView } from "../apps/apps.slint";
+import { Leaving, WData, WPos } from "../widgets/card.slint";
+import { WidgetView } from "../widgets/mod.slint";
+import { ArrangeLayer, ArrState, AItem } from "arrange.slint";
+export { Tile }
+
+// An open folder's capsule (bar/dock.rs `caps`): along the bar from x, w long, s across (the
+// icons' rest size and a little room); its colour, or the bar's own; faded with its apps.
+export struct Cap {
+    x: length,
+    w: length,
+    s: length,
+    tint: color,
+    tinted: bool,
+    a: float,
+}
+
+// A glass bubble at rest (x, w, window coords) plus how far it has grown to hold magnified icons.
+export struct Bubble {
+    x: length,
+    w: length,
+    gl: length,
+    gr: length,
+    gv: length,
+    // Grown into its widget's panel (0..1), which is behind this window: its glass gives way to it.
+    up: float,
+}
+
+export component DockUi inherits Window {
+    default-font-family: "Segoe UI Variable Text"; // Windows 11's own
+    background: transparent;
+    in property <[Tile]> tiles;
+    in property <[Cap]> caps;
+    // The tile a dragged one is held on (dropped: a folder of the two, or into that folder); -1 none.
+    in property <int> merge: -1;
+    in property <[Bubble]> bubbles;
+    // The main bubble at rest (the tile row sits in it).
+    in property <length> bar-x;
+    in property <length> bar-y;
+    in property <length> bar-w;
+    in property <length> bar-h;
+    // Left end of the first bubble and width of them all: the hit area is this plus 40 px each side.
+    in property <length> hit-x;
+    in property <length> hit-w;
+    // Where the content of the split-off bubbles starts (bubble x + padding); Start, the tray and widget cards place their
+    // views here (valid while that bubble exists).
+    in property <length> start-x;
+    in property <length> tray-x;
+    in property <bool> top; // dock on the top (or left) edge: icons grow downwards (rightwards)
+    in property <bool> vert; // dock on the left or right edge: the bar runs down the window
+    // The window's size across the bar.
+    property <length> cross: vert ? root.width : root.height;
+    in property <length> radius: 22px;
+    in property <color> tint: #20263a99; // over what's behind; with glass-image, only until it arrives
+    in property <color> rim: #ffffff38; // the 1px inner edge (glass `edge`)
+    in property <float> glow: 1; // top-lit rim highlight
+    // Glass `neon`: how far a glow of `neon-color` (the accent) reaches around the bubbles (0 off),
+    // and only around: the line on their edge is `rim`'s (Rust: glass.rs `neon`).
+    in property <length> neon: 0px;
+    in property <color> neon-color: #00e5ff;
+    in property <color> fg: #ffffff; // text / marks: dark on a light glass
+    in property <image> glass-image; // blurred wallpaper behind the window (empty: what's really behind shows through)
+    // Pointer over the dock: the hit area covers the whole window so magnified icons take clicks.
+    in property <bool> hover;
+    // The tray row at the right end of the main row (tray.rs / tray.slint).
+    in property <[TraySlot]> tray-slots;
+    in property <length> tray-y;
+    in property <int> tray-hot: -1;
+    in property <int> tray-shape; // 0 soft, 1 square, 2 circle, 3 none
+    // Apps: row text / accent colours, the Start button, the
+    // separator after it, and the tile under the pointer (its name floats above it; -1 = none).
+    in property <color> accent: #4f9dff;
+    in property <string> start-icon: "grid";
+    in property <image> start-image;
+    in property <color> start-color: #ffffffeb;
+    in property <length> sep-x;
+    in property <bool> sep-on;
+    in property <int> hov: -1;
+    // Widgets (widgets/mod.rs): every widget's content (one model shared by all docks, registry order),
+    // where each sits in this dock (same order), the separators between them and the hovered one.
+    in property <[WData]> wdata;
+    in property <[WPos]> wpos;
+    in property <[Leaving]> leaving;
+    in property <float> leaving-o;
+    in property <bool> snap-widgets;
+    in property <[WPos]> wseps;
+    // How far the magnifier pushed what follows the tiles in the main row (WPos.mv 0, the in-row
+    // tray) and the bubbles left / right of the bar (mv -1 / 1). `dx(mv)` picks one.
+    in property <length> row-dx;
+    in property <length> before-dx;
+    in property <length> ldx;
+    in property <length> rdx;
+    in property <int> tray-mv;
+    pure function dx(mv: int) -> length {
+        mv == -2 ? before-dx : mv == 0 ? row-dx : (mv < 0 ? ldx : rdx)
+    }
+    in property <int> whot: -1;
+    // Arranging the bar (bar/dock/arrange.rs, arrange.slint): its state, the bubbles' and the
+    // widgets' outlines and grips.
+    in property <ArrState> arr;
+    in property <[AItem]> arr-bubbles;
+    in property <[AItem]> arr-widgets;
+    in property <length> icon-size: 48px;
+    // The size widgets draw at (widgets::scale): from the icons, not from a thicker bar (`barSize`).
+    in property <length> wicon: 34px;
+    // The tile the label names: the last hovered one, kept while the label fades out (or while
+    // the pointer crosses between two tiles), so it never falls back to another tile's name.
+    in property <int> lab: 0;
+    in property <bool> magnify: true; // off: the hovered tile gets a soft backdrop instead
+    // Settings hoverLabel / hoverStyle / indicator ("button": the Windows 7 look, aero.slint).
+    in property <bool> hover-label: true;
+    // Folders show their name too (not when resting on one opens it as a panel, named at its top).
+    in property <bool> folder-label: true;
+    in property <bool> hover-button;
+    in property <bool> ind-button;
+    in property <bool> start-open;
+    in property <bool> ind-line; // "line": Windows 10's flat button with a line under it
+    in property <bool> ind-flat; // "flat": Windows 8.1's flat tinted box around each open app
+    // Too many apps for the bar (dock.rs `view`): they show in this stretch of it and scroll there
+    // (0 wide: they all fit), Start outside it; the arrows after it (▲ back, ▼ on), dimmed at
+    // either end, the one under the pointer (`arrow-hot` -1 / 1) lit.
+    in property <length> view-x;
+    in property <length> view-w;
+    in property <length> arrows-w;
+    in property <bool> can-back;
+    in property <bool> can-on;
+    in property <int> arrow-hot;
+    // How far the icons stand inside the bar, and a tile's whole slot (its button's width).
+    in property <length> vpad: 12px;
+    in property <length> slot-w;
+    // Attached bar: the "show desktop" strip at its right end (0: none) and the pointer on it.
+    in property <length> sd-w;
+    in property <length> sd-x;
+    in property <int> sd-mv; // like tray-mv: what pushes it (the magnifier)
+    in property <bool> sd-flush; // attached bar: at the screen's edge
+    in property <bool> sd-hot;
+
+    // Shell mode: the whole reserved strip, edge to edge, is the dock's (alpha 1), so a click
+    // on its empty parts doesn't reach the desktop behind. 0 high with --dev-overlay.
+    in property <length> strip-y;
+    in property <length> strip-h: 0px;
+    Rectangle {
+        x: vert ? strip-y : 0px;
+        y: vert ? 0px : strip-y;
+        width: vert ? strip-h : root.width;
+        height: vert ? root.height : strip-h;
+        background: #00000001;
+    }
+    // Alpha-1 hit area: layered windows are click-through where alpha is 0.
+    // Without the magnifier nothing rises out of the bar: the hover ends at its edge (input.rs
+    // `off_bar`) and the label above stays outside; with it, 10 px of approach.
+    property <length> hit-c: top ? 0 : (hover && magnify ? 0 : bar-y - (magnify ? 10px : 0px));
+    property <length> hit-d: top ? (hover && magnify ? cross : bar-y + bar-h + (magnify ? 10px : 0px)) : cross - hit-c;
+    Rectangle {
+        x: vert ? hit-c : hit-x - 40px;
+        y: vert ? hit-x - 40px : hit-c;
+        width: vert ? hit-d : hit-w + 80px;
+        height: vert ? hit-w + 80px : hit-d;
+        background: #00000001;
+    }
+    // Neon: each bubble's glow, drawn under it (its opaque glass covers the inside). The window
+    // has room around the bar for it: the label strip above, the floating gap below.
+    for b in bubbles: Rectangle {
+        visible: neon > 0px;
+        opacity: 1 - b.up;
+        x: vert ? (top ? bar-y : bar-y - b.gv) : b.x - b.gl;
+        y: vert ? b.x - b.gl : (top ? bar-y : bar-y - b.gv);
+        width: vert ? bar-h + b.gv : b.w + b.gl + b.gr;
+        height: vert ? b.w + b.gl + b.gr : bar-h + b.gv;
+        border-radius: radius;
+        // What casts it is a ring along the edge, so a see-through glass isn't lit all over. A
+        // solid colour casts as much as it shows, a gradient all of it: this one shows nothing.
+        border-width: 0.7 * neon; // not self.drop-shadow-blur: that reads 0
+        border-color: @linear-gradient(90deg, #00000001 0%, #00000002 100%);
+        drop-shadow-blur: neon;
+        drop-shadow-color: neon-color;
+    }
+    // Glass bubbles.
+    for b in bubbles: Rectangle {
+        x: vert ? (top ? bar-y : bar-y - b.gv) : b.x - b.gl;
+        y: vert ? b.x - b.gl : (top ? bar-y : bar-y - b.gv);
+        width: vert ? bar-h + b.gv : b.w + b.gl + b.gr;
+        height: vert ? b.w + b.gl + b.gr : bar-h + b.gv;
+        border-radius: radius;
+        opacity: 1 - b.up;
+        clip: true;
+        background: tint;
+        // Attached bar: only the edge facing the screen (a line drawn below, over the glass).
+        border-width: sd-flush ? 0 : 1px;
+        border-color: rim;
+        // The part of the window-sized glass behind this bubble, 1:1 with the pixels: a growing
+        // bubble only reveals more. Sized to the bubble (not the window) so a frame's dirty region
+        // is the bubble, not the window's whole width.
+        Image {
+            // (Its own size counts its pixels as logical ones: smaller or bigger off 100 %.)
+            width: 100%;
+            height: 100%;
+            source: glass-image;
+            source-clip-x: round(parent.x / 1phx);
+            source-clip-y: round(parent.y / 1phx);
+            source-clip-width: round(parent.width / 1phx);
+            source-clip-height: round(parent.height / 1phx);
+            image-fit: fill;
+        }
+        // Lit from the top; a vertical bar from its side away from the screen's edge (a horizontal
+        // one at the bottom is lit from that side too).
+        if !vert: Rectangle {
+            height: 45%;
+            y: 0;
+            background: @linear-gradient(180deg, #ffffff.with-alpha(min(0.3, 0.12 * glow)) 0%, #ffffff00 100%);
+        }
+        if !vert: Rectangle {
+            height: 16px;
+            y: 0;
+            background: @linear-gradient(180deg, #ffffff.with-alpha(min(0.5, 0.3 * glow)) 0%, #ffffff00 100%);
+        }
+        if !vert: Rectangle {
+            height: 25%;
+            y: parent.height - self.height;
+            background: @linear-gradient(180deg, #ffffff00 0%, #ffffff.with-alpha(min(0.2, 0.06 * glow)) 100%);
+        }
+        if vert && top: Rectangle {
+            width: 45%;
+            x: parent.width - self.width;
+            background: @linear-gradient(270deg, #ffffff.with-alpha(min(0.3, 0.12 * glow)) 0%, #ffffff00 100%);
+        }
+        if vert && top: Rectangle {
+            width: 16px;
+            x: parent.width - self.width;
+            background: @linear-gradient(270deg, #ffffff.with-alpha(min(0.5, 0.3 * glow)) 0%, #ffffff00 100%);
+        }
+        if vert && top: Rectangle {
+            width: 25%;
+            x: 0;
+            background: @linear-gradient(270deg, #ffffff00 0%, #ffffff.with-alpha(min(0.2, 0.06 * glow)) 100%);
+        }
+        if vert && !top: Rectangle {
+            width: 45%;
+            x: 0;
+            background: @linear-gradient(90deg, #ffffff.with-alpha(min(0.3, 0.12 * glow)) 0%, #ffffff00 100%);
+        }
+        if vert && !top: Rectangle {
+            width: 16px;
+            x: 0;
+            background: @linear-gradient(90deg, #ffffff.with-alpha(min(0.5, 0.3 * glow)) 0%, #ffffff00 100%);
+        }
+        if vert && !top: Rectangle {
+            width: 25%;
+            x: parent.width - self.width;
+            background: @linear-gradient(90deg, #ffffff00 0%, #ffffff.with-alpha(min(0.2, 0.06 * glow)) 100%);
+        }
+        if sd-flush && !vert: Rectangle {
+            y: top ? parent.height - 1px : 0;
+            height: 1px;
+            background: rim;
+        }
+        if sd-flush && vert: Rectangle {
+            x: top ? parent.width - 1px : 0;
+            width: 1px;
+            background: rim;
+        }
+    }
+    // Separator after Start, the tiles (apps.slint) and the hovered tile's name.
+    if sep-on: Rectangle {
+        property <length> len: wicon / 2;
+        x: vert ? bar-y + (bar-h - len) / 2 : sep-x;
+        y: vert ? sep-x : bar-y + (bar-h - len) / 2;
+        width: vert ? len : 1px;
+        height: vert ? 1px : len;
+        background: fg.with-alpha(0.22);
+    }
+    // Without the magnifier, the hovered tile sits on a soft backdrop that glides between tiles.
+    if !magnify && !hover-button && !ind-line && !ind-flat: Rectangle {
+        property <Tile> h: tiles[hov >= 0 ? hov : lab];
+        property <length> m: min(5px, vpad - 1px); // a thin bar's edge
+        property <length> c: (top ? bar-y + vpad : bar-y + bar-h - vpad - h.size) - m;
+        x: vert ? c : h.x - m;
+        y: vert ? h.x - m : c;
+        width: h.size + 2 * m;
+        height: h.size + 2 * m;
+        border-radius: 10px;
+        background: fg.with-alpha(0.14);
+        opacity: hov >= 0 ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: 120ms; }
+        animate x, y { duration: 140ms; easing: ease-out; }
+    }
+    // Start (row 0), then the apps: in their stretch, clipped, when they scroll.
+    if tiles.length > 0: TileView {
+        t: tiles[0];
+        hot: hov == 0;
+        vpad: vpad;
+        slot-w: slot-w;
+        ind-button: ind-button;
+        ind-line: ind-line;
+        ind-flat: ind-flat;
+        start-open: start-open;
+        hover-button: hover-button && !magnify;
+        top: top;
+        vert: vert;
+        bar-y: bar-y;
+        bar-h: bar-h;
+        fg: fg;
+        accent: accent;
+        start-icon: start-icon;
+        start-image: start-image;
+        start-color: start-color;
+    }
+    apps := Rectangle {
+        x: vert || view-w <= 0 ? 0px : view-x;
+        y: vert && view-w > 0 ? view-x : 0px;
+        width: vert || view-w <= 0 ? root.width : view-w;
+        height: vert && view-w > 0 ? view-w : root.height;
+        clip: view-w > 0;
+        // Open folders' capsules, behind their apps.
+        for c in caps: Rectangle {
+            property <length> across: top ? bar-y + vpad - 4px : bar-y + bar-h - vpad - c.s + 4px;
+            x: vert ? across : c.x - apps.x;
+            y: vert ? c.x - apps.y : across;
+            width: vert ? c.s : c.w;
+            height: vert ? c.w : c.s;
+            border-radius: min(14px, c.s * 0.34);
+            background: c.tinted ? c.tint.with-alpha(0.22) : fg.with-alpha(0.08);
+            border-width: 1px;
+            border-color: c.tinted ? c.tint.with-alpha(0.45) : fg.with-alpha(0.16);
+            opacity: c.a;
+        }
+        for t[i] in tiles: TileView {
+            visible: i > 0;
+            ox: vert ? apps.y : apps.x;
+            t: t;
+            hot: i == hov;
+            merge: i == merge;
+            vpad: vpad;
+            slot-w: slot-w;
+            ind-button: ind-button;
+            ind-line: ind-line;
+            ind-flat: ind-flat;
+            start-open: start-open;
+            hover-button: hover-button && !magnify;
+            top: top;
+            vert: vert;
+            bar-y: bar-y;
+            bar-h: bar-h;
+            fg: fg;
+            accent: accent;
+            start-icon: start-icon;
+            start-image: start-image;
+            start-color: start-color;
+        }
+    }
+    // Down a vertical bar the two arrows sit side by side across it (back on the left).
+    if view-w > 0: Rectangle {
+        x: vert ? bar-y : view-x + view-w;
+        y: vert ? view-x + view-w : bar-y;
+        width: vert ? bar-h : arrows-w;
+        height: vert ? arrows-w : bar-h;
+        Rectangle {
+            x: vert ? 3px : 0px;
+            y: vert ? 0px : 3px;
+            width: vert ? parent.width / 2 - 4px : parent.width;
+            height: vert ? parent.height : parent.height / 2 - 4px;
+            border-radius: 3px;
+            background: arrow-hot == -1 && can-back ? fg.with-alpha(0.16) : transparent;
+            animate background { duration: 100ms; }
+            Path {
+                width: 10px;
+                height: 6px;
+                viewbox-width: 10;
+                viewbox-height: 6;
+                commands: "M1 5 L5 1 L9 5";
+                stroke: fg.with-alpha(can-back ? 0.85 : 0.3);
+                stroke-width: 1.5px;
+            }
+        }
+        Rectangle {
+            x: vert ? parent.width / 2 + 1px : 0px;
+            y: vert ? 0px : parent.height / 2 + 1px;
+            width: vert ? parent.width / 2 - 4px : parent.width;
+            height: vert ? parent.height : parent.height / 2 - 4px;
+            border-radius: 3px;
+            background: arrow-hot == 1 && can-on ? fg.with-alpha(0.16) : transparent;
+            animate background { duration: 100ms; }
+            Path {
+                width: 10px;
+                height: 6px;
+                viewbox-width: 10;
+                viewbox-height: 6;
+                commands: "M1 1 L5 5 L9 1";
+                stroke: fg.with-alpha(can-on ? 0.85 : 0.3);
+                stroke-width: 1.5px;
+            }
+        }
+    }
+    Rectangle {
+        property <Tile> h: tiles[lab];
+        // Beside the icon on a vertical bar (dock.rs `LABEL_ROOM_V`).
+        width: min(label-text.preferred-width + 18px, vert ? 200px : 320px);
+        height: 24px;
+        property <length> c: top ? bar-y + vpad + h.size + 8px : bar-y + bar-h - vpad - h.size - 8px - (vert ? self.width : self.height);
+        x: vert ? c : clamp(h.x + h.size / 2 - self.width / 2, 4px, root.width - self.width - 4px);
+        y: vert ? clamp(h.x + h.size / 2 - self.height / 2, 4px, root.height - self.height - 4px) : c;
+        opacity: hov >= 0 && hover-label && (folder-label || h.fold == 0) ? 1 : 0;
+        // Hidden = not visited: its text isn't re-measured on every frame of the magnifier.
+        visible: self.opacity > 0;
+        animate opacity {
+            duration: 100ms;
+            delay: hov >= 0 ? 140ms : 0ms;
+        }
+        background: #161820e0;
+        border-radius: 7px;
+        border-width: 1px;
+        border-color: #ffffff1f;
+        label-text := Text {
+            x: 9px;
+            y: (parent.height - self.height) / 2;
+            width: parent.width - 18px;
+            text: h.name;
+            color: #ffffff;
+            font-size: 12px;
+            font-weight: 500;
+            overflow: elide;
+        }
+    }
+    // Tray row.
+    TrayRow {
+        visible: tray-slots.length > 0;
+        // Down a vertical bar: a column of icons, the bar's width.
+        x: vert ? bar-y : tray-x + root.dx(tray-mv);
+        y: vert ? tray-x + root.dx(tray-mv) : tray-y;
+        vert: vert;
+        cross: bar-h;
+        slots: tray-slots;
+        hot: tray-hot;
+        shape: tray-shape;
+        bar-y: bar-y - tray-y;
+        bar-h: bar-h;
+        top: top;
+        fg: fg;
+        button: hover-button;
+    }
+    // Show desktop (Windows 7): one glassy rectangle at the bar's end, lit while pointed at.
+    // Floating bar: a slim pill inside its end. Attached: Windows 10's flat strip with a line on its
+    // left, or (button tiles) Windows 7's glassy rectangle.
+    if sd-w > 0 && !sd-flush: Rectangle {
+        x: vert ? bar-y + bar-h * 0.22 : sd-x + root.dx(sd-mv) + (sd-w - self.width) / 2;
+        y: vert ? sd-x + root.dx(sd-mv) + (sd-w - self.height) / 2 : bar-y + bar-h * 0.22;
+        width: vert ? bar-h * 0.56 : 6px;
+        height: vert ? 6px : bar-h * 0.56;
+        border-radius: 3px;
+        background: fg.with-alpha(sd-hot ? 0.42 : 0.2);
+        animate background { duration: 150ms; }
+    }
+    if sd-w > 0 && sd-flush && ind-line: Rectangle {
+        x: vert ? bar-y : sd-x + root.dx(sd-mv);
+        y: vert ? sd-x + root.dx(sd-mv) : bar-y;
+        width: vert ? bar-h : sd-w;
+        height: vert ? sd-w : bar-h;
+        background: sd-hot ? fg.with-alpha(0.2) : transparent;
+        animate background { duration: 150ms; }
+        Rectangle {
+            x: 0px; // its left edge (without x it'd be centred); its top on a vertical bar
+            y: 0px;
+            width: vert ? parent.width : 1px;
+            height: vert ? 1px : parent.height;
+            background: fg.with-alpha(0.4);
+        }
+    }
+    // Windows 8.1's is invisible: only its click zone (Rust) at the bar's end, nothing drawn.
+    if sd-w > 0 && sd-flush && !ind-line && !ind-flat: Rectangle {
+        x: vert ? bar-y : sd-x + root.dx(sd-mv);
+        y: vert ? sd-x + root.dx(sd-mv) : bar-y;
+        width: vert ? bar-h : sd-w;
+        height: vert ? sd-w : bar-h;
+        border-width: 1px;
+        border-color: #00000080;
+        background: sd-hot ? #ffffff40 : #ffffff14;
+        animate background { duration: 150ms; }
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            border-width: 1px;
+            border-color: sd-hot ? #ffffff80 : #ffffff40;
+        }
+    }
+    // Widget cards and the separators between them (inside the bar, the tray row or their bubbles).
+    // Rust already positions the glass each frame. Only interpolate a deliberate reorder.
+    // An empty slot has no previous x to animate from when its data arrives.
+    for sx in wseps: Rectangle {
+        x: vert ? bar-y + bar-h / 4 : sx.x + root.dx(sx.mv);
+        y: vert ? sx.x + root.dx(sx.mv) : bar-y + bar-h / 4;
+        width: vert ? bar-h / 2 : 1px;
+        height: vert ? 1px : bar-h / 2;
+        background: fg.with-alpha(0.22 * (1 - sx.up));
+    }
+    for l in leaving: WidgetView {
+        property <length> cw: l.d.kind == "stack" ? bar-h - 8px : l.d.w;
+        x: vert ? bar-y + (bar-h - cw) / 2 : l.at.x + root.dx(l.at.mv);
+        y: vert ? l.at.x + root.dx(l.at.mv) : bar-y;
+        width: vert ? cw : l.at.w;
+        height: vert ? l.at.w : bar-h;
+        d: l.d;
+        fg: fg;
+        accent: accent;
+        icon: wicon;
+        top: top;
+        hot: false;
+        button: hover-button;
+        opacity: leaving-o;
+    }
+    for d[i] in wdata: WidgetView {
+        property <length> ax: wpos[i].x;
+        animate ax { duration: arr.ghost-on && arr.anim && !root.snap-widgets ? 220ms : 0ms; easing: ease-out; }
+        // Down a vertical bar `wpos[i].w` is its length down the bar: a column of cells (widgets/
+        // stack.rs) 4 px in from the bar's sides (widgets::COL_PAD), or a card that keeps its own
+        // view (media's cover) as wide as it says, centred across the bar.
+        property <length> cw: d.kind == "stack" ? bar-h - 8px : d.w;
+        x: vert ? bar-y + (bar-h - cw) / 2 : ax + root.dx(wpos[i].mv);
+        y: vert ? ax + root.dx(wpos[i].mv) : bar-y;
+        width: vert ? cw : wpos[i].w;
+        height: vert ? wpos[i].w : bar-h;
+        visible: wpos[i].w > 0 && wpos[i].up < 1;
+        d: d;
+        fg: fg;
+        accent: accent;
+        icon: wicon; // widgets::scale
+        top: top;
+        hot: i == whot;
+        button: hover-button;
+        // The one being dragged stays dimmed where it is (or will land).
+        opacity: (arr.on && i == arr.held ? 0.35 : 1) * (1 - wpos[i].up);
+    }
+    // A piece of the bar being dragged: on top of everything.
+    ArrangeLayer {
+        width: root.width;
+        height: root.height;
+        st: arr;
+        bubbles: arr-bubbles;
+        widgets: arr-widgets;
+        snap-widgets: root.snap-widgets;
+        wdata: wdata;
+        tiles: tiles;
+        bar-y: bar-y;
+        bar-h: bar-h;
+        vpad: vpad;
+        wicon: wicon;
+        vert: vert;
+        top: top;
+        radius: radius;
+        fg: fg;
+        accent: accent;
+        button: hover-button;
+    }
+}

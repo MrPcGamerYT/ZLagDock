@@ -1,0 +1,81 @@
+// Z LAG Dock's charms bar (popups/charms.rs): Windows 8.1's side bar. A flat dark strip against the
+// monitor's right edge, its whole height, 86 px wide (at 100 %), with the charms (an icon over its
+// name) centred vertically, 100 px apart. The window is exactly the bar: it comes in by sliding
+// from beyond the edge (the window's own bounds clip it). Rust fills `items`, flips `shown` and
+// hears `pick`; the hit tests and hovers are Slint's (the pointer is forwarded).
+//
+// Measures: width 86, background #111111, icons about 40 px, 100 px between charms (research
+// flyouts 1.2, 8.1 captures). Assumed, not found for 8.1: the hover and pressed fills (the app
+// bar's dark-theme #21FFFFFF for hover, brighter for pressed) and the 12 px name.
+
+// One charm: its id (popups/charms.rs `CHARMS`), name, and icon as a path in a 24 x 24 box.
+export struct CharmItem {
+    id: string,
+    label: string,
+    d: string,
+}
+
+component CharmButton inherits Rectangle {
+    in property <string> label;
+    in property <string> d;
+    callback clicked;
+    height: 100px;
+    background: ta.pressed ? #ffffff4d : (ta.has-hover ? #ffffff21 : transparent);
+    animate background { duration: 83ms; }
+    Path {
+        x: (parent.width - 40px) / 2;
+        y: 18px;
+        width: 40px;
+        height: 40px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.d;
+        stroke: #ffffff;
+        stroke-width: 2px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    Text {
+        x: 0px;
+        y: 66px;
+        width: parent.width;
+        text: root.label;
+        color: ta.has-hover ? #ffffff : #a0a0a0;
+        animate color { duration: 83ms; }
+        font-size: 12px;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component CharmsUi inherits Window {
+    background: transparent;
+    default-font-family: "Segoe UI";
+    in property <[CharmItem]> items;
+    in property <bool> shown; // false on the first frame, then true: slides in; false again: slides out
+
+    callback pick(string); // a charm's id
+
+    // The bar's offset from the edge: in 367 ms and out in 167 ms (WinJS' showEdgeUI and fadeOut,
+    // the closest published values; the shell's own aren't documented).
+    property <length> away: shown ? 0px : root.width;
+    animate away { duration: shown ? 250ms : 167ms; easing: cubic-bezier(0.1, 0.9, 0.2, 1); }
+
+    Rectangle {
+        x: away;
+        width: root.width;
+        height: root.height;
+        background: #111111;
+        for it[i] in items: CharmButton {
+            x: 0px;
+            y: (root.height - items.length * 100px) / 2 + i * 100px;
+            width: parent.width;
+            label: it.label;
+            d: it.d;
+            clicked => { root.pick(it.id); }
+        }
+    }
+}

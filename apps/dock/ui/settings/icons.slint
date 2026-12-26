@@ -1,0 +1,718 @@
+// App icons: each app's own name and icon on the bar
+// (settings `appLooks`, drawn by core's shell/applook.rs as the dock draws them). The global look
+// every app without one of its own takes; the apps changed, as the bar shows them (a click edits
+// one, a right click opens its menu: edit, copy or paste its format, reset); then one more to
+// change, picked from the bar, the apps open now, every app Start lists or any program file. Each
+// opens its editor as a view of the page (Nav.view `app:<key>`); an app's menu on the bar opens it
+// too ("Customize icon and name…": `--settings icons <app>`). A copied format is painted onto
+// other icons with a click each, as Office's format painter, until "Done" or Escape.
+// Rust: settings_app/icons.rs (and catalog.rs: the lists, the icons, the looks' logic).
+import { KitFocus, Kit, KitPop, KitFind, KitGroup, KitRow, KitGlyph, KitFold, KitSwitch, KitSlider, KitTextField, KitButton, KitVariant, KitCards, KitIn, KitPreview } from "../kit/kit.slint";
+import { Nav } from "nav.slint";
+import { PickRow, Marks, AppIcon, Tick, AppPicker, Stage, ColorMode, IconRow } from "applook.slint";
+
+// An app changed, as the bar shows it: its name (the user's own, the app's under it), its icon
+// drawn with its look; `painted`: just given the copied format; `source`: the one copied from.
+export struct LookTile {
+    key: string,
+    name: string,
+    sub: string,
+    icon: image,
+    has-icon: bool,
+    painted: bool,
+    source: bool,
+}
+
+// The editor's app (`all`: the global look) and its look as the bar draws it. Colours: `*`
+// the mode (0 off, 1 the accent, 2 its own) and `*-color` its own.
+export struct LookView {
+    key: string,
+    all: bool,
+    // The app's own name (the name field's placeholder), and what the stage shows over the icon.
+    name: string,
+    label: string,
+    icons: [image],
+    note: string,
+    own-name: string,
+    image: bool,
+    scale: float,
+    tint: int,
+    tint-color: color,
+    tint-strength: float,
+    tint-colors-only: bool,
+    plate: int,
+    plate-color: color,
+    outline: int,
+    outline-color: color,
+    outline-width: float,
+    glow: int,
+    glow-color: color,
+    glow-size: float,
+    shadow: bool,
+    // It has a look of its own (its foot's buttons); a format to paste; it can give its own to all.
+    has-own: bool,
+    can-paste: bool,
+    can-global: bool,
+}
+
+export global IconOpts {
+    // The global look drawn on a few of the bar's apps; it changes anything; it's stored (its
+    // menu); just painted.
+    in property <[image]> global-icons;
+    in property <bool> global-on;
+    in property <bool> global-own;
+    in property <bool> global-painted;
+    in property <[LookTile]> tiles;
+    // Painting a copied format: from which app (its name, its icon).
+    in property <bool> painting;
+    in property <string> from;
+    in property <string> from-name;
+    in property <image> from-icon;
+    // The list to add from (applook.slint's AppPicker).
+    in property <int> source;
+    in property <[PickRow]> rows;
+    in property <bool> loading;
+    in property <int> more;
+    in property <LookView> view;
+
+    // The app a view is the editor of ("": none).
+    pure callback app-of(string) -> string;
+    // The page shows: its lists are read.
+    callback opened();
+    // A tile or the global row: its editor, or, while painting, the format given or taken back.
+    callback click(string);
+    // A row of the list: the same.
+    callback add(PickRow);
+    // A menu's entry on app `key`: "edit" | "copy" | "paste" | "reset".
+    callback act(string, string);
+    callback stop();
+    callback pick-source(int);
+    callback search(string);
+    callback from-file();
+
+    // The editor's changes, by the look's field (settings' names): a text, a number (`done`: the
+    // slider let go), a switch, a colour's mode and its colour.
+    callback text(string, string);
+    callback number(string, float, bool);
+    callback toggle(string, bool);
+    callback color-mode(string, int);
+    callback color(string, color);
+    callback pick-image();
+    callback own-image();
+    callback to-global();
+}
+
+// A changed app in the grid: its icon, its name, the app's under it;
+// "Copy format" in its corner under the pointer. While painting: an accent rim inviting a click,
+// the source lit and labelled.
+component LookCell inherits Rectangle {
+    in property <LookTile> it;
+    callback menu(length, length);
+    property <bool> paint: IconOpts.painting && !root.it.source;
+    border-radius: 10px;
+    background: root.it.source ? Kit.accent.with-alpha(0.12) : ta.has-hover || copy.has-hover ? #ffffff0f : transparent;
+    border-width: root.it.source ? 2px : root.paint ? 1px : 0px;
+    border-color: root.it.source ? Kit.accent : Kit.accent.with-alpha(0.45);
+    animate background { duration: Kit.ms(120ms); easing: ease-out; }
+    ta := TouchArea {
+        clicked => {
+            IconOpts.click(root.it.key);
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    KitFocus {
+        radius: 10px;
+        press => {
+            IconOpts.click(root.it.key);
+        }
+    }
+    VerticalLayout {
+        padding-top: 12px;
+        padding-bottom: 10px;
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 6px;
+        alignment: start;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                AppIcon {
+                    width: parent.width;
+                    height: parent.height;
+                    icon: root.it.icon;
+                    has-icon: root.it.has-icon;
+                    px: 64; // drawn styled (catalog.rs `PX`)
+                }
+                if root.it.painted: Tick {
+                    x: parent.width - 12px;
+                    y: -4px;
+                }
+            }
+        }
+        Text {
+            horizontal-alignment: center;
+            text: root.it.name;
+            font-size: Kit.control;
+            color: Kit.text;
+            overflow: elide;
+        }
+        if root.it.sub != "": Text {
+            horizontal-alignment: center;
+            text: root.it.sub;
+            font-size: 11px;
+            color: Kit.text2;
+            overflow: elide;
+        }
+    }
+    if root.it.source: Rectangle {
+        x: 6px;
+        y: 6px;
+        width: badge.preferred-width + 12px;
+        height: badge.preferred-height + 2px;
+        border-radius: 6px;
+        background: Kit.accent;
+        badge := Text {
+            text: Kit.t("Source", "Origen");
+            font-size: 10px;
+            font-weight: 600;
+            color: Kit.on-accent;
+        }
+    }
+    // "Copy format", in the corner while the tile is pointed at.
+    Rectangle {
+        x: parent.width - 6px - 26px;
+        y: 6px;
+        width: 26px;
+        height: 26px;
+        border-radius: 7px;
+        background: copy.has-hover ? #ffffff26 : #00000059;
+        opacity: !IconOpts.painting && (ta.has-hover || copy.has-hover) ? 1 : 0;
+        animate opacity, background { duration: Kit.ms(120ms); easing: ease-out; }
+        copy := TouchArea {
+            enabled: !IconOpts.painting;
+            clicked => {
+                IconOpts.act(root.it.key, "copy");
+            }
+        }
+        Path {
+            width: 14px;
+            height: 14px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: Marks.copy;
+            stroke: Kit.text;
+            stroke-width: 1.8px * 14 / 24;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+    }
+}
+
+// The list: the painter's bar while painting, the global look, the apps changed, then one to add.
+component IconList inherits VerticalLayout {
+    spacing: 18px;
+    // An app's menu (a right click): its entries, floating at the pointer as a select's list.
+    property <int> ticket: -1;
+    property <string> menu-key;
+    property <[string]> menu-acts;
+    function menu(k: string, x: length, y: length) {
+        self.menu-key = k;
+        // "Paste format" while a format other than its own is copied.
+        if IconOpts.painting && IconOpts.from != k {
+            self.menu-acts = ["edit", "copy", "paste", "reset"];
+            self.ticket = KitPop.open-list(x, y, 200px, 0px, [Kit.t("Edit", "Editar"), Kit.t("Copy format", "Copiar formato"), Kit.t("Paste format", "Pegar formato"), Kit.t("Reset", "Restablecer")], -1);
+        } else {
+            self.menu-acts = ["edit", "copy", "reset"];
+            self.ticket = KitPop.open-list(x, y, 200px, 0px, [Kit.t("Edit", "Editar"), Kit.t("Copy format", "Copiar formato"), Kit.t("Reset", "Restablecer")], -1);
+        }
+    }
+    property <int> picks: KitPop.picks;
+    changed picks => {
+        if KitPop.picked-ticket == self.ticket && self.ticket >= 0 {
+            IconOpts.act(self.menu-key, self.menu-acts[KitPop.picked-index]);
+        }
+    }
+
+    // Painting: what's given, how, and how to stop (it heads the page, where the list starts).
+    if IconOpts.painting: Rectangle {
+        height: painter.preferred-height;
+        border-radius: 12px;
+        background: Kit.popup;
+        border-width: 1px;
+        border-color: Kit.accent.with-alpha(0.5);
+        drop-shadow-blur: 12px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: #00000059;
+        painter := HorizontalLayout {
+            padding: 12px;
+            padding-left: 16px;
+            spacing: 14px;
+            Rectangle {
+                width: 36px;
+                Image {
+                    // Drawn styled at 64 px (catalog.rs `PX`): bigger with effects, around the icon.
+                    width: 36px * max(1, IconOpts.from-icon.width / 64);
+                    height: self.width;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    source: IconOpts.from-icon;
+                    image-fit: contain;
+                }
+                Rectangle {
+                    x: parent.width - 14px;
+                    y: (parent.height + 36px) / 2 - 14px;
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 9px;
+                    background: Kit.accent;
+                    Path {
+                        width: 12px;
+                        height: 12px;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        commands: Marks.paste;
+                        stroke: Kit.on-accent;
+                        stroke-width: 2.2px * 12 / 24;
+                        stroke-line-cap: round;
+                        stroke-line-join: round;
+                    }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: Kit.t("Giving " + IconOpts.from-name + "'s format", "Dando el formato de " + IconOpts.from-name);
+                    font-size: Kit.body;
+                    font-weight: 600;
+                    color: Kit.text;
+                    overflow: elide;
+                }
+                Text {
+                    text: Kit.t("Click each icon you want to give it to, the list's below too.", "Haz clic en cada icono al que quieras dárselo, también en los de la lista de abajo.");
+                    font-size: Kit.small;
+                    color: Kit.text2;
+                    wrap: word-wrap;
+                }
+            }
+            KitButton {
+                y: (parent.height - self.height) / 2;
+                text: Kit.t("Done", "Listo");
+                variant: KitVariant.accent;
+                clicked => {
+                    IconOpts.stop();
+                }
+            }
+        }
+    }
+
+    // The global look: every app without a look of its own takes it. A click edits it, or while
+    // painting gives it the copied format.
+    KitGroup {
+        Rectangle {
+            // Found by the search: lit, then fading (as a KitRow).
+            property <bool> hit: KitFind.label != "" && KitFind.label == Kit.t("Global look", "Aspecto global");
+            property <float> lit: self.hit ? 1 : 0;
+            animate lit { duration: Kit.ms(self.hit ? 0ms : 800ms); easing: ease-out; }
+            changed hit => {
+                if self.hit {
+                    KitFind.reveal(self.absolute-position.y, self.height);
+                }
+            }
+            height: glob.preferred-height;
+            background: self.lit > 0 ? Kit.accent.with-alpha(0.24 * self.lit) : gta.has-hover ? #ffffff0d : transparent;
+            animate background { duration: Kit.ms(120ms); easing: ease-out; }
+            gta := TouchArea {
+                clicked => {
+                    IconOpts.click("*");
+                }
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.right && IconOpts.global-own {
+                        root.menu("*", self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+            }
+            KitFocus {
+                radius: 11px;
+                press => {
+                    IconOpts.click("*");
+                }
+            }
+            glob := HorizontalLayout {
+                padding: 12px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 14px;
+                if IconOpts.global-icons.length > 0: IconRow {
+                    y: (parent.height - self.height) / 2;
+                    icons: IconOpts.global-icons;
+                    px: IconOpts.global-on ? 64 : 0;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: Kit.t("Global look", "Aspecto global");
+                        font-size: Kit.body;
+                        font-weight: 600;
+                        color: Kit.text;
+                    }
+                    Text {
+                        text: IconOpts.global-on
+                            ? Kit.t("On every app without a look of its own. Pick one below to give it its own.", "En todas las apps sin aspecto propio. Elige una abajo para darle el suyo.")
+                            : Kit.t("Every app you don't give a look of its own takes it.", "Lo toman todas las apps a las que no des un aspecto propio.");
+                        font-size: Kit.small;
+                        color: Kit.text2;
+                        wrap: word-wrap;
+                    }
+                }
+                if IconOpts.global-painted: Tick {
+                    y: (parent.height - 18px) / 2;
+                }
+                Path {
+                    y: (parent.height - 14px) / 2;
+                    width: 14px;
+                    height: 14px;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: IconOpts.painting ? Marks.paste : Marks.chevron;
+                    stroke: Kit.text2;
+                    stroke-width: 2.2px * 14 / 24;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+            }
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("Customized", "Personalizadas");
+        if IconOpts.tiles.length > 0: grid := KitCards {
+            count: IconOpts.tiles.length;
+            min: 96px;
+            gap: 4px;
+            tall: 12px + 44px + 6px + 17px + 6px + 14px + 10px;
+            for t[i] in IconOpts.tiles: LookCell {
+                x: grid.cx(i);
+                y: grid.cy(i);
+                width: grid.cw;
+                height: grid.tall;
+                it: t;
+                menu(x, y) => {
+                    root.menu(t.key, x, y);
+                }
+            }
+        }
+        if IconOpts.tiles.length == 0: HorizontalLayout {
+            padding: 14px;
+            padding-left: 16px;
+            padding-right: 16px;
+            Text {
+                text: Kit.t("None yet. Pick an app below, or \"Customize icon and name…\" in its menu on the bar.", "Ninguna todavía. Elige una app abajo, o «Personalizar icono y nombre…» en su menú de la barra.");
+                font-size: Kit.small;
+                color: Kit.text2;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("Add an app", "Añadir una app");
+        AppPicker {
+            source: IconOpts.source;
+            rows: IconOpts.rows;
+            loading: IconOpts.loading;
+            more: IconOpts.more;
+            trail: IconOpts.painting ? Marks.paste : Marks.chevron;
+            always: IconOpts.painting;
+            source-picked(i) => {
+                IconOpts.pick-source(i);
+            }
+            searched(t) => {
+                IconOpts.search(t);
+            }
+            picked(r) => {
+                IconOpts.add(r);
+            }
+        }
+        KitRow {
+            icon: KitGlyph.file;
+            label: Kit.t("From a file", "Desde un archivo");
+            hint: Kit.t("Any program (.exe) or shortcut (.lnk), even one Start doesn't list.", "Cualquier programa (.exe) o acceso directo (.lnk), aunque Inicio no lo liste.");
+            KitButton {
+                text: Kit.t("Browse…", "Examinar…");
+                clicked => {
+                    IconOpts.from-file();
+                }
+            }
+        }
+    }
+}
+
+// A slider of the look (`field`: its name in settings), written as it moves.
+component LookSlider inherits KitSlider {
+    in property <string> field;
+    moved(v) => {
+        IconOpts.number(root.field, v, false);
+    }
+    released(v) => {
+        IconOpts.number(root.field, v, true);
+    }
+}
+
+// A colour of the look (`field`): off, the accent or its own.
+component LookColor inherits ColorMode {
+    in property <string> field;
+    mode-picked(i) => {
+        IconOpts.color-mode(root.field, i);
+    }
+    edited(c) => {
+        IconOpts.color(root.field, c);
+    }
+}
+
+// One app's name and icon on the bar, or the global look: the tile as the
+// bar shows it (or a few of the bar's apps with the global look), the user's own name and image,
+// the size, then the effects. A look that changes nothing is removed (catalog.rs `put_look`).
+component IconEditor inherits VerticalLayout {
+    property <LookView> v: IconOpts.view;
+    KitPreview {
+        shown: Nav.preview;
+        VerticalLayout {
+            padding-bottom: 18px;
+            Stage {
+                label: root.v.label;
+                note: root.v.note;
+                // Drawn at 128 px (icons.rs `STAGE_PX`): bigger with effects, around the icon.
+                for ic in root.v.icons: Rectangle {
+                    width: 64px;
+                    height: 64px;
+                    Image {
+                        width: 64px * max(1, ic.width / 128);
+                        height: self.width;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        source: ic;
+                        image-fit: contain;
+                    }
+                }
+                if root.v.icons.length == 0: Rectangle {
+                    width: 64px;
+                    height: 64px;
+                }
+            }
+        }
+    }
+    VerticalLayout {
+        spacing: 18px;
+        KitGroup {
+            if !root.v.all: KitRow {
+                icon: KitGlyph.rename;
+                label: Kit.t("Name", "Nombre");
+                hint: Kit.t("Empty: its own.", "Vacío: el suyo.");
+                KitTextField {
+                    min-width: 200px;
+                    value: root.v.own-name;
+                    placeholder: root.v.name;
+                    clearable: true;
+                    edited(t) => {
+                        IconOpts.text("name", t);
+                    }
+                }
+            }
+            if !root.v.all: KitRow {
+                icon: KitGlyph.picture;
+                label: Kit.t("Image", "Imagen");
+                if root.v.image: KitButton {
+                    text: Kit.t("Use the app's", "Usar la de la app");
+                    clicked => {
+                        IconOpts.own-image();
+                    }
+                }
+                KitButton {
+                    text: Kit.t("Choose image…", "Elegir imagen…");
+                    clicked => {
+                        IconOpts.pick-image();
+                    }
+                }
+            }
+            KitRow {
+                icon: KitGlyph.resize;
+                label: Kit.t("Size", "Tamaño");
+                LookSlider {
+                    field: "scale";
+                    value: root.v.scale;
+                    minimum: 0.5;
+                    maximum: 1;
+                    step: 0.05;
+                    factor: 100;
+                    unit: "%";
+                }
+            }
+        }
+        KitGroup {
+            title: Kit.t("Effects", "Efectos");
+            KitRow {
+                icon: KitGlyph.palette;
+                label: Kit.t("One color", "Un solo color");
+                hint: Kit.t("The icon in one color, its shading kept.", "El icono en un color, con sus sombras.");
+                LookColor {
+                    field: "tint";
+                    mode: root.v.tint;
+                    value: root.v.tint-color;
+                }
+            }
+            KitFold {
+                shown: root.v.tint > 0;
+                KitRow {
+                    icon: KitGlyph.sliders;
+                    label: Kit.t("Color strength", "Intensidad del color");
+                    hint: Kit.t("Lower lets the icon's own colors show through.", "Menos deja ver los colores propios del icono.");
+                    LookSlider {
+                        field: "tintStrength";
+                        value: root.v.tint-strength;
+                        minimum: 0.1;
+                        maximum: 1;
+                        step: 0.05;
+                        factor: 100;
+                        unit: "%";
+                    }
+                }
+                KitRow {
+                    icon: KitGlyph.dropper;
+                    label: Kit.t("Only the colored parts", "Solo las partes de color");
+                    hint: Kit.t("The icon's white, black and greys stay as they are.", "El blanco, el negro y los grises del icono se quedan como están.");
+                    KitSwitch {
+                        checked: root.v.tint-colors-only;
+                        toggled(on) => {
+                            IconOpts.toggle("tintColorsOnly", on);
+                        }
+                    }
+                }
+            }
+            KitRow {
+                icon: KitGlyph.layers;
+                label: Kit.t("Background", "Fondo");
+                hint: Kit.t("A rounded square behind the icon.", "Un cuadrado redondeado detrás del icono.");
+                LookColor {
+                    field: "plate";
+                    mode: root.v.plate;
+                    value: root.v.plate-color;
+                }
+            }
+            KitRow {
+                icon: KitGlyph.square;
+                label: Kit.t("Outline", "Contorno");
+                LookColor {
+                    field: "outline";
+                    mode: root.v.outline;
+                    value: root.v.outline-color;
+                }
+            }
+            KitFold {
+                shown: root.v.outline > 0;
+                KitRow {
+                    icon: KitGlyph.ruler;
+                    label: Kit.t("Outline width", "Grosor del contorno");
+                    LookSlider {
+                        field: "outlineWidth";
+                        value: root.v.outline-width;
+                        minimum: 1;
+                        maximum: 8;
+                        step: 0.5;
+                        resolution: 0.5;
+                        unit: " px";
+                    }
+                }
+            }
+            KitRow {
+                icon: KitGlyph.sun;
+                label: Kit.t("Glow", "Resplandor");
+                LookColor {
+                    field: "glow";
+                    mode: root.v.glow;
+                    value: root.v.glow-color;
+                }
+            }
+            KitFold {
+                shown: root.v.glow > 0;
+                KitRow {
+                    icon: KitGlyph.resize;
+                    label: Kit.t("Glow size", "Tamaño del resplandor");
+                    LookSlider {
+                        field: "glowSize";
+                        value: root.v.glow-size;
+                        minimum: 2;
+                        maximum: 16;
+                        unit: " px";
+                    }
+                }
+            }
+            KitRow {
+                icon: KitGlyph.contrast;
+                label: Kit.t("Shadow", "Sombra");
+                KitSwitch {
+                    checked: root.v.shadow;
+                    toggled(on) => {
+                        IconOpts.toggle("shadow", on);
+                    }
+                }
+            }
+        }
+        // On a second line what doesn't fit in one.
+        FlexboxLayout {
+            alignment: end;
+            spacing: 8px;
+            if root.v.can-paste: KitButton {
+                text: Kit.t("Paste format", "Pegar formato");
+                clicked => {
+                    IconOpts.act(root.v.key, "paste");
+                }
+            }
+            // Copied, back to the list to paint it on other icons.
+            if root.v.has-own: KitButton {
+                text: Kit.t("Copy format", "Copiar formato");
+                clicked => {
+                    IconOpts.act(root.v.key, "copy");
+                    Nav.view = "";
+                }
+            }
+            if root.v.has-own && root.v.can-global: KitButton {
+                text: Kit.t("Use for all apps", "Usar para todas");
+                clicked => {
+                    IconOpts.to-global();
+                }
+            }
+            if root.v.has-own: KitButton {
+                text: Kit.t("Reset", "Restablecer");
+                variant: KitVariant.danger;
+                clicked => {
+                    IconOpts.act(root.v.key, "reset");
+                }
+            }
+        }
+    }
+}
+
+export component IconsPage inherits VerticalLayout {
+    init => {
+        IconOpts.opened();
+    }
+    property <bool> editing: IconOpts.app-of(Nav.view) != "";
+    if !root.editing: KitIn {
+        from-x: Nav.back ? -24px : 0px;
+        IconList { }
+    }
+    if root.editing: KitIn {
+        from-x: 24px;
+        IconEditor { }
+    }
+}

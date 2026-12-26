@@ -1,0 +1,647 @@
+// The volume icon's panel, Windows' volume flyout: the output in
+// use (a dropdown with the others, WinUI's ComboBox), the master volume, the mic and the per-app
+// mixer, each one optional, and a footer link to Windows' volume settings. The icon itself, on the
+// bar, is the tray's (sysicon.slint). Rust (widgets/sound.rs) owns the state, the layout (`geo`)
+// and every action; the hit areas live here: its TouchAreas send `action(id, v)` (Widget::pop_action):
+//   "mute" / "mic" / "settings" / "devs" (open / close the dropdown): v = 0;
+//   "dev" / "app-mute": v = index;
+//   "master" / "app-vol:<i>": v = slider value 0..1 (on press and while dragging);
+//   "scroll": v = the pointer's place on the scrollbar's lane, 0..1.
+//   pop:  s = [current device, device names..., app names..., mic label, mixer caption,
+//              outputs caption, footer link]
+//         n = [volume, muted, devices, apps, active device, header y, master y, open list y, mic y,
+//              mixer y (its caption), footer y, rule y, the header is a dropdown (0/1),
+//              mute button (0/1), slider (0/1),
+//              number (0/1), mic muted (0/1), app mute buttons (0/1), app numbers (0/1),
+//              icon cell (physical px), number column w, apps in view, scroll, max scroll,
+//              scrollbar lane w, the open list's rows in view, its scroll,
+//              then per app: volume, muted, has an icon (0/1)]   (a y of -1: none)
+//   The open list floats over the rest (drawn last, nothing moves for it); a click anywhere else
+//   in the panel closes it ("devs") without doing anything there.
+//         img = the apps' icons, one cell each in the apps' order, stacked vertically
+import { WData } from "card.slint";
+import { Fl, FlSlider, FlSwitch, FlListRow, FlRule, FlFooter } from "../fluent.slint";
+import { Panel } from "../panel.slint";
+
+// The speaker of Windows' volume glyph. Its paths span x 4..20, y 5.5..18.5 of a 24 grid: the
+// view is cropped to them (17 of 24) so it fills its box as the other glyphs (the sun, an app's
+// icon) fill theirs, instead of drawing at half their size.
+export component Speaker inherits Rectangle {
+    in property <length> size: 16px;
+    in property <color> c: #ffffff;
+    in property <int> waves: 1;
+    in property <bool> cross;
+    in property <bool> filled;
+    width: size;
+    height: size;
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-x: 3.5;
+        viewbox-y: 3.5;
+        viewbox-width: 17;
+        viewbox-height: 17;
+        stroke: root.c;
+        stroke-width: root.size * 1.8 / 24;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        fill: root.filled ? root.c : transparent;
+        commands: "M4 9.5h3.5L12 5.5v13l-4.5-4H4z";
+    }
+    if root.waves > 0: Path {
+        width: root.size;
+        height: root.size;
+        viewbox-x: 3.5;
+        viewbox-y: 3.5;
+        viewbox-width: 17;
+        viewbox-height: 17;
+        stroke: root.c;
+        stroke-width: root.size * 1.8 / 24;
+        stroke-line-cap: round;
+        commands: "M15.5 9a4.5 4.5 0 0 1 0 6";
+    }
+    if root.waves > 1: Path {
+        width: root.size;
+        height: root.size;
+        viewbox-x: 3.5;
+        viewbox-y: 3.5;
+        viewbox-width: 17;
+        viewbox-height: 17;
+        stroke: root.c;
+        stroke-width: root.size * 1.8 / 24;
+        stroke-line-cap: round;
+        commands: "M18 6.5a8 8 0 0 1 0 11";
+    }
+    if root.cross: Path {
+        width: root.size;
+        height: root.size;
+        viewbox-x: 3.5;
+        viewbox-y: 3.5;
+        viewbox-width: 17;
+        viewbox-height: 17;
+        stroke: root.c;
+        stroke-width: root.size * 1.8 / 24;
+        stroke-line-cap: round;
+        commands: "M15.5 9.5l5 5m0-5l-5 5";
+    }
+}
+
+component Mic inherits Rectangle {
+    in property <length> size: 16px;
+    in property <color> c: #ffffff;
+    in property <bool> slash;
+    width: size;
+    height: size;
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.c;
+        stroke-width: root.size * 1.8 / 24;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M12 3.5a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0v-5a3 3 0 0 1 3-3z M5.5 11.5a6.5 6.5 0 0 0 13 0 M12 18v3";
+    }
+    if root.slash: Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.c;
+        stroke-width: root.size * 1.8 / 24;
+        stroke-line-cap: round;
+        commands: "M4 4l16 16";
+    }
+}
+
+// The popover's slider (display.slint's popover uses it too): Windows 11's (fluent.slint
+// `FlSlider`), 14 px tall, the knob's centre travelling 7 px in from each end (`slider-v` / Rust's
+// slider_value).
+export component PopSlider inherits Rectangle {
+    in property <float> value;
+    in property <bool> muted;
+    in property <bool> hot;
+    in property <color> accent;
+    height: 14px;
+    FlSlider {
+        x: 0;
+        y: 0;
+        width: root.width;
+        value: root.value;
+        muted: root.muted;
+        hot: root.hot;
+        accent: root.accent;
+    }
+}
+
+// A row like Quick settings' volume: a 32 px button (its glyph inside: the speaker, an app's icon),
+// the slider, the number at the right, as far in from the end (8 px) as the glyph is from the start. The slider's hit area is the panel's (outside any `if`/`for`:
+// a re-created TouchArea would drop the drag); this draws it and the button's hover. Made taller,
+// the slider and the number sit `top` down (under an app's name) and the button is centred on the
+// whole of it.
+component VolRow inherits Rectangle {
+    in property <float> value;
+    in property <bool> muted;
+    in property <bool> slider: true;
+    in property <bool> num: true;
+    in property <bool> button-hot; // the pointer is on the button and it reacts
+    in property <bool> slider-hot;
+    in property <length> numw;
+    in property <color> accent;
+    in property <length> top: 0px;
+    height: 32px;
+    Rectangle {
+        x: 0;
+        y: (root.height - 32px) / 2;
+        width: 32px;
+        height: 32px;
+        border-radius: Fl.radius;
+        background: root.button-hot ? Fl.fill-hover : transparent;
+        animate background { duration: 120ms; }
+    }
+    if root.slider: PopSlider {
+        x: 38px;
+        y: root.top + 9px;
+        width: root.width - 38px - (root.num ? root.numw + 16px : 0px);
+        value: root.value;
+        muted: root.muted;
+        hot: root.slider-hot;
+        accent: root.accent;
+    }
+    if root.num: Text {
+        x: root.width - root.numw - 8px;
+        y: root.top;
+        width: root.numw;
+        height: 32px;
+        text: Math.round(root.value * 100);
+        font-size: 12.5px;
+        font-weight: 600;
+        color: Fl.text;
+        opacity: root.muted ? 0.4 : 1;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    @children
+}
+
+export component SoundPop inherits Rectangle {
+    in property <WData> d;
+    in property <color> accent;
+    callback action(string, float);
+    property <float> vol: d.n[0];
+    property <bool> muted: d.n[1] > 0.5;
+    property <int> ndev: d.n[2];
+    property <int> napps: d.n[3];
+    property <int> active: d.n[4];
+    property <length> head-y: d.n[5] * 1px;
+    property <length> master-y: d.n[6] * 1px;
+    property <length> list-y: d.n[7] * 1px;
+    property <length> mic-y: d.n[8] * 1px;
+    property <length> mix-y: d.n[9] * 1px;
+    property <length> foot-y: d.n[10] * 1px;
+    property <bool> has-mute: d.n[13] > 0.5;
+    property <bool> has-slider: d.n[14] > 0.5;
+    property <bool> has-num: d.n[15] > 0.5;
+    property <bool> mic-off: d.n[16] > 0.5;
+    property <bool> app-mute: d.n[17] > 0.5;
+    property <bool> app-num: d.n[18] > 0.5;
+    property <int> ipx: d.n[19];
+    property <length> numw: d.n[20] * 1px;
+    property <int> rows: d.n[21];
+    property <length> scroll: d.n[22] * 1px;
+    property <length> max-scroll: d.n[23] * 1px;
+    property <length> lane: d.n[24] * 1px;
+    property <bool> combo: d.n[12] > 0.5;
+    property <bool> open: d.n[7] >= 0;
+    property <int> list-rows: d.n[25];
+    property <length> dev-scroll: d.n[26] * 1px;
+    property <bool> master: d.n[6] >= 0;
+    property <bool> mix: d.n[9] >= 0 && napps > 0;
+    property <bool> scrolls: max-scroll > 0;
+    // The mixer's viewport and its content's width (the scrollbar's lane apart); an app is 48 px:
+    // its 16 px name over a 32 px row (sound.rs APP_H).
+    property <length> view-y: mix-y + 22px;
+    property <length> view-h: rows * 48px;
+    property <length> app-w: root.width - (scrolls ? lane : 0px);
+    // The slider's x range in a row, and the value for a pointer at `x` in it (the knob's centre
+    // travels 7 px in from each end).
+    property <length> track-x: 38px;
+    pure function track-w(w: length, num: bool) -> length {
+        return w - 38px - (num ? numw + 16px : 0px);
+    }
+    pure function slider-v(x: length, w: length) -> float {
+        return Math.max(0, Math.min(1, (x - 7px) / Math.max(w - 14px, 1px)));
+    }
+    // The app under content point (x, y) of the viewport whose row (below its name) is there; -1: none.
+    pure function app-at(y: length) -> int {
+        let i = Math.floor((y + scroll) / 48px);
+        return i >= 0 && i < napps && y + scroll - i * 48px >= 16px ? i : -1;
+    }
+    property <int> app-drag: -1;
+
+    // The rule between the sections, as wide as the panel.
+    if d.n[11] >= 0: FlRule {
+        x: 0;
+        y: d.n[11] * 1px;
+        width: root.width;
+    }
+
+    // A line naming the output in use (one output, or the dropdown off).
+    if d.n[5] >= 0 && !combo: Text {
+        x: 0;
+        y: head-y;
+        width: root.width;
+        height: 20px;
+        text: d.s[0];
+        font-size: 13px;
+        font-weight: 600;
+        color: Fl.text;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+
+    // The master volume: the speaker (mutes), the slider, the number.
+    if master: VolRow {
+        x: 0;
+        y: master-y;
+        width: root.width;
+        value: vol;
+        muted: root.muted;
+        slider: has-slider;
+        num: has-num;
+        button-hot: has-mute && mute-ta.has-hover;
+        slider-hot: master-ta.has-hover;
+        numw: root.numw;
+        accent: root.accent;
+        Speaker {
+            x: 8px;
+            y: 8px;
+            size: 16px;
+            c: Fl.text;
+            waves: root.muted ? 0 : root.vol > 0.5 ? 2 : 1;
+            cross: root.muted;
+        }
+    }
+    mute-ta := TouchArea {
+        x: 0;
+        y: master-y;
+        width: 32px;
+        height: 32px;
+        enabled: master && has-mute;
+        mouse-cursor: pointer;
+        clicked => {
+            root.action("mute", 0);
+        }
+    }
+    master-ta := TouchArea {
+        x: track-x;
+        y: master-y;
+        width: track-w(root.width, has-num);
+        height: 32px;
+        enabled: master && has-slider;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.action("master", root.slider-v(self.pressed-x, self.width));
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.action("master", root.slider-v(self.mouse-x, self.width));
+            }
+        }
+    }
+
+    // Microphone: a switch row (on = not muted); the whole row takes the click.
+    if d.n[8] >= 0: Rectangle {
+        x: 0;
+        y: mic-y;
+        width: root.width;
+        height: 32px;
+        Mic {
+            x: 9px;
+            y: 9px;
+            size: 14px;
+            c: Fl.text2;
+            slash: mic-off;
+        }
+        Text {
+            x: 38px;
+            y: 0;
+            width: parent.width - 38px - 48px;
+            height: 32px;
+            text: d.s[1 + ndev + napps];
+            font-size: 12px;
+            color: Fl.text;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        mic-ta := TouchArea {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            mouse-cursor: pointer;
+            clicked => {
+                root.action("mic", 0);
+            }
+        }
+        FlSwitch {
+            x: parent.width - 40px;
+            y: 6px;
+            state: mic-off ? 0 : 1;
+            accent: root.accent;
+            toggled => {
+                root.action("mic", 0);
+            }
+        }
+    }
+
+    // The mixer: a caption over the viewport (clipped; Rust scrolls it), the scrollbar in its lane.
+    if mix: Text {
+        x: 0;
+        y: mix-y;
+        width: root.width;
+        height: 20px;
+        text: d.s[2 + ndev + napps];
+        font-size: 12px;
+        font-weight: 600;
+        color: Fl.text;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        x: 0;
+        y: view-y;
+        width: root.width;
+        height: mix ? view-h : 0px;
+        clip: true;
+        for i in (mix ? napps : 0): Rectangle {
+            property <bool> off: d.n[28 + 3 * i] > 0.5;
+            property <bool> has-icon: d.n[29 + 3 * i] > 0.5;
+            x: 0;
+            y: i * 48px - scroll;
+            width: app-w;
+            height: 48px;
+            Text {
+                x: 38px;
+                y: 0;
+                width: parent.width - 38px;
+                height: 16px;
+                text: d.s[1 + ndev + i];
+                font-size: 12px;
+                color: Fl.text2;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            VolRow {
+                x: 0;
+                y: 0;
+                width: app-w;
+                height: 48px;
+                top: 16px;
+                value: d.n[27 + 3 * i];
+                muted: off;
+                num: app-num;
+                button-hot: app-mute && amute-ta.has-hover;
+                slider-hot: root.app-drag == i;
+                numw: root.numw;
+                accent: root.accent;
+                // Its exe's icon (a muted app's dimmed, with a crossed badge); the speaker for the
+                // system sounds and for apps without one.
+                if !has-icon: Speaker {
+                    x: 8px;
+                    y: 16px;
+                    size: 16px;
+                    c: Fl.text2;
+                    waves: off ? 0 : 1;
+                    cross: off;
+                }
+                if has-icon: Image {
+                    x: 8px;
+                    y: 16px;
+                    width: 16px;
+                    height: 16px;
+                    source: d.img;
+                    source-clip-x: 0;
+                    source-clip-y: i * root.ipx;
+                    source-clip-width: root.ipx;
+                    source-clip-height: root.ipx;
+                    opacity: off ? 0.4 : 1;
+                }
+                if has-icon && off: Rectangle {
+                    x: 17px;
+                    y: 24px;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: Fl.knob;
+                    Path {
+                        x: 0;
+                        y: 0;
+                        width: 10px;
+                        height: 10px;
+                        viewbox-width: 10;
+                        viewbox-height: 10;
+                        stroke: #ffffff;
+                        stroke-width: 1.3px;
+                        stroke-line-cap: round;
+                        commands: "M3.5 3.5l3 3m0-3l-3 3";
+                    }
+                }
+                amute-ta := TouchArea {
+                    x: 0;
+                    y: 8px;
+                    width: 32px;
+                    height: 32px;
+                    enabled: app-mute;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.action("app-mute", i);
+                    }
+                }
+            }
+        }
+        // The apps' sliders: one hit area over the viewport's slider column (outside the `for`, see
+        // the master's); a press on an app's row picks it, the drag follows it.
+        TouchArea {
+            x: track-x;
+            y: 0;
+            width: track-w(app-w, app-num);
+            height: parent.height;
+            enabled: mix;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.app-drag = root.app-at(self.pressed-y);
+                    if (root.app-drag >= 0) {
+                        root.action("app-vol:" + root.app-drag, root.slider-v(self.pressed-x, self.width));
+                    }
+                }
+                if (e.kind == PointerEventKind.up) {
+                    root.app-drag = -1;
+                }
+            }
+            moved => {
+                if (self.pressed && root.app-drag >= 0) {
+                    root.action("app-vol:" + root.app-drag, root.slider-v(self.mouse-x, self.width));
+                }
+            }
+        }
+    }
+    // The scrollbar: a thin thumb in its own lane at the right (never over the numbers); pressing
+    // or dragging on the lane scrolls there.
+    property <length> thumb-h: Math.max(24px, view-h * view-h / Math.max(view-h + max-scroll, 1px));
+    if mix && scrolls: Rectangle {
+        x: root.width - lane;
+        y: view-y;
+        width: lane;
+        height: view-h;
+        Rectangle {
+            x: (parent.width - self.width) / 2 + 2px;
+            y: (view-h - thumb-h) * scroll / Math.max(max-scroll, 1px);
+            width: lane-ta.has-hover || lane-ta.pressed ? 6px : 3px;
+            height: thumb-h;
+            border-radius: self.width / 2;
+            background: lane-ta.has-hover || lane-ta.pressed ? Fl.text2 : Fl.text3;
+            animate width { duration: 100ms; }
+        }
+    }
+    lane-ta := TouchArea {
+        x: root.width - lane;
+        y: view-y;
+        width: lane;
+        height: mix && scrolls ? view-h : 0px;
+        enabled: mix && scrolls;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.action("scroll", (self.pressed-y - thumb-h / 2) / Math.max(view-h - thumb-h, 1px));
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.action("scroll", (self.mouse-y - thumb-h / 2) / Math.max(view-h - thumb-h, 1px));
+            }
+        }
+    }
+
+    // Windows' volume settings, in the footer band (from 2 px above its section: widgets::FOOT_H).
+    if d.n[10] >= 0: FlFooter {
+        x: 0;
+        y: foot-y - 2px;
+        width: root.width;
+        height: root.height - self.y;
+        text: d.s[4 + ndev + napps];
+        clicked => {
+            root.action("settings", 0);
+        }
+    }
+
+    // Open: a click anywhere else in the panel closes the list (and does nothing there).
+    if open: TouchArea {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        clicked => {
+            root.action("devs", 0);
+        }
+    }
+    // The output in use, as a dropdown (several outputs): WinUI's ComboBox, 32 px, a soft fill and
+    // a hairline border, its text 12 px in, the chevron 14 px from the right (up while open).
+    if d.n[5] >= 0 && combo: Rectangle {
+        x: 0;
+        y: head-y;
+        width: root.width;
+        height: 32px;
+        border-radius: Fl.radius;
+        background: devs-ta.pressed ? Fl.fill-press : devs-ta.has-hover ? Fl.fill-hover : Fl.fill;
+        border-width: 1px;
+        border-color: Fl.stroke;
+        animate background { duration: 120ms; }
+        Text {
+            x: 12px;
+            y: 0;
+            width: parent.width - 12px - 34px;
+            height: parent.height;
+            text: d.s[0];
+            font-size: 12px;
+            color: Fl.text;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        Path {
+            x: parent.width - 14px - 12px;
+            y: 10px;
+            width: 12px;
+            height: 12px;
+            viewbox-width: 12;
+            viewbox-height: 12;
+            stroke: Fl.text2;
+            stroke-width: 1.3px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            fill: transparent;
+            commands: open ? "M2.5 7.5L6 4l3.5 3.5" : "M2.5 4.5L6 8l3.5-3.5";
+        }
+        devs-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.action("devs", 0);
+            }
+        }
+    }
+    // The outputs, floating under it over the rest, in the panel's own (opaque) colour with a
+    // hairline edge and a soft shadow: the one in use picked; more than fit scroll (the wheel).
+    if open: Rectangle {
+        x: 0;
+        y: list-y;
+        width: root.width;
+        height: list-rows * 30px + 4px;
+        border-radius: Fl.radius;
+        background: Panel.bg.with-alpha(1);
+        drop-shadow-blur: 12px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: #00000080;
+        Rectangle {
+            border-radius: Fl.radius;
+            background: Fl.fill;
+            border-width: 1px;
+            border-color: Fl.edge;
+        }
+        // Takes the clicks between and around the rows (the panel's closes the list).
+        TouchArea { }
+        Rectangle {
+            x: 0;
+            y: 2px;
+            width: parent.width;
+            height: parent.height - 4px;
+            clip: true;
+            for i in ndev: FlListRow {
+                x: 4px;
+                y: i * 30px - dev-scroll;
+                width: parent.width - 8px;
+                height: 30px;
+                on: i == active;
+                hot: dev-ta.has-hover;
+                accent: root.accent;
+                Text {
+                    x: 11px;
+                    y: 0;
+                    width: parent.width - 19px;
+                    height: parent.height;
+                    text: d.s[1 + i];
+                    font-size: 12px;
+                    color: Fl.text;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                dev-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.action("dev", i);
+                    }
+                }
+            }
+        }
+    }
+}

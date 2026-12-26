@@ -1,0 +1,255 @@
+// Windows 11's flyout look (Quick settings, the network and volume flyouts, dark theme), measured on
+// Windows' own: what every hover panel (the widgets' and the tray's) is drawn with, so Z LAG Dock's
+// panels sit next to Windows' unnoticed.
+//
+// The panel itself (WidgetPop, mod.slint) is Panel.bg with a 1 px `Fl.edge` border and an 8 px
+// corner (at most the bar's); its content box is inset `pad-x` / `pad-y`. Sections are split by a
+// `FlRule` as wide as the whole panel; a link to Windows' settings goes in a `FlFooter`, the darker
+// band at the bottom. Geometry stays Rust's (widgets/<type>.rs): these only draw.
+import { Panel } from "panel.slint";
+
+//
+// Windows 8.1's flat look (`Panel.flat`, ui.rs `flat`: the notifications look "Windows 8.1"):
+// the same tokens, square, a 2 px accent frame, Metro's controls (outlined, no soft fills; values
+// from the design research: ButtonBorder white, hover #21ffffff, list hover #4dffffff, the
+// selected row in the accent, the slider's thumb a white bar). Windows 8.1's desktop flyouts have
+// no measured values: these are the Store controls' (the flat look is an approximation).
+export global Fl {
+    // Text: primary, secondary (labels, state lines), tertiary (hints, idle values).
+    out property <color> text: #ffffff;
+    out property <color> text2: #ffffffc8;
+    out property <color> text3: #ffffff8b;
+    // The panel's border (its width: `edge-w`), the rules between sections and the footer band
+    // (over Panel.bg).
+    out property <color> edge: Panel.flat ? Panel.accent : #ffffff17;
+    out property <length> edge-w: Panel.flat ? 2px : 1px;
+    out property <color> line: Panel.flat ? #ffffff2e : #ffffff15;
+    out property <color> foot: Panel.rim > 0px || in-block ? transparent : #00000038; // (its card follows: only the rule)
+    in-out property <bool> in-block; // the panel is in a block of Start, wider than it
+    // A control's (button, tile, list row) fill at rest / under the pointer / pressed, its stroke
+    // (and the stroke's width).
+    out property <color> fill: Panel.flat ? transparent : #ffffff0f;
+    out property <color> fill-hover: Panel.flat ? #ffffff21 : #ffffff17;
+    out property <color> fill-press: Panel.flat ? #ffffff4d : #ffffff0a;
+    out property <color> stroke: Panel.flat ? #ffffffcc : #ffffff12;
+    out property <length> stroke-w: Panel.flat ? 2px : 1px;
+    // A list row's hover (no fill at rest) and the selected row's.
+    out property <color> row-hover: Panel.flat ? #ffffff4d : #ffffff0f;
+    out property <color> row-on: Panel.flat ? Panel.accent.with-alpha(0.7) : #ffffff0f;
+    // A slider's empty track and its knob's ring.
+    out property <color> track: Panel.flat ? #ffffff40 : #ffffff8b;
+    out property <color> knob: Panel.flat ? #ffffff : #454545;
+    // Controls' corners; the panel's own corner (and the footer's bottom ones, inside the border).
+    out property <length> radius: Panel.flat ? 0px : 4px;
+    out property <length> corner: Panel.flat ? 0px : min(8px, Panel.radius);
+    // WidgetPop's padding around the content box (its 1 px border included): a rule or the footer
+    // reaches past it to the edge. Tight, as Windows' own flyouts: lists nearly reach the edges.
+    out property <length> pad-x: in-block ? 14px : 7px; // (a block's: start/bento.rs `PANEL_PAD`)
+    out property <length> pad-y: in-block ? 10px : 6px;
+}
+
+// A rule between two sections, as wide as the panel (past the content box's padding). Give it a y;
+// its box is the content's width, 1 px tall.
+export component FlRule inherits Rectangle {
+    height: 1px;
+    Rectangle {
+        x: Fl.edge-w - Fl.pad-x - Panel.rim;
+        y: 0;
+        width: root.width + 2 * (Fl.pad-x + Panel.rim - Fl.edge-w);
+        height: 1px;
+        background: Fl.line;
+    }
+}
+
+// The footer band: from its y to the panel's bottom edge, side to side, darker, a rule on top; its
+// link centred in it at the left (Windows' "Más opciones de configuración del volumen"). Give it the
+// y where the band starts (the link section's y minus 2 px: widgets::FOOT_H) and a height down to
+// the content's bottom: the band covers the bottom padding too.
+export component FlFooter inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    Rectangle {
+        x: Fl.edge-w - Fl.pad-x - Panel.rim;
+        y: 0;
+        width: root.width + 2 * (Fl.pad-x + Panel.rim - Fl.edge-w);
+        height: root.height + Fl.pad-y - Fl.edge-w;
+        background: Fl.foot;
+        border-bottom-left-radius: max(0px, Fl.corner - 1px);
+        border-bottom-right-radius: max(0px, Fl.corner - 1px);
+        Rectangle {
+            y: 0;
+            height: 1px;
+            background: Fl.line;
+        }
+        // The link: a soft fill under the pointer, as Windows' footer buttons (its text 13 px in).
+        Rectangle {
+            x: 6px + Panel.rim;
+            y: (parent.height - self.height) / 2;
+            width: min(lt.preferred-width + 14px, parent.width - 12px - 2 * Panel.rim);
+            height: 28px;
+            border-radius: Fl.radius;
+            background: lta.pressed ? Fl.fill-press : lta.has-hover ? Fl.fill-hover : transparent;
+            animate background { duration: 120ms; }
+            lt := Text {
+                x: 7px;
+                width: parent.width - 14px;
+                height: parent.height;
+                vertical-alignment: center;
+                text: root.text + "  ›";
+                font-size: 12px;
+                color: Fl.text;
+                overflow: elide;
+            }
+            lta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.clicked();
+                }
+            }
+        }
+    }
+}
+
+// A Windows 11 button: a soft fill with a hairline border, 4 px corners; `on`, the accent filled
+// with dark (or light) text, as Quick settings' tiles that are on. `chevron`: it opens a further
+// step. Size it; its text is centred.
+export component FlButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <bool> chevron;
+    in property <bool> enabled: true;
+    in property <color> accent;
+    in property <length> font-size: 12px;
+    callback clicked();
+    border-radius: Fl.radius;
+    opacity: enabled ? 1 : 0.4;
+    background: on ? (ta.pressed ? accent.darker(0.1) : ta.has-hover ? accent.brighter(0.08) : accent) : ta.pressed ? Fl.fill-press : ta.has-hover ? Fl.fill-hover : Fl.fill;
+    border-width: on ? 0px : Fl.stroke-w;
+    border-color: Fl.stroke;
+    animate background { duration: 120ms; }
+    Text {
+        x: 8px;
+        width: root.width - 16px;
+        height: root.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.chevron ? root.text + "  ›" : root.text;
+        font-size: root.font-size;
+        color: root.on ? Panel.on-accent : Fl.text;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// A Windows 11 toggle switch, 40 x 20: outlined with a light knob while off, the accent with a dark
+// knob while on. `state` -1 (unavailable: dimmed, no clicks), 0 off, 1 on.
+export component FlSwitch inherits Rectangle {
+    in property <int> state;
+    in property <color> accent;
+    callback toggled();
+    width: 40px;
+    height: 20px;
+    border-radius: Panel.flat ? 0px : 10px;
+    opacity: state < 0 ? 0.4 : 1;
+    background: state == 1 ? (sw.has-hover ? accent.brighter(0.08) : accent) : sw.has-hover ? Fl.fill-hover : (Panel.flat ? transparent : Fl.fill-press);
+    border-width: state == 1 ? 0px : Fl.stroke-w;
+    border-color: Fl.text2;
+    animate background { duration: 150ms; }
+    Rectangle {
+        // The knob grows a little under the pointer, as Windows'.
+        property <length> k: sw.has-hover && state >= 0 ? 14px : 12px;
+        // Its centre: 10 px in from the left (off) or the right (on).
+        x: (root.state == 1 ? root.width - 10px : 10px) - self.k / 2;
+        y: (root.height - self.k) / 2;
+        width: self.k;
+        height: self.k;
+        border-radius: Panel.flat ? 0px : self.k / 2;
+        background: root.state == 1 ? Panel.on-accent : Fl.text2;
+        animate x, y, width, height { duration: 150ms; easing: ease-out; }
+    }
+    sw := TouchArea {
+        enabled: root.state >= 0;
+        mouse-cursor: pointer;
+        clicked => {
+            root.toggled();
+        }
+    }
+}
+
+// A Windows 11 slider, drawing only (the panel's TouchArea drags it): a 4 px track, the accent up to
+// the knob, the rest light grey; the knob a dark ring with an accent dot (bigger while `hot`). Its
+// box is 14 px tall and the knob's centre travels 7 px in from each end (Rust's slider_value); the
+// 20 px ring overflows the box by 3 px each way.
+export component FlSlider inherits Rectangle {
+    in property <float> value;
+    in property <bool> muted;
+    in property <bool> hot;
+    in property <color> accent;
+    height: 14px;
+    property <length> cx: 7px + (root.width - 14px) * Math.max(0, Math.min(1, root.value));
+    Rectangle {
+        x: 0;
+        y: 5px;
+        width: root.width;
+        height: 4px;
+        border-radius: Panel.flat ? 0px : 2px;
+        background: Fl.track;
+        opacity: root.muted ? 0.5 : 1;
+    }
+    Rectangle {
+        x: 0;
+        y: 5px;
+        width: root.cx;
+        height: 4px;
+        border-radius: Panel.flat ? 0px : 2px;
+        background: root.muted ? Fl.text3 : root.accent;
+    }
+    // Flat (Windows 8.1): a white bar, 8 x 20, no ring and no dot.
+    Rectangle {
+        x: root.cx - (Panel.flat ? 4px : 10px);
+        y: -3px;
+        width: Panel.flat ? 8px : 20px;
+        height: 20px;
+        border-radius: Panel.flat ? 0px : 10px;
+        background: Fl.knob;
+        border-width: Panel.flat ? 0px : 1px;
+        border-color: #ffffff14;
+        if !Panel.flat: Rectangle {
+            property <length> k: root.hot ? 12px : 10px;
+            x: (parent.width - self.k) / 2;
+            y: (parent.height - self.k) / 2;
+            width: self.k;
+            height: self.k;
+            border-radius: self.k / 2;
+            background: root.muted ? Fl.text2 : root.accent;
+            animate width, height { duration: 100ms; }
+        }
+    }
+}
+
+// A list row that can be picked (an output device, a network): no fill at rest, a soft one under
+// the pointer; the picked one filled with a short accent bar at its left, as Windows' lists. Size
+// it and put its content inside (starting 12 px in).
+export component FlListRow inherits Rectangle {
+    in property <bool> on;
+    in property <bool> hot; // the pointer is on it (the panel's own TouchArea knows)
+    in property <color> accent;
+    border-radius: Fl.radius;
+    background: root.on ? (root.hot ? Fl.fill-hover : Fl.row-on) : root.hot ? Fl.row-hover : transparent;
+    animate background { duration: 120ms; }
+    // (Flat: the picked row is filled with the accent, no bar.)
+    if root.on && !Panel.flat: Rectangle {
+        x: 0;
+        y: (root.height - self.height) / 2;
+        width: 3px;
+        height: min(16px, root.height - 8px);
+        border-radius: 1.5px;
+        background: root.accent;
+    }
+}

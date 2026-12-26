@@ -1,0 +1,14 @@
+{
+  "time": { "type": "enum", "default": "left", "values": ["left", "end", "none"] },
+  "click": { "type": "enum", "default": "forever", "values": ["forever", "30", "60", "120", "240"] },
+  "hover": {
+    "type": "object",
+    "fields": {
+      "status": { "type": "bool", "default": true },
+      "durations": { "type": "bool", "default": true },
+      "until": { "type": "bool", "default": true },
+      "screen": { "type": "bool", "default": true },
+      "link": { "type": "bool", "default": true }
+    }
+  }
+}

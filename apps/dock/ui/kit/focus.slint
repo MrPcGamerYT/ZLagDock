@@ -1,0 +1,50 @@
+// What makes a control usable with the keyboard, as Windows' own: a stop of Tab with a ring around
+// it. Only Tab gets to it (a click doesn't, so the ring never shows to who uses the pointer). Put
+// one in the control, filling it. Slint scrolls it into view.
+import { Kit } from "theme.slint";
+
+export component KitFocus inherits FocusScope {
+    in property <length> radius: 8px;
+    // Enter or Space.
+    callback press();
+    // The arrows, for a control with a value: -1 (Left, Up) or 1 (Right, Down).
+    in property <bool> steps;
+    callback step(int);
+    property <bool> down;
+    focus-on-click: false;
+    key-pressed(e) => {
+        if e.modifiers.control || e.modifiers.alt || e.modifiers.meta {
+            return reject;
+        }
+        if e.text == Key.Return || e.text == " " {
+            // Enter held down presses once.
+            if !root.down {
+                root.down = true;
+                root.press();
+            }
+            return accept;
+        }
+        if root.steps && (e.text == Key.LeftArrow || e.text == Key.UpArrow) {
+            root.step(-1);
+            return accept;
+        }
+        if root.steps && (e.text == Key.RightArrow || e.text == Key.DownArrow) {
+            root.step(1);
+            return accept;
+        }
+        reject
+    }
+    key-released(_) => {
+        root.down = false;
+        reject
+    }
+    // Released elsewhere (what it opened took the focus): not held any more.
+    focus-gained(_) => {
+        root.down = false;
+    }
+    if root.has-focus: Rectangle {
+        border-radius: root.radius;
+        border-width: 2px;
+        border-color: Kit.text;
+    }
+}

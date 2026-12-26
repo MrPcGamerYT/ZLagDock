@@ -1,0 +1,548 @@
+// Settings, drawn natively: `Z LAG Dock.exe --settings`, its own
+// process (settings_app/mod.rs). The sidebar: the logo, the search, the pages (in groups, each
+// under its title) and, when there's one, the update. Beside it the page: its title, its line of explanation
+// and its rows, or the search's results while something is typed. Every page is a component of
+// its own (ui/settings/<page>.slint) built on the UI kit (ui/kit), bound to the settings by key
+// (cfg.slint).
+import { Kit, KitPop, KitOverlay, KitKeys, KitScroll, KitIcon, KitBack, KitTextField, KitFind, KitItem, KitSheets, KitIn, KitFocus, KitButton, KitVariant } from "../kit/kit.slint";
+import { StartGlyph } from "../apps/start.slint";
+import { Cfg } from "cfg.slint";
+import { Updates, UpdateCard } from "updates.slint";
+import { General, GeneralPage } from "general.slint";
+import { Backup, Setup } from "backup.slint";
+import { Notify, NotifyPage } from "notify.slint";
+import { Tabs, AltTabPage } from "alttab.slint";
+import { Nav, NavPage } from "nav.slint";
+import { Tray, TrayIconDef, TrayPage } from "tray.slint";
+import { Hosted, KbdLayout } from "hosted.slint";
+import { StartOpts, StartPage } from "start.slint";
+import { DockOpts, DockDesign, DockPage } from "dock.slint";
+import { LookOpts, LookPage } from "look.slint";
+import { Preview, PreviewLook, PreviewFolder, DockPreview } from "preview.slint";
+import { Debloat, DebloatUse, DebloatPage } from "debloat.slint";
+import { News, NewsItem, NewsSheet } from "news.slint";
+import { Show, ShowSheet } from "show.slint";
+import { Themes, ThemeCard, ThemesPage, ThemesToast } from "themes.slint";
+import { Welcome, WelcomeSheet } from "welcome.slint";
+import { PickRow } from "applook.slint";
+import { WidgetsOpts, WLine, WChip, WBubble, WType, WCat, WSection, WidgetsPage, WidgetSheet, WidgetsToast } from "widgets.slint";
+import { IconOpts, LookTile, LookView, IconsPage } from "icons.slint";
+import { FolderOpts, FolderRow, FolderMember, FolderView, FoldersPage } from "folders.slint";
+
+export { Kit, KitPop, KitFind, KitItem, Cfg, Updates, General, Backup, Notify, Nav, NavPage, Tray, TrayIconDef, Hosted, KbdLayout, StartOpts, DockOpts, DockDesign, LookOpts, Preview, PreviewLook, PreviewFolder, KitSheets, Debloat, DebloatUse, News, NewsItem, Themes, ThemeCard, Setup, Welcome, PickRow, IconOpts, LookTile, LookView, FolderOpts, FolderRow, FolderMember, FolderView, WidgetsOpts, WLine, WChip, WBubble, WType, WCat, WSection, Tabs, Show }
+
+// A search result: the page it's on (`head`: the page's name, on its first result), the row's
+// label, its hint and the group it's in; `last`: the page's last result.
+export struct SearchHit {
+    page: int,
+    head: string,
+    label: string,
+    hint: string,
+    group: string,
+    last: bool,
+}
+
+// The search over every page's settings (Rust: settings_app/search.rs, the same matching and
+// ranking as Settings'); the arrows move `sel`.
+export global Search {
+    // Something is typed (spaces aside): the results show instead of the page.
+    in property <bool> active;
+    in property <[SearchHit]> hits;
+    in-out property <int> sel;
+    callback edited(string);
+    callback pick(int);
+}
+
+// A page's line in the sidebar (`nav button`): 36 px, its icon and its name. Every icon in one ink
+// and one column; the page shown, in the accent (as macOS' sidebars and Windows' panes do).
+component NavButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    height: 36px;
+    border-radius: 8px;
+    background: ta.has-hover ? #ffffff0a : transparent;
+    animate background { duration: Kit.ms(150ms); easing: ease-out; }
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+    KitFocus {
+        press => {
+            root.clicked();
+        }
+    }
+    KitIcon {
+        x: 12px;
+        y: (parent.height - self.size) / 2;
+        size: 20px;
+        commands: root.icon;
+        color: root.on ? Kit.accent : Kit.text;
+        animate color { duration: Kit.ms(150ms); easing: ease-out; }
+    }
+    Text {
+        x: 12px + 20px + 14px;
+        width: parent.width - self.x - 12px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: Kit.body;
+        overflow: elide;
+        color: Kit.text;
+    }
+}
+
+// The sidebar's pages (36 px, 2 px apart), each group under its title (36 px, by the first page
+// of it), and the one highlight that slides to the page shown. All in sight: nothing folds.
+component NavLines inherits Rectangle {
+    height: lines.preferred-height;
+    Rectangle {
+        y: Nav.page * 38px + Nav.current.group * 36px;
+        height: 36px;
+        border-radius: 8px;
+        background: #ffffff17;
+        animate y { duration: Kit.ms(280ms); easing: cubic-bezier(0.3, 1.25, 0.5, 1); }
+        Rectangle {
+            x: 0;
+            y: 10px;
+            width: 3px;
+            height: parent.height - 20px;
+            border-radius: 2px;
+            background: Kit.accent;
+        }
+    }
+    lines := VerticalLayout {
+        y: 0;
+        height: self.preferred-height;
+        for p[i] in Nav.pages: Rectangle {
+            property <length> top: p.title-en != "" ? 36px : 0px;
+            height: self.top + 38px;
+            if p.title-en != "": Text {
+                x: 12px;
+                y: 0;
+                width: parent.width - 24px;
+                height: 36px - 6px;
+                vertical-alignment: bottom;
+                text: Kit.t(p.title-en, p.title-es);
+                font-size: Kit.small;
+                font-weight: 600;
+                color: Kit.text2;
+                overflow: elide;
+            }
+            NavButton {
+                y: parent.top;
+                icon: p.icon;
+                text: Kit.t(p.en, p.es);
+                on: i == Nav.page;
+                clicked => {
+                    Nav.go(i);
+                }
+            }
+        }
+    }
+}
+
+// The results, by page: its icon and name, then a box of its rows; the picked one tinted.
+component Results inherits VerticalLayout {
+    callback picked(int);
+    if Search.hits.length == 0: Text {
+        min-height: 120px;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+        text: Kit.t("No settings match.", "Ningún ajuste coincide.");
+        font-size: Kit.body;
+        color: Kit.text3;
+    }
+    for h[i] in Search.hits: VerticalLayout {
+        if h.head != "": HorizontalLayout {
+            padding-top: i == 0 ? 0px : 22px;
+            padding-bottom: 8px;
+            padding-left: 4px;
+            spacing: 7px;
+            alignment: start;
+            VerticalLayout {
+                alignment: center;
+                KitIcon {
+                    size: 16px;
+                    commands: Nav.pages[h.page].icon;
+                }
+            }
+            Text {
+                text: h.head;
+                font-size: Kit.small;
+                font-weight: 600;
+                color: Kit.text2;
+            }
+        }
+        row := Rectangle {
+            property <bool> sel: i == Search.sel;
+            // Moved to by the arrows: scrolled into view.
+            changed sel => {
+                if self.sel {
+                    KitFind.show(self.absolute-position.y, self.height);
+                }
+            }
+            height: max(48px, text.preferred-height + 20px);
+            // One box per page: its first row rounds the top, its last the bottom; each row's
+            // border runs a pixel under the next one's, so they share one line.
+            Rectangle {
+                y: 0;
+                height: parent.height + (h.last ? 0px : 1px);
+                border-top-left-radius: h.head != "" ? 12px : 0px;
+                border-top-right-radius: self.border-top-left-radius;
+                border-bottom-left-radius: h.last ? 12px : 0px;
+                border-bottom-right-radius: self.border-bottom-left-radius;
+                border-width: 1px;
+                border-color: Kit.line;
+                background: row.sel ? Kit.accent.with-alpha(0.16) : Kit.surface;
+            }
+            TouchArea {
+                moved => {
+                    Search.sel = i;
+                }
+                clicked => {
+                    root.picked(i);
+                }
+            }
+            text := VerticalLayout {
+                x: 16px;
+                y: (parent.height - self.preferred-height) / 2;
+                width: parent.width - 32px - (h.group != "" ? group.width + 16px : 0px);
+                height: self.preferred-height;
+                spacing: 2px;
+                Text {
+                    text: h.label;
+                    font-size: Kit.body;
+                    color: Kit.text;
+                    wrap: word-wrap;
+                }
+                if h.hint != "": Text {
+                    text: h.hint;
+                    font-size: Kit.small;
+                    color: Kit.text2;
+                    wrap: word-wrap;
+                }
+            }
+            group := Text {
+                x: parent.width - 16px - self.width;
+                width: h.group != "" ? min(self.preferred-width, parent.width / 3) : 0px;
+                height: parent.height;
+                vertical-alignment: center;
+                text: h.group;
+                font-size: 11px;
+                color: Kit.text3;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component SettingsUi inherits Window {
+    title: "Z LAG Dock";
+    background: Kit.bg;
+    default-font-family: "Segoe UI Variable Text"; // Windows 11's body font
+    preferred-width: 1040px;
+    preferred-height: 760px;
+    forward-focus: keys;
+
+    // A result: its page shows and its row lights up (Rust), then the search empties.
+    function pick(i: int) {
+        Search.pick(i);
+        find.set-text("");
+        Search.edited("");
+    }
+    // An editor (of a widget, an icon, a folder) instead of the page: no title, and its own preview.
+    property <bool> editing: Nav.view != "" && Nav.view != "gallery";
+    function leave() {
+        Tray.last = Nav.view;
+        Nav.view = "";
+    }
+    // The pages with the bar's preview at the top.
+    property <bool> with-preview: !root.editing && (Nav.current.id == "themes" || Nav.current.id == "look" || Nav.current.id == "icons" || Nav.current.id == "dock" || Nav.current.id == "folders" || Nav.current.id == "start" || Nav.current.id == "tray");
+    // A new page starts at its top.
+    property <int> shown: Nav.page;
+    changed shown => {
+        page.to-top();
+        Nav.back = false;
+        // A page left with a folder open in the preview finds it closed again.
+        Preview.open-folder = "";
+    }
+    // So does a view of it (an editor), and the page again when it closes.
+    property <string> view: Nav.view;
+    changed view => {
+        page.to-top();
+        Nav.back = root.view == "";
+    }
+
+    keys := KitKeys {
+        init => {
+            self.focus();
+        }
+        escape => {
+            if KitSheets.open != "" {
+                KitSheets.open = "";
+            } else if Search.active {
+                find.set-text("");
+                Search.edited("");
+            } else if FolderOpts.adding && Nav.view != "" {
+                FolderOpts.adding = false;
+            } else if Nav.view != "" {
+                root.leave();
+            } else if IconOpts.painting {
+                IconOpts.stop();
+            }
+        }
+        // Ctrl+K / Ctrl+F: the search. In the results the arrows move and Enter opens.
+        keys(e) => {
+            // A sheet covers the search and its results.
+            if KitSheets.open != "" {
+                return false;
+            }
+            if e.modifiers.control && (e.text == "k" || e.text == "f" || e.text == "K" || e.text == "F") {
+                find.focus();
+                return true;
+            }
+            if Search.active && Search.hits.length > 0 {
+                if e.text == Key.DownArrow || e.text == Key.UpArrow {
+                    Search.sel = mod(Search.sel + (e.text == Key.DownArrow ? 1 : -1) + Search.hits.length, Search.hits.length);
+                    return true;
+                }
+                if e.text == Key.Return {
+                    root.pick(Search.sel);
+                    return true;
+                }
+            }
+            false
+        }
+        // The welcome's steps: the arrows move through them, when no control in it takes them.
+        key-pressed(e) => {
+            if KitSheets.open == "welcome" && (e.text == Key.RightArrow || e.text == Key.LeftArrow) {
+                Welcome.to(Welcome.step + (e.text == Key.RightArrow ? 1 : -1));
+                return accept;
+            }
+            reject
+        }
+        HorizontalLayout {
+            // The sidebar, a shade darker than the page.
+            Rectangle {
+                width: 238px;
+                background: #00000024;
+                Rectangle {
+                    x: parent.width - 1px;
+                    width: 1px;
+                    background: Kit.line;
+                }
+                VerticalLayout {
+                    padding-top: 18px;
+                    padding-bottom: 18px;
+                    padding-left: 10px;
+                    padding-right: 11px;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        padding-bottom: 18px;
+                        spacing: 9px;
+                        alignment: start;
+                        StartGlyph {
+                            width: 22px;
+                            height: 22px;
+                            icon: "Z LAG Dock";
+                        }
+                        Text {
+                            vertical-alignment: center;
+                            text: "Z LAG Dock";
+                            font-family: "Segoe UI Variable Display";
+                            font-size: 15px;
+                            font-weight: 700;
+                            letter-spacing: 0.2px;
+                            color: Kit.text;
+                        }
+                    }
+                    VerticalLayout {
+                        padding-bottom: 12px;
+                        find := KitTextField {
+                            height: 31px;
+                            icon: "M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM15.5 15.5L20 20";
+                            placeholder: Kit.t("Search settings (Ctrl+K)", "Buscar ajustes (Ctrl+K)");
+                            edited(t) => {
+                                Search.edited(t);
+                            }
+                        }
+                    }
+                    // The lines scroll on their own (a short window); the
+                    // update stays at the bottom, never over them.
+                    Flickable {
+                        vertical-stretch: 1;
+                        content-height: lines.height;
+                        lines := NavLines {
+                            width: parent.width;
+                        }
+                    }
+                    UpdateCard { }
+                }
+            }
+            // The page, or the search's results.
+            page := KitScroll {
+                horizontal-stretch: 1;
+                follow: true;
+                property <length> side: max(28px, (self.width - 780px) / 2 + 28px);
+                pad-left: side;
+                pad-right: side - 10px;
+                pad-top: 24px;
+                pad-bottom: 40px;
+                if Search.active: Results {
+                    picked(i) => {
+                        root.pick(i);
+                    }
+                }
+                if !Search.active: VerticalLayout {
+                    HorizontalLayout {
+                        spacing: 12px;
+                        padding-bottom: root.editing ? 14px : 0px;
+                        if root.editing: HorizontalLayout {
+                            horizontal-stretch: 1;
+                            alignment: start;
+                            KitBack {
+                                clicked => {
+                                    root.leave();
+                                }
+                            }
+                        }
+                        if !root.editing: Text {
+                            horizontal-stretch: 1;
+                            text: Kit.t(Nav.current.en, Nav.current.es);
+                            font-family: "Segoe UI Variable Display";
+                            font-size: 24px;
+                            font-weight: 600;
+                            color: Kit.text;
+                            overflow: elide;
+                        }
+                        if root.with-preview || root.editing: VerticalLayout {
+                            alignment: center;
+                            KitButton {
+                                // Folded, it's what brings it back: in the accent, to be seen.
+                                variant: Nav.preview ? KitVariant.normal : KitVariant.accent;
+                                text: Nav.preview ? Kit.t("Hide preview", "Ocultar vista previa") : Kit.t("Show preview", "Mostrar vista previa");
+                                clicked => {
+                                    Nav.toggle-preview();
+                                }
+                            }
+                        }
+                    }
+                    if !root.editing: VerticalLayout {
+                        padding-top: 4px;
+                        padding-bottom: 18px;
+                        Text {
+                            text: Kit.t(Nav.current.sub-en, Nav.current.sub-es);
+                            font-size: Kit.body;
+                            color: Kit.text2;
+                            wrap: word-wrap;
+                        }
+                    }
+                    // The bar as these settings draw it, staying in view while the page scrolls
+                    // under it (the page fades out beneath its lower edge); folded, it's gone.
+                    if root.with-preview: Rectangle {
+                        property <length> lift: max(0px, page.absolute-position.y - self.absolute-position.y);
+                        property <float> k: Nav.preview ? 1 : 0;
+                        animate k { duration: Kit.ms(240ms); easing: cubic-bezier(0.33, 1, 0.68, 1); }
+                        z: 3;
+                        visible: self.k > 0;
+                        opacity: self.k;
+                        height: (pv.height + 18px) * self.k;
+                        Rectangle {
+                            x: -6px;
+                            y: parent.lift - 8px;
+                            width: parent.width + 12px;
+                            height: (pv.height + 26px) * parent.k;
+                            background: @linear-gradient(180deg, Kit.bg 0%, Kit.bg 85%, Kit.bg.transparentize(1) 100%);
+                        }
+                        Rectangle {
+                            y: parent.lift;
+                            height: pv.height * parent.k;
+                            border-radius: pv.border-radius;
+                            clip: true;
+                            pv := DockPreview {
+                                y: 0;
+                                width: parent.width;
+                                tray-open: Nav.current.id == "tray";
+                                start-open: Nav.current.id == "start";
+                                folders-page: Nav.current.id == "folders";
+                            }
+                        }
+                    }
+                    if Nav.current.id == "themes": KitIn {
+                        from-y: 10px;
+                        ThemesPage { }
+                    }
+                    if Nav.current.id == "look": KitIn {
+                        from-y: 10px;
+                        LookPage { }
+                    }
+                    if Nav.current.id == "icons": KitIn {
+                        from-y: 10px;
+                        IconsPage { }
+                    }
+                    if Nav.current.id == "dock": KitIn {
+                        from-y: 10px;
+                        DockPage { }
+                    }
+                    if Nav.current.id == "widgets": KitIn {
+                        from-y: 10px;
+                        WidgetsPage { }
+                    }
+                    if Nav.current.id == "folders": KitIn {
+                        from-y: 10px;
+                        FoldersPage { }
+                    }
+                    if Nav.current.id == "start": KitIn {
+                        from-y: 10px;
+                        StartPage { }
+                    }
+                    if Nav.current.id == "tray": KitIn {
+                        from-y: 10px;
+                        TrayPage { }
+                    }
+                    if Nav.current.id == "notify": KitIn {
+                        from-y: 10px;
+                        NotifyPage { }
+                    }
+                    if Nav.current.id == "alttab": KitIn {
+                        from-y: 10px;
+                        AltTabPage { }
+                    }
+                    if Nav.current.id == "debloat": KitIn {
+                        from-y: 10px;
+                        DebloatPage { }
+                    }
+                    if Nav.current.id == "general": KitIn {
+                        from-y: 10px;
+                        GeneralPage { }
+                    }
+                }
+            }
+        }
+
+        // Inside `keys`: Esc, and an open list's arrows, reach whatever has the focus in them.
+        // A sheet over the whole window (What's new).
+        if KitSheets.open == "news": NewsSheet { }
+        if KitSheets.open == "show": ShowSheet { }
+        if KitSheets.open == "welcome": WelcomeSheet { }
+        if KitSheets.open == "widget": WidgetSheet { }
+        // "Removed …" with Undo, over the page's foot.
+        if Nav.current.id == "widgets" && WidgetsOpts.removed != "": WidgetsToast {
+            width: min(self.preferred-width, root.width - 238px - 32px);
+            x: 238px + (root.width - 238px - self.width) / 2;
+            y: root.height - 20px - self.height;
+        }
+        // "Template … applied" with Undo, over the page's foot.
+        if Nav.current.id == "themes" && KitSheets.open == "" && Themes.applied != "": ThemesToast {
+            width: min(self.preferred-width, root.width - 238px - 32px);
+            x: 238px + (root.width - 238px - self.width) / 2;
+            y: root.height - 20px - self.height;
+        }
+        // What floats (a select's list, the colour picker), over everything.
+        KitOverlay { }
+    }
+}

@@ -1,0 +1,259 @@
+// "Your setups", in General: save the whole config under a name, the saved
+// ones as cards (apply, export, delete), and a file to back up or share. Applying or importing
+// keeps what it replaces as "Before the last change". Rust: settings_app/backup.rs.
+import { KitFocus, Kit, KitGroup, KitRow, KitGlyph, KitCards, KitButton, KitVariant, KitTextField } from "../kit/kit.slint";
+import { DockPreview, PreviewLook } from "preview.slint";
+
+// A saved setup: its name and the bar it gives (`has-pv` false: its file couldn't be read).
+export struct Setup {
+    name: string,
+    pv: PreviewLook,
+    has-pv: bool,
+}
+
+export global Backup {
+    // The saved setups, newest first ("~previous": the automatic one).
+    in property <[Setup]> setups;
+    // The setup whose Delete was clicked once (a second click within 3 s deletes it).
+    in property <string> armed;
+    // The setup just saved or applied: it glows for a moment (Rust clears it at once).
+    in property <string> lit;
+    // After an import: "imported", or "bad" (not a Z LAG Dock setup).
+    in property <string> note;
+    // Applying, importing or exporting: the buttons wait.
+    in property <bool> busy;
+    callback save(string);
+    callback apply(string);
+    // A setup to a file ("": the current config).
+    callback export(string);
+    callback import();
+    callback delete(string);
+    // The group shown (General opened): the list again, as other pages may have saved one.
+    callback shown();
+    // A name without the spaces around it (Slint's strings can't).
+    pure callback trim(string) -> string;
+}
+
+// A small round button with an icon (the card's export and delete); `hot`: armed, red.
+component CardButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> hot;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: root.hot ? #d9443a : ta.has-hover && root.enabled ? #ffffff14 : transparent;
+    animate background { duration: Kit.ms(150ms); easing: ease-out; }
+    opacity: root.enabled ? 1 : 0.45;
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+    KitFocus {
+        enabled: root.enabled;
+        radius: 6px;
+        press => {
+            root.clicked();
+        }
+    }
+    Path {
+        x: 5px;
+        y: 5px;
+        width: 14px;
+        height: 14px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.icon;
+        stroke: root.hot || ta.has-hover ? Kit.text : Kit.text2;
+        animate stroke { duration: Kit.ms(150ms); easing: ease-out; }
+        stroke-width: 1.8px * 14 / 24;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+}
+
+// A saved setup: the bar's preview of it is the Apply button (the word shows over it under the
+// pointer), then its name, Export and Delete. It lifts a pixel under the pointer, comes in growing and
+// glows when just saved or applied.
+component SetupCard inherits Rectangle {
+    in property <Setup> setup;
+    property <string> name: root.setup.name;
+    property <bool> prev: root.name == "~previous";
+    property <float> born;
+    init => {
+        self.born = 1;
+    }
+    animate born { duration: Kit.ms(200ms); easing: ease-out; }
+    property <float> glow: Backup.lit == root.name ? 1 : 0;
+    animate glow { duration: Kit.ms(Backup.lit == root.name ? 0ms : 1400ms); easing: ease-out; }
+    opacity: root.born;
+    // The accent ring of the glow, 3 px outside.
+    if root.glow > 0: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-radius: 15px;
+        border-width: 3px;
+        border-color: Kit.accent.with-alpha(0.35 * root.glow);
+    }
+    box := Rectangle {
+        // Grows from 90 % (the `scale` transition), lifts under the pointer.
+        property <length> inset: (1 - root.born) * root.width * 0.05;
+        x: self.inset;
+        y: self.inset - (hover.has-hover ? 1px : 0px);
+        animate y { duration: Kit.ms(200ms); easing: ease-out; }
+        width: root.width - 2 * self.inset;
+        height: root.height - 2 * self.inset;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Kit.line.mix(Kit.accent, 1 - root.glow);
+        background: hover.has-hover ? #ffffff12 : #ffffff08;
+        animate background { duration: Kit.ms(150ms); easing: ease-out; }
+        // Holding the rest: still under the pointer over the wall and the buttons.
+        hover := TouchArea {
+            wall := TouchArea {
+                x: 6px;
+                y: 6px;
+                width: parent.width - 12px;
+                height: 62px;
+                enabled: !Backup.busy;
+                clicked => {
+                    Backup.apply(root.name);
+                }
+                KitFocus {
+                    enabled: !Backup.busy;
+                    press => {
+                        Backup.apply(root.name);
+                    }
+                }
+                Rectangle {
+                    border-radius: 8px;
+                    background: Kit.wall;
+                    clip: true;
+                    if root.setup.has-pv: DockPreview {
+                        l: root.setup.pv;
+                        mini: true;
+                    }
+                    Rectangle {
+                        background: #00000073;
+                        opacity: wall.has-hover ? 1 : 0;
+                        animate opacity { duration: Kit.ms(150ms); easing: ease-out; }
+                        Text {
+                            text: Kit.t("Apply", "Aplicar");
+                            font-size: Kit.control;
+                            font-weight: 600;
+                            color: white;
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                x: 6px;
+                y: 6px + 62px + 6px;
+                width: parent.width - 12px;
+                height: 24px;
+                padding-left: 4px;
+                padding-right: 2px;
+                spacing: 2px;
+                Text {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    text: root.prev ? Kit.t("Before the last change", "Antes del último cambio") : root.name;
+                    font-size: Kit.control;
+                    color: Kit.text;
+                    overflow: elide;
+                }
+                CardButton {
+                    icon: "M12 4v11M7 10l5 5 5-5M5 20h14";
+                    enabled: !Backup.busy;
+                    clicked => {
+                        Backup.export(root.name);
+                    }
+                }
+                CardButton {
+                    icon: "M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3";
+                    hot: Backup.armed == root.name;
+                    clicked => {
+                        Backup.delete(root.name);
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component BackupGroup inherits KitGroup {
+    title: Kit.t("Your setups", "Tus configuraciones");
+    property <string> name;
+    init => {
+        Backup.shown();
+    }
+    // Save it under the name typed, then empty the field.
+    function save() {
+        if root.name != "" {
+            Backup.save(root.name);
+            field.set-text("");
+            root.name = "";
+        }
+    }
+    KitRow {
+        icon: KitGlyph.save;
+        label: Kit.t("Save this setup", "Guardar esta configuración");
+        hint: Kit.t("Everything: look, bar, Start, tray, widgets and pinned apps. API keys aren't included", "Todo: aspecto, barra, Inicio, bandeja, widgets y apps ancladas. Las claves de API no se guardan");
+        field := KitTextField {
+            placeholder: Kit.t("Name", "Nombre");
+            // Its text trimmed: a name of spaces isn't one.
+            edited(t) => {
+                root.name = Backup.trim(t);
+            }
+            accepted => {
+                root.save();
+            }
+        }
+        KitButton {
+            variant: KitVariant.accent;
+            text: Kit.t("Save", "Guardar");
+            enabled: root.name != "";
+            clicked => {
+                root.save();
+            }
+        }
+    }
+    grid := KitCards {
+        count: Backup.setups.length;
+        tall: 6px + 62px + 6px + 24px + 6px;
+        for n[i] in Backup.setups: SetupCard {
+            x: grid.cx(i);
+            y: grid.cy(i);
+            animate x, y { duration: Kit.ms(220ms); easing: ease-out; }
+            width: grid.cw;
+            height: grid.tall;
+            setup: n;
+        }
+    }
+    KitRow {
+        icon: KitGlyph.share;
+        label: Kit.t("Backup or share", "Copia de seguridad o compartir");
+        hint: Backup.note == "imported" ? Kit.t("Imported and applied", "Importada y aplicada")
+            : Backup.note == "bad" ? Kit.t("That file isn't a Z LAG Dock setup", "Ese archivo no es una configuración de Z LAG Dock")
+            : Kit.t("Export everything to a .Z LAG Dock file, or bring one in from someone else", "Exporta todo a un archivo .Z LAG Dock, o carga el de otra persona");
+        KitButton {
+            text: Kit.t("Export…", "Exportar…");
+            enabled: !Backup.busy;
+            clicked => {
+                Backup.export("");
+            }
+        }
+        KitButton {
+            text: Kit.t("Import…", "Importar…");
+            enabled: !Backup.busy;
+            clicked => {
+                Backup.import();
+            }
+        }
+    }
+}

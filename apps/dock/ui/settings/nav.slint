@@ -1,0 +1,76 @@
+// The sidebar's model: the pages in its order, under their groups' titles (app.slint draws it), and
+// which page (and view of it) shows. Rust: settings_app/mod.rs `Navigation`.
+
+// A page: its id (`--settings <id>`, the dock's menus), the group it's in (0: none, before the
+// first), with its title on the first page of each, its name, its line of explanation and its
+// icon (KitIcon paths, 24 x 24).
+export struct NavPage {
+    id: string,
+    group: int,
+    title-en: string,
+    title-es: string,
+    en: string,
+    es: string,
+    sub-en: string,
+    sub-es: string,
+    icon: string,
+}
+
+export global Nav {
+    // The page shown: its index in `pages`. Rust moves it (`go`, `--settings <id>`, a result).
+    in-out property <int> page: 0;
+    // A view of the page instead of its list (a tray icon's editor: its key), "" none. A new
+    // page closes it; Escape and the view's Back too.
+    in-out property <string> view;
+    // Back from a view to its page's list (not a page just opened): the list comes in from the left.
+    in-out property <bool> back;
+    // The previews (the bar's at the top of its pages, an editor's own): shown or not, all alike
+    // (Rust keeps it between runs).
+    in property <bool> preview: true;
+    callback go(int);
+    callback toggle-preview();
+
+    out property <[NavPage]> pages: [
+        { id: "themes", group: 0, en: "Templates", es: "Plantillas",
+          sub-en: "Ready-made looks: they change the bar, its colors, the icons, Start, the notifications and the widgets at once.",
+          sub-es: "Aspectos ya hechos: cambian a la vez la barra, sus colores, los iconos, Inicio, las notificaciones y los widgets.",
+          icon: "M4 5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v4H4zM4 13h7v7H5a1 1 0 0 1-1-1zM15 13h5v6a1 1 0 0 1-1 1h-4z" },
+        { id: "look", group: 1, title-en: "Personalization", title-es: "Personalización", en: "Appearance", es: "Apariencia",
+          sub-en: "Style, color and glass of the bar.", sub-es: "Estilo, color y cristal de la barra.",
+          icon: "M12 3.5c3.6 4.1 6 7.3 6 10.3a6 6 0 0 1-12 0c0-3 2.4-6.2 6-10.3zM9.5 14.5a2.5 2.5 0 0 0 2.5 2.5" },
+        { id: "icons", group: 1, en: "App icons", es: "Iconos de apps",
+          sub-en: "Each app's own name and icon on the bar: an image of your own, one color, a background, an outline, a glow.",
+          sub-es: "El nombre y el icono de cada app en la barra: una imagen tuya, un solo color, un fondo, contorno o resplandor.",
+          icon: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM12 7.5l1.3 3.2 3.2 1.3-3.2 1.3-1.3 3.2-1.3-3.2-3.2-1.3 3.2-1.3z" },
+        { id: "widgets", group: 1, en: "Widgets", es: "Widgets",
+          sub-en: "Live info on the bar, in a bubble or in the tray.", sub-es: "Información en vivo en la barra, en una burbuja o en la bandeja.",
+          icon: "M5 4h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM15 4h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM5 14h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zM17 14v6M14 17h6" },
+        { id: "dock", group: 2, title-en: "Bar and Start", title-es: "Barra e Inicio", en: "Taskbar", es: "Barra de tareas",
+          sub-en: "Shape, size and behavior.", sub-es: "Forma, tamaño y comportamiento.",
+          icon: "M5 4h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM7 18h10a1.5 1.5 0 0 1 0 3H7a1.5 1.5 0 0 1 0-3z" },
+        { id: "folders", group: 2, en: "Folders", es: "Carpetas",
+          sub-en: "Group pinned apps into folders on the bar: how they look and how they open.",
+          sub-es: "Agrupa apps ancladas en carpetas de la barra: su aspecto y cómo se abren.",
+          icon: "M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2h8A1.5 1.5 0 0 1 20.5 9v8.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z" },
+        { id: "tray", group: 2, en: "Tray", es: "Bandeja",
+          sub-en: "The icons next to the clock and the menu of hidden ones.", sub-es: "Los iconos junto al reloj y el menú de los ocultos.",
+          icon: "M7 15l5-5 5 5M4 19h16" },
+        { id: "start", group: 2, en: "Start menu", es: "Menú Inicio",
+          sub-en: "The Start button and its menu.", sub-es: "El botón Inicio y su menú.",
+          icon: "M5 4h4.5a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM14.5 4H19a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1h-4.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM5 13.5h4.5a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4.5a1 1 0 0 1 1-1zM14.5 13.5H19a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1h-4.5a1 1 0 0 1-1-1v-4.5a1 1 0 0 1 1-1z" },
+        { id: "notify", group: 3, title-en: "System", title-es: "Sistema", en: "Notifications", es: "Notificaciones",
+          sub-en: "What a click on the clock or the bell opens and what pops up when a notification arrives.",
+          sub-es: "Lo que abre un clic en el reloj o en la campana y lo que aparece al llegar una notificación.",
+          icon: "M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5a2 2 0 0 0 4 0" },
+        { id: "alttab", group: 3, en: "Alt + Tab", es: "Alt + Tab",
+          sub-en: "Go from one window to another, your way.", sub-es: "Pasa de una ventana a otra a tu manera.",
+          icon: "M4 5h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM19 9h1a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1" },
+        { id: "debloat", group: 3, en: "Optimizer", es: "Optimizer",
+          sub-en: "Rest what Windows ships and Z LAG Dock already replaces.", sub-es: "Deja descansar lo que Windows trae y Z LAG Dock ya sustituye.",
+          icon: "M5 19c0-8.5 5.5-14 15-14 0 9.5-5.5 15-14 15zM5 19l7-7" },
+        { id: "general", group: 3, en: "General", es: "General",
+          sub-en: "Language and the app itself.", sub-es: "Idioma y la propia aplicación.",
+          icon: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4" },
+    ];
+    out property <NavPage> current: pages[page];
+}

@@ -1,0 +1,43 @@
+// A calendar's day, the same in every calendar of Z LAG Dock: Start's board, the notifications panel and
+// the clock's panel. Rust fills them, six weeks at a time (widgets/clock.rs `weeks`).
+import { Panel } from "panel.slint";
+
+export struct DayCell {
+    day: int,
+    inside: bool, // in the month the title names (else dimmed)
+    now: bool, // today
+}
+
+export component Day inherits Rectangle {
+    in property <DayCell> d;
+    in property <color> fg;
+    in property <color> dim;
+    in property <color> accent;
+    in property <color> hover: transparent; // under the pointer (none: it isn't pressed)
+    in property <color> on-accent: Panel.on-accent;
+    in property <length> dot: min(28px, root.height - 1px);
+    in property <length> font: 12px;
+    in property <bool> square: Panel.flat;
+    in property <bool> framed; // Windows 8.1's: today in a frame
+    in property <bool> picked;
+    in property <bool> faint; // a weekend, dimmed
+    property <bool> full: root.d.now && !root.framed;
+    if root.d.now || root.picked || root.hover.alpha > 0: Rectangle {
+        width: root.dot;
+        height: root.dot;
+        border-radius: root.square ? 0px : root.dot / 2;
+        background: root.full ? root.accent : root.hover;
+        border-width: (root.framed && root.d.now) || root.picked ? (root.framed ? 2px : 1.5px) : 0px;
+        border-color: root.full ? root.fg : root.accent;
+        animate background { duration: 120ms; }
+    }
+    Text {
+        text: root.d.day;
+        color: root.full ? root.on-accent : root.d.inside ? root.fg : root.dim.with-alpha(0.35);
+        opacity: root.faint && !root.d.now ? 0.55 : 1;
+        font-size: root.font;
+        font-weight: root.d.now ? 600 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

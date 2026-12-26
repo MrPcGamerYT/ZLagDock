@@ -1,0 +1,221 @@
+// Appearance: the bar's style (a glass preset, picked from cards) and the
+// accent; "Adjust this style" tunes the glass knob by knob (touching one makes the style Custom);
+// and how opaque menus and panels are (not the bar's glass: it keeps the style). Rust:
+// settings_app/look.rs (a style copies its glass).
+import { Kit, KitGroup, KitRow, KitGlyph, KitCards, KitCard, KitNote, KitNoteAt, KitMore, KitSlider, KitSwatch, KitDots } from "../kit/kit.slint";
+import { Cfg, CfgSlider } from "cfg.slint";
+
+export global LookOpts {
+    // Style `name` with its glass (zlagdock-core's `Glass::preset`).
+    callback style(string);
+}
+
+// Tuning the glass: from now on the style is the user's own.
+global Tune {
+    public function custom() {
+        if Cfg.s("style") != "custom" {
+            Cfg.write-str("style", "custom");
+        }
+    }
+}
+
+// A glass knob (`glass.<key>`) on a slider; moving it makes the style Custom.
+component Knob inherits KitSlider {
+    in property <string> key;
+    value: Cfg.n("glass." + root.key);
+    moved(v) => {
+        Cfg.write-num("glass." + root.key, v, false);
+        Tune.custom();
+    }
+    released(v) => {
+        Cfg.write-num("glass." + root.key, v, true);
+        Tune.custom();
+    }
+}
+
+// A style's card picture: a pill of its glass, as a gradient hinting at it.
+component StyleArt inherits Rectangle {
+    in property <string> style;
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 8px - 14px;
+        width: parent.width * 0.68;
+        height: 14px;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: #ffffff59;
+        background: root.style == "glass" ? @linear-gradient(135deg, #ffffff59 0%, #ffffff14 100%)
+            : root.style == "clear" ? @linear-gradient(135deg, #ffffff2e 0%, #ffffff05 100%)
+            : root.style == "frosted" ? @linear-gradient(135deg, #dce4f58c 0%, #c8d2eb4d 100%)
+            : root.style == "midnight" ? @linear-gradient(135deg, #1b2440 0%, #0a0f1f 100%)
+            : root.style == "black" ? @linear-gradient(135deg, #1a1a1c 0%, #050506 100%)
+            : @linear-gradient(135deg, #ffffff 0%, #e9ebf0 100%);
+    }
+}
+
+export component LookPage inherits VerticalLayout {
+    property <[string]> styles: ["glass", "clear", "frosted", "midnight", "black", "white"];
+    property <string> style: Cfg.s("style");
+    property <[string]> accents: ["#4f9dff", "#a970ff", "#ff5fa2", "#ff6b4a", "#ffb02e", "#3ecf6e", "#2ec4d6", "#9aa3b2"];
+    spacing: 22px;
+
+    function style-name(s: string) -> string {
+        s == "glass" ? Kit.t("Liquid Glass", "Cristal líquido") : s == "clear" ? Kit.t("Clear", "Transparente") : s == "frosted" ? Kit.t("Frosted", "Esmerilado")
+            : s == "midnight" ? Kit.t("Midnight", "Medianoche") : s == "black" ? Kit.t("Black", "Negro") : Kit.t("White", "Blanco")
+    }
+
+    KitGroup {
+        title: root.style == "custom" ? Kit.t("Style · Custom", "Estilo · Personalizado") : Kit.t("Style", "Estilo");
+        cards := KitCards {
+            count: root.styles.length;
+            tags: false;
+            for s[i] in root.styles: KitCard {
+                x: cards.cx(i);
+                y: cards.cy(i);
+                width: cards.cw;
+                height: cards.tall;
+                name: root.style-name(s);
+                on: root.style == s;
+                clicked => {
+                    LookOpts.style(s);
+                }
+                StyleArt {
+                    style: s;
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.palette;
+            label: Kit.t("Accent color", "Color de énfasis");
+            hint: Kit.t("Open-app dots, highlights, menus and the neon (Adjust this style → Neon)", "Puntos de apps abiertas, resaltados, menús y el neón (Ajustar este estilo → Neón)");
+            KitDots {
+                colors: [#4f9dff, #a970ff, #ff5fa2, #ff6b4a, #ffb02e, #3ecf6e, #2ec4d6, #9aa3b2];
+                current: Cfg.pick("accent", root.accents);
+                value: Cfg.c("accent");
+                picked(i) => {
+                    Cfg.write-str("accent", root.accents[i]);
+                }
+                edited(c) => {
+                    Cfg.write-color("accent", c);
+                }
+            }
+        }
+        KitMore {
+            label: Kit.t("Adjust this style", "Ajustar este estilo");
+            KitNote {
+                at: KitNoteAt.under; // right under the head, room before the first row's rule
+                text: Kit.t("Touching any setting turns the style into Custom", "Al tocar cualquier ajuste el estilo pasa a Personalizado");
+            }
+            KitRow {
+                icon: KitGlyph.dropper;
+                label: Kit.t("Tint color", "Color del tinte");
+                KitSwatch {
+                    value: Cfg.c("glass.tint");
+                    edited(c) => {
+                        Cfg.write-color("glass.tint", c);
+                        Tune.custom();
+                    }
+                }
+            }
+            KitRow {
+                icon: KitGlyph.contrast;
+                label: Kit.t("Tint opacity", "Opacidad del tinte");
+                hint: Kit.t("How much the color covers what's behind", "Cuánto tapa el color lo que hay detrás");
+                Knob {
+                    key: "tintAlpha";
+                    maximum: 1;
+                    step: 0.01;
+                    factor: 100;
+                    unit: "%";
+                }
+            }
+            KitRow {
+                icon: KitGlyph.hatch;
+                label: Kit.t("Blur", "Desenfoque");
+                Knob {
+                    key: "blur";
+                    maximum: 6;
+                    step: 0.1;
+                    resolution: 0.1;
+                }
+            }
+            KitRow {
+                icon: KitGlyph.drop;
+                label: Kit.t("Liquid effect", "Efecto líquido");
+                hint: Kit.t("Bends what's behind at the edges, like a thick piece of glass. Windows 11; it uses the graphics card a little more", "Dobla lo que hay detrás en los bordes, como un cristal grueso. Windows 11; usa un poco más la gráfica");
+                Knob {
+                    key: "liquid";
+                    maximum: 1;
+                    step: 0.05;
+                    factor: 100;
+                    unit: "%";
+                }
+            }
+            KitRow {
+                icon: KitGlyph.palette;
+                label: Kit.t("Background vividness", "Viveza del fondo");
+                Knob {
+                    key: "sat";
+                    maximum: 2;
+                    step: 0.05;
+                    factor: 100;
+                    unit: "%";
+                }
+            }
+            KitRow {
+                icon: KitGlyph.sun;
+                label: Kit.t("Top highlight", "Brillo superior");
+                hint: Kit.t("Light along the top edge", "Luz en el borde de arriba");
+                Knob {
+                    key: "glow";
+                    maximum: 1.5;
+                    step: 0.05;
+                    factor: 100;
+                    unit: "%";
+                }
+            }
+            KitRow {
+                icon: KitGlyph.square;
+                label: Kit.t("Edge line", "Línea de borde");
+                hint: Kit.t("The thin 1 px rim", "El filo fino de 1 px");
+                Knob {
+                    key: "edge";
+                    maximum: 1;
+                    step: 0.02;
+                    factor: 100;
+                    unit: "%";
+                }
+            }
+            KitRow {
+                icon: KitGlyph.bulb;
+                label: Kit.t("Neon", "Neón");
+                hint: Kit.t("A glow around the bar in the accent color", "Un brillo alrededor de la barra en el color de énfasis");
+                Knob {
+                    key: "neon";
+                    maximum: 1;
+                    step: 0.05;
+                    factor: 100;
+                    unit: "%";
+                }
+            }
+        }
+    }
+
+    // Not the bar's glass: its own group (changing it keeps the style).
+    KitGroup {
+        title: Kit.t("Menus and panels", "Menús y paneles");
+        KitRow {
+            icon: KitGlyph.contrast;
+            label: Kit.t("Opacity", "Opacidad");
+            hint: Kit.t("Menus, window thumbnails, the notifications panel and the widget and tray panels. Their corners follow the bar's.", "Los menús, las miniaturas de ventanas, el panel de notificaciones y los paneles de widgets y de la bandeja. Sus esquinas siguen a las de la barra.");
+            CfgSlider {
+                key: "panelOpacity";
+                minimum: 0.8;
+                maximum: 1;
+                step: 0.01;
+                factor: 100;
+                unit: "%";
+            }
+        }
+    }
+}

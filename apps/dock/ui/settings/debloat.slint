@@ -1,0 +1,187 @@
+// Optimizer: each switch on = Z LAG Dock
+// optimizes that part of Windows while it runs (zlagdock-core's shell/debloat.rs): asleep or in
+// efficiency mode, out of RAM, still there if opened; all back on quitting. On top, what those parts take in
+// RAM now, and before resting; beside each switch, what its part does now. The figures are read
+// every 3 s while the page shows (Rust: settings_app/debloat.rs), never otherwise.
+import { Kit, KitGroup, KitRow, KitGlyph, KitNote, KitNoteAt } from "../kit/kit.slint";
+import { Cfg, CfgSwitch } from "cfg.slint";
+
+// One optimization's processes now, MB of RAM as Task Manager shows them ("Memory"): `before`,
+// what they took just before Z LAG Dock rested them (measured then); `ram`, what they take now;
+// `rested`: Z LAG Dock optimized them.
+export struct DebloatUse {
+    running: bool,
+    rested: bool,
+    before: int,
+    ram: int,
+}
+
+export global Debloat {
+    // The optimizations' (Start, search, widgets, Copilot, notifications); [] before the first read.
+    in property <[DebloatUse]> usage;
+    // Read them again (the page, every 3 s while it shows).
+    callback read();
+    // Each optimization's switch, in `usage`'s order.
+    out property <[string]> keys: ["debloatStart", "debloatSearch", "debloatWidgets", "debloatCopilot", "debloatNotify"];
+
+    // Windows' Start and notifications are optimized only while Z LAG Dock's replace them (else they're
+    // the ones in use).
+    public pure function offered(i: int) -> bool {
+        i == 0 ? Cfg.s("startMenu") != "windows" : i != 4 || Cfg.s("notifyPanel") == "Z LAG Dock"
+    }
+    public pure function wanted(i: int) -> bool {
+        offered(i) && Cfg.b(keys[i])
+    }
+    public pure function open(i: int) -> bool {
+        offered(i) && usage[i].running
+    }
+    public pure function any-open() -> bool {
+        open(0) || open(1) || open(2) || open(3) || open(4)
+    }
+    // Optimization `i`'s share of the totals: 0 what its processes take now, 1 what they took before
+    // resting (the same if they aren't), 2 what they take without being optimized.
+    public pure function part(i: int, what: int) -> float {
+        !open(i) ? 0
+            : what == 1 ? (wanted(i) && usage[i].rested ? max(usage[i].before, usage[i].ram) : usage[i].ram)
+            : what == 0 || !wanted(i) ? usage[i].ram : 0
+    }
+    public pure function total(what: int) -> float {
+        part(0, what) + part(1, what) + part(2, what) + part(3, what) + part(4, what)
+    }
+}
+
+// What an optimization's part of Windows does now: optimized (before → now), on its way, taking
+// memory, or not open. 0 ok, 1 wait, 2 uses, 3 closed.
+component Chip inherits Rectangle {
+    in property <int> kind;
+    in property <string> text;
+    property <color> ink: root.kind == 0 ? #6ee7a0 : root.kind == 1 ? Kit.text2 : root.kind == 2 ? #f5c46b : Kit.text3;
+    width: row.preferred-width;
+    height: 22px;
+    border-radius: 11px;
+    background: root.kind == 0 ? #6ee7a01f : root.kind == 1 ? #ffffff0f : root.kind == 2 ? #f5c46b1f : transparent;
+    animate background { duration: Kit.ms(180ms); easing: ease-out; }
+    row := HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 5px;
+        if root.kind == 0: Path {
+            y: (22px - 12px) / 2;
+            width: 12px;
+            height: 12px;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            commands: "M3.5 8.5l3 3 6-7";
+            stroke: root.ink;
+            stroke-width: 2px * 12 / 16;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+        Text {
+            text: root.text;
+            font-size: Kit.small;
+            color: root.ink;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// One optimization's row: its switch, and beside it what its part of Windows does now.
+component Optimization inherits KitRow {
+    in property <int> index;
+    property <DebloatUse> u: Debloat.usage[root.index];
+    property <bool> read: root.index < Debloat.usage.length;
+    property <int> kind: !root.u.running ? 3 : Debloat.wanted(root.index) ? (root.u.rested ? 0 : 1) : 2;
+    if root.read: Rectangle {
+        width: chip.width + 4px;
+        chip := Chip {
+            x: 0;
+            y: (parent.height - self.height) / 2;
+            kind: root.kind;
+            text: root.kind == 3 ? Kit.t("Not open", "No está abierto")
+                : root.kind == 0 ? (root.u.before > root.u.ram ? root.u.before + " → " : "") + root.u.ram + " MB"
+                : root.kind == 1 ? Kit.t("Optimizing…", "Optimizando…")
+                : Kit.t("Takes ", "Ocupa ") + root.u.ram + " MB";
+        }
+    }
+    CfgSwitch {
+        key: Debloat.keys[root.index];
+    }
+}
+
+export component DebloatPage inherits VerticalLayout {
+    property <float> now: Debloat.total(0);
+    property <float> before: Debloat.total(1);
+    spacing: 22px;
+    init => {
+        Debloat.read();
+    }
+    Timer {
+        interval: 3s;
+        triggered => {
+            Debloat.read();
+        }
+    }
+
+    KitGroup {
+        KitRow {
+            icon: KitGlyph.memory;
+            label: Kit.t("RAM these parts of Windows take now", "RAM que ocupan ahora estas partes de Windows");
+            hint: Debloat.usage.length == 0 ? ""
+                : !Debloat.any-open() ? Kit.t("None of them is open.", "Ninguna está abierta.")
+                : root.before > root.now ? Kit.t("Before resting: ", "Antes del reposo: ") + root.before + " MB"
+                : Debloat.total(2) > 0 ? Kit.t("Turn on the optimizations below and they'll take less.", "Activa las optimizaciones de abajo y ocuparán menos.") : "";
+            if Debloat.any-open(): Text {
+                text: root.now + " MB";
+                font-size: 18px;
+                font-weight: 600;
+                color: Kit.text;
+                vertical-alignment: center;
+            }
+        }
+    }
+    KitGroup {
+        title: Kit.t("Optimizations", "Optimizaciones");
+        KitNote {
+            at: KitNoteAt.lead;
+            text: Kit.t("Each one puts that part of Windows to rest while Z LAG Dock runs: it takes less RAM and CPU, and still works if you open it. When Z LAG Dock closes, everything goes back to normal.", "Cada una deja esa parte de Windows en reposo mientras Z LAG Dock está abierto: ocupa menos RAM y CPU, y sigue funcionando si la abres. Al cerrar Z LAG Dock, todo vuelve a la normalidad.");
+        }
+        if Debloat.offered(0): Optimization {
+            icon: KitGlyph.start;
+            label: Kit.t("Optimize Windows Start", "Optimizar el Inicio de Windows");
+            hint: Kit.t("You use Z LAG Dock's: Windows' sleeps, without RAM or CPU.", "Usas el de Z LAG Dock: el de Windows duerme, sin RAM ni CPU.");
+        }
+        if Debloat.offered(4): Optimization {
+            index: 4;
+            icon: KitGlyph.bell;
+            label: Kit.t("Optimize Windows notifications", "Optimizar las notificaciones de Windows");
+            hint: Kit.t("You use Z LAG Dock's: Windows' sleep, without RAM.", "Usas las de Z LAG Dock: las de Windows duermen, sin RAM.");
+        }
+        Optimization {
+            index: 1;
+            icon: KitGlyph.search;
+            label: Kit.t("Optimize Windows Search", "Optimizar la búsqueda de Windows");
+            hint: Kit.t("Win + S still opens it; the first time takes a little longer.", "Win + S la sigue abriendo; la primera vez tarda un poco más.");
+        }
+        Optimization {
+            index: 2;
+            icon: KitGlyph.widgets;
+            label: Kit.t("Optimize Windows Widgets", "Optimizar los widgets de Windows");
+            hint: Kit.t("The news and weather board on Win + W.", "El panel de noticias y tiempo de Win + W.");
+        }
+        Optimization {
+            index: 3;
+            icon: KitGlyph.spark;
+            label: Kit.t("Optimize Copilot", "Optimizar Copilot");
+            hint: Kit.t("Still works if you open it.", "Sigue funcionando si lo abres.");
+        }
+        KitRow {
+            icon: KitGlyph.search;
+            label: Kit.t("Remove Bing from Windows Search", "Quitar Bing de la búsqueda de Windows");
+            hint: Kit.t("No more web results and suggestions in it.", "Deja de mostrar resultados y sugerencias de internet.");
+            CfgSwitch {
+                key: "debloatBing";
+            }
+        }
+    }
+}

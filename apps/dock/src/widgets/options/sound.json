@@ -1,0 +1,24 @@
+{
+  "text": { "type": "enum", "default": "none", "values": ["none", "value"] },
+  "wheel": { "type": "bool", "default": true },
+  "wheelStep": { "type": "number", "default": 2, "min": 1, "max": 20, "int": true, "step": 1, "unit": "%" },
+  "hover": {
+    "type": "object",
+    "fields": {
+      "head": { "type": "bool", "default": true },
+      "mute": { "type": "bool", "default": true },
+      "slider": { "type": "bool", "default": true },
+      "value": { "type": "bool", "default": true },
+      "devices": { "type": "bool", "default": true },
+      "mic": { "type": "bool", "default": false },
+      "apps": { "type": "bool", "default": true },
+      "appMute": { "type": "bool", "default": true },
+      "appValue": { "type": "bool", "default": true },
+      "appsMax": { "type": "number", "default": 0, "min": 0, "max": 12, "int": true, "step": 1 },
+      "appsRows": { "type": "number", "default": 4, "min": 2, "max": 12, "int": true, "step": 1 },
+      "wheel": { "type": "bool", "default": false },
+      "wheelStep": { "type": "number", "default": 2, "min": 1, "max": 20, "int": true, "step": 1, "unit": "%" },
+      "link": { "type": "bool", "default": true }
+    }
+  }
+}
