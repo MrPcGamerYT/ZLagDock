@@ -40,13 +40,13 @@ const IID_IUNKNOWN: GUID = GUID {
     data1: 0,
     data2: 0,
     data3: 0,
-    data4: [0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0x46],
+    data4: [0xc0, 0, 0, 0, 0, 0, 0, 0x46],
 };
 const IID_ICLASSFACTORY: GUID = GUID {
     data1: 1,
     data2: 0,
     data3: 0,
-    data4: [0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0x46],
+    data4: [0xc0, 0, 0, 0, 0, 0, 0, 0x46],
 };
 
 const S_OK_HR: HRESULT = HRESULT(0);
