@@ -144,7 +144,7 @@ pub const WIDGET_TYPES: &[&str] = &["ai", "clock", "media", "weather", "system",
 pub const TRAY_ICONS: &[(&str, &str)] = &[("volume", "sound"), ("network", "network"), ("power", "battery"), ("bluetooth", "bluetooth"), ("notifications", "notifications"), ("keyboard", "keyboard"), ("awake", "awake")];
 
 /// The tray icons whose Windows panel is Quick Settings over a page of its own.
-const QS_ICONS: [&str; 4] = ["volume", "network", "bluetooth", "power"];
+const QS_ICONS: [&str; 4] = ["volume", "network", "power", "bluetooth"];
 
 /// Click `name` has until the user picks one: "auto" for the Quick Settings icons (see
 /// [`resolve_click`]), "flyout" (Windows' panel) for the rest.

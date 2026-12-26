@@ -512,6 +512,11 @@ pub fn apply_theme(s: &Settings, th: &Theme, color: Option<&str>, defaults: &dyn
         .collect();
     out.widgets.retain(|w| !settings::TRAY_ICONS.iter().any(|&(_, k)| k == w.kind));
     out.bubble_order.retain(|k| !gone.contains(k));
+    // A theme with bubbles of its own rebuilds the structural spots too (main/tray/start
+    // come back from its list or the dock's defaults, not from the kept order).
+    if !th.bubbles.is_empty() {
+        out.bubble_order.retain(|k| !matches!(k.as_str(), "main" | "tray" | "start"));
+    }
     let own_start = out.start_icon == "custom";
     if let Some(tp) = template(th.base) {
         out = apply(&out, tp);
