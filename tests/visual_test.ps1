@@ -1,11 +1,15 @@
 # Full visual test: drives the real dock on a Windows runner desktop and
 # screenshots every fix. A borderless marker window behind the dock logs and
-# paints every click it receives (red dots), proving what fell through.
-#   1 dock over marker            6 after dragging the icon back
-#   2 transparent corner click    7 tray icon auto-click (stock QS on 24H2+)
-#   3 pill background click       8 maximized app -> Smart hides the dock
-#   4 after dragging icon out     9 app restored -> dock back on top
-#   5 hidden-icons panel open    10 dock hosted inside explorer.exe (no exe)
+# paints every click it receives (red dots), proving what fell through. The
+# system icons (sound, network, battery, Bluetooth) sit OUTSIDE the tray by
+# default; a tiny tray app gives the tray a real icon to drag.
+#   01 dock: status icons out of the tray, tray app in the tray
+#   02 click in the transparent gap between bubbles  -> marker dot (through)
+#   03 click on the pill's background                -> no marker dot (dock's)
+#   04 hidden-icons panel                            07 sound bubble click
+#   05 tray app dragged in                           08 maximized app -> Smart hides
+#   06 tray app dragged out and back in              09 restored      -> dock back
+#                                                    10 hosted in explorer.exe, no exe
 param([string]$OutDir = '', [string]$Exe = '')
 $ErrorActionPreference = 'Continue'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'This test only runs on a GitHub Actions runner.' }
@@ -54,6 +58,26 @@ function Save-Screen {
         $graphics.Dispose(); $bitmap.Dispose()
         Write-Host "screenshot $Name.jpg saved"
     } catch { Write-Host "screenshot $Name failed: $_" }
+}
+# Runs of non-marker pixels along a screen row: the dock's pills (glass over
+# the navy marker), gaps of navy between them. Returns @{L;R;W} segments.
+function Get-Segments([int]$Y) {
+    $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $bmp = New-Object Drawing.Bitmap $bounds.Width, 1
+    $g = [Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen(0, $Y, 0, 0, [Drawing.Size]::new($bounds.Width, 1))
+    $segs = @(); $start = -1
+    for ($x = 0; $x -lt $bounds.Width; $x++) {
+        $p = $bmp.GetPixel($x, 0)
+        $diff = [Math]::Abs([int]$p.R) + [Math]::Abs([int]$p.G) + [Math]::Abs([int]$p.B - 128)
+        if ($diff -gt 60 -and $start -lt 0) { $start = $x }
+        if ($diff -le 60 -and $start -ge 0) {
+            if ($x - $start -ge 24) { $segs += [pscustomobject]@{ L = $start; R = $x; W = $x - $start } }
+            $start = -1
+        }
+    }
+    $g.Dispose(); $bmp.Dispose()
+    return $segs
 }
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -155,6 +179,23 @@ if (Test-Path $clickLog) { Remove-Item $clickLog -Force }
 $marker = Start-Process $markerExe -ArgumentList "`"$clickLog`"" -PassThru
 Start-Sleep -Seconds 2
 
+# --- a tiny tray app, so the tray has a real icon to drag ---
+$traySrc = Join-Path $OutDir 'trayapp.cs'
+$trayExe = Join-Path $OutDir 'trayapp.exe'
+Set-Content $traySrc @'
+using System; using System.Drawing; using System.Windows.Forms;
+public class TrayApp {
+    public static void Main() {
+        var ni = new NotifyIcon();
+        ni.Icon = SystemIcons.Information; ni.Text = "ZT Tray App"; ni.Visible = true;
+        Application.Run();
+    }
+}
+'@
+& $csc /nologo /target:winexe /out:$trayExe /r:System.Windows.Forms.dll /r:System.Drawing.dll $traySrc | Out-Host
+$trayApp = Start-Process $trayExe -PassThru
+Start-Sleep -Seconds 2
+
 # --- dock (dev-overlay: no shell takeover on the runner) ---
 $settingsDir = Join-Path $env:APPDATA 'ZLagDock'
 New-Item -ItemType Directory -Path $settingsDir -Force | Out-Null
@@ -165,19 +206,19 @@ function Get-Bar([int]$Pid_) {
     $s = [ZT]::BarWin($Pid_)
     if (-not $s) { return $null }
     $a = $s -split ' '
-    $h = [int](($a[4] - $a[2]))
+    $h = [int]($a[4] - $a[2])
     return [pscustomobject]@{
         Hwnd = [long]$a[0]; L = [int]$a[1]; T = [int]$a[2]; R = [int]$a[3]; B = [int]$a[4]
         W = [int]($a[3] - $a[1]); H = $h
-        PillX = [int](($a[1] + $a[3]) / 2); PillY = [int]($a[2] + $h * 0.78)
+        PillY = [int]($a[2] + $h * 0.78)
     }
 }
 $bar = $null
 for ($i = 0; $i -lt 25 -and -not $bar; $i++) { Start-Sleep -Seconds 1; $bar = Get-Bar $dock.Id }
 Start-Sleep -Seconds 2
 Record 'dock-bar-found' ([bool]$bar) ("pid={0} rect={1} W={2}" -f $dock.Id, $(if ($bar) { "$($bar.L),$($bar.T)-$($bar.R),$($bar.B)" } else { 'none' }), $(if ($bar) { $bar.W } else { 0 }))
-if (-not $bar) { Save-Screen '00-no-dock'; Stop-Process -Id $dock.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $marker.Id -Force -ErrorAction SilentlyContinue; Complete-Test }
-Save-Screen '01-dock-over-marker'
+if (-not $bar) { Save-Screen '00-no-dock'; Stop-Process -Id $dock.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $marker.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $trayApp.Id -Force -ErrorAction SilentlyContinue; Complete-Test }
+Save-Screen '01-dock-icons-outside-tray'
 
 function Read-Clicks {
     if (-not (Test-Path $clickLog)) { return @() }
@@ -186,69 +227,102 @@ function Read-Clicks {
     })
 }
 function Near($pts, $x, $y, $tol) { return [bool]($pts | Where-Object { [Math]::Abs($_.X - $x) -le $tol -and [Math]::Abs($_.Y - $y) -le $tol } | Select-Object -First 1) }
-
-# --- 1+2: transparent corner clicks through; pill background does not ---
-$gapX = $bar.L + 6; $gapY = $bar.B - 6
-[ZT]::Click($gapX, $gapY); Start-Sleep -Seconds 1
-Save-Screen '02-gap-click-through'
-$hits = Read-Clicks
-Record 'gap-click-through' (Near $hits $gapX $gapY 8) ("click {0},{1}; marker got: {2}" -f $gapX, $gapY, (($hits | ForEach-Object { "$($_.X),$($_.Y)" }) -join ' '))
-
-[ZT]::Click($bar.PillX, $bar.PillY); Start-Sleep -Seconds 1
-Save-Screen '03-pill-click-held'
-Record 'pill-click-held' (-not (Near (Read-Clicks) $bar.PillX $bar.PillY 8)) ("click {0},{1}; marker clicks total={2}" -f $bar.PillX, $bar.PillY, (Read-Clicks).Count)
-if ($bar = Get-Bar $dock.Id) { } # refresh geometry
-
-# --- 3: drag a tray icon out, then back in ---
-$unpinned = $false; $iconPt = $null; $w0 = $bar.W
-for ($try = 0; $try -lt 5 -and -not $unpinned; $try++) {
-    $x = $bar.R - 170 - $try * 24
-    [ZT]::Drag($x, $bar.PillY, $x, $bar.PillY - 280)
-    Start-Sleep -Seconds 1
-    $b2 = Get-Bar $dock.Id
-    if ($b2 -and $b2.W -lt $w0 - 16) { $unpinned = $true; $iconPt = $x; $bar = $b2 }
+function Get-MainSeg {
+    $segs = @(Get-Segments $bar.PillY)
+    return ($segs | Sort-Object W -Descending | Select-Object -First 1)
 }
-Record 'tray-icon-dragged-out' $unpinned ("width {0} -> {1} at x={2}" -f $w0, $(if ($bar) { $bar.W } else { 0 }), $iconPt)
-Save-Screen '04-after-drag-out'
-$draggedBack = $false
-if ($unpinned) {
-    # open the hidden-icons panel from the chevron (rightmost tray slot, before the clock)
-    $panel = $null
-    foreach ($coff in @(120, 145, 95, 170)) {
-        [ZT]::Click($bar.R - $coff, $bar.PillY); Start-Sleep -Seconds 1
+function Get-SoundSeg($main) {
+    if (-not $main) { return $null }
+    $segs = @(Get-Segments $bar.PillY) | Where-Object { $_.L -gt $main.R } | Sort-Object L
+    return ($segs | Select-Object -First 1)
+}
+function Open-Panel {
+    # click the chevron (rightmost tray slot, left of the clock) until the panel window shows
+    $main = Get-MainSeg
+    $right = if ($main) { $main.R } else { $bar.R }
+    foreach ($off in @(150, 130, 170, 110, 190)) {
+        [ZT]::Click($right - $off, $bar.PillY); Start-Sleep -Seconds 1
         $wins = [ZT]::WindowsOf($dock.Id) | ForEach-Object { $a = $_ -split ' '; [pscustomobject]@{ H = [long]$a[0]; W = [int]$a[1]; Ht = [int]$a[2] } }
         $cand = $wins | Where-Object { $_.H -ne $bar.Hwnd -and $_.Ht -ge 70 -and $_.W -ge 100 } | Select-Object -First 1
-        if ($cand) { $panel = $cand; break }
+        if ($cand) { return $cand }
         [ZT]::Click(60, 60) # marker: dismiss whatever opened
     }
-    Save-Screen '05-hidden-panel-open'
-    if ($panel) {
-        $pa = ([ZT]::RectOf($panel.H)) -split ' '
-        # first cell of the panel list (cells are a touch under 2rem; its centre is a safe grab)
-        $cellX = [int]$pa[0] + 36; $cellY = [int]$pa[1] + 36
-        [ZT]::Drag($cellX, $cellY, $bar.PillX, $bar.PillY)
-        Start-Sleep -Seconds 1
-        $b3 = Get-Bar $dock.Id
-        if ($b3) { $bar = $b3 }
-        $draggedBack = $bar.W -gt $w0 - 20
-    }
+    return $null
 }
-Save-Screen '06-after-drag-back'
-Record 'tray-icon-dragged-back' $draggedBack ("bar width now {0} (was {1} full, {2} after drag-out)" -f $(if ($bar) { $bar.W } else { 0 }), $w0, $(if ($unpinned) { 'shrunk' } else { 'n/a' }))
 
-# --- 4: tray icon auto-click opens its panel (stock QS on 24H2+) ---
-$opened = $false
-if ($iconPt) {
-    $beforeWins = @([ZT]::WindowsOf($dock.Id))
-    [ZT]::Click($iconPt, $bar.PillY); Start-Sleep -Seconds 2
-    Save-Screen '07-volume-click'
-    $afterWins = @([ZT]::WindowsOf($dock.Id))
-    $newCount = ($afterWins | Where-Object { $beforeWins -notcontains $_ }).Count
-    $opened = $newCount -gt 0
-    Record 'tray-icon-autoclick-opens' $opened ("new dock windows after icon click: {0}" -f $newCount)
+# --- 1+2: the transparent gap between bubbles clicks through; the pill does not ---
+$main = Get-MainSeg
+$sound = Get-SoundSeg $main
+Record 'status-icons-outside-tray' ([bool]$sound) ("segments at pill row: {0}" -f ((@(Get-Segments $bar.PillY) | ForEach-Object { "$($_.L)-$($_.R)" }) -join ' '))
+if ($main -and $sound) {
+    $gapX = [int](($main.R + $sound.L) / 2); $gapY = $bar.PillY
+    [ZT]::Click($gapX, $gapY); Start-Sleep -Seconds 1
+    Save-Screen '02-gap-click-through'
+    Record 'gap-click-through' (Near (Read-Clicks) $gapX $gapY 8) ("click {0},{1} (between main pill and sound bubble); marker got: {2}" -f $gapX, $gapY, ((Read-Clicks | ForEach-Object { "$($_.X),$($_.Y)" }) -join ' '))
+    $pillX = [int]($main.L + $main.W * 0.4)
+    [ZT]::Click($pillX, $gapY); Start-Sleep -Seconds 1
+    Save-Screen '03-pill-click-held'
+    Record 'pill-click-held' (-not (Near (Read-Clicks) $pillX $gapY 8)) ("click {0},{1} on the pill; marker clicks total={2}" -f $pillX, $gapY, (Read-Clicks).Count)
 } else {
-    Record 'tray-icon-autoclick-opens' $false 'no tray icon point was found in the drag step'
-    Save-Screen '07-volume-click'
+    Record 'gap-click-through' $false 'pixel scan found no separate sound bubble segment'
+    Record 'pill-click-held' $false 'pixel scan found no separate sound bubble segment'
+    Save-Screen '02-gap-click-through'
+}
+
+# --- 3: drag the tray app in, out, and back in ---
+$panel = Open-Panel
+Save-Screen '04-hidden-panel-open'
+$wFull = $bar.W
+$draggedIn = $false
+if ($panel) {
+    $pa = ([ZT]::RectOf($panel.H)) -split ' '
+    [ZT]::Drag([int]$pa[0] + 36, [int]$pa[1] + 36, [int]($main.L + $main.W * 0.5), $bar.PillY)
+    Start-Sleep -Seconds 1
+    $b = Get-Bar $dock.Id; if ($b) { $bar = $b }
+    $draggedIn = $bar.W -gt $wFull + 12
+}
+Record 'tray-app-dragged-in' $draggedIn ("width {0} -> {1}" -f $wFull, $bar.W)
+Save-Screen '05-tray-app-on-bar'
+$main = Get-MainSeg
+$draggedOut = $false
+for ($try = 0; $try -lt 6 -and -not $draggedOut; $try++) {
+    $x = $main.R - 150 - $try * 22
+    $wBefore = (Get-Bar $dock.Id).W
+    [ZT]::Drag($x, $bar.PillY, $x, $bar.PillY - 280)
+    Start-Sleep -Seconds 1
+    $b = Get-Bar $dock.Id
+    if ($b -and $b.W -lt $wBefore - 16) { $draggedOut = $true; $bar = $b }
+}
+Record 'tray-app-dragged-out' $draggedOut ("width now {0}" -f $bar.W)
+$panel = Open-Panel
+Save-Screen '06-hidden-panel-again'
+$draggedBack = $false
+if ($panel) {
+    $pa = ([ZT]::RectOf($panel.H)) -split ' '
+    $main = Get-MainSeg
+    [ZT]::Drag([int]$pa[0] + 36, [int]$pa[1] + 36, [int]($main.L + $main.W * 0.5), $bar.PillY)
+    Start-Sleep -Seconds 1
+    $b = Get-Bar $dock.Id; if ($b) { $bar = $b }
+    $draggedBack = $bar.W -gt $wFull
+}
+Record 'tray-app-dragged-back' $draggedBack ("width back to {0} (full was {1})" -f $bar.W, $wFull)
+
+# --- 4: the sound bubble (outside the tray) opens its panel on click ---
+$main = Get-MainSeg; $sound = Get-SoundSeg $main
+$soundOpened = $false
+if ($sound) {
+    $sx = [int](($sound.L + $sound.R) / 2)
+    $exp = Get-Process ShellExperienceHost -ErrorAction SilentlyContinue | Select-Object -First 1
+    $before = @([ZT]::WindowsOf($dock.Id)) + @([ZT]::WindowsOf($(if ($exp) { $exp.Id } else { 0 })))
+    [ZT]::Click($sx, $bar.PillY); Start-Sleep -Seconds 2
+    Save-Screen '07-sound-bubble-click'
+    $after = @([ZT]::WindowsOf($dock.Id)) + @([ZT]::WindowsOf($(if ($exp) { $exp.Id } else { 0 })))
+    $newCount = ($after | Where-Object { $before -notcontains $_ }).Count
+    $soundOpened = $newCount -gt 0
+    Record 'sound-outside-click-works' $soundOpened ("click {0},{1}; new panel windows: {2}" -f $sx, $bar.PillY, $newCount)
+} else {
+    Record 'sound-outside-click-works' $false 'no sound bubble segment found'
+    Save-Screen '07-sound-bubble-click'
 }
 [ZT]::Click(60, 60) # dismiss panels onto the marker
 
@@ -281,6 +355,7 @@ Inspect 'crash-resilience' '205 lock sites poison-tolerant; tray drag cannot pan
 
 # --- 6: hosted proxy DLL in explorer.exe, no exe process ---
 Stop-Process -Id $dock.Id -Force -ErrorAction SilentlyContinue
+Stop-Process -Id $trayApp.Id -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 $bin = Split-Path $Exe -Parent
 $shimSrc = Join-Path $bin 'ZLagDockShim.dll'
@@ -311,7 +386,6 @@ $mod = $false
 try { $mod = [bool]($exp.Modules | Where-Object { $_.FileName -like '*ZLagDockShim*' }) } catch { }
 Record 'shim-module-loaded' $mod 'ZLagDockShim.dll in explorer.exe module list'
 Save-Screen '10-hosted-in-explorer'
-# cleanup: unregister and restart Explorer so the runner ends clean
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null
 reg delete $delay /v ZLagDock /f | Out-Null

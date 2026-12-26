@@ -669,7 +669,7 @@ impl Default for Settings {
 /// (`folder_close_on_launch` was on by default for its first hours). 4: the Keep awake widget is its
 /// tray icon taken out onto the bar (`awake_icon`). 5: the clock's panel starts with the time, the
 /// date and the week too (`fuller_clock`), and the AI usage panel says what's left.
-pub const SCHEMA: u32 = 7;
+pub const SCHEMA: u32 = 8;
 
 impl Settings {
     /// Previews (nightly builds) are offered as updates, not only stable releases.
@@ -775,7 +775,15 @@ fn tray_clock() -> WidgetInstance {
 pub fn parse(text: Option<&str>) -> Settings {
     let saved = text.and_then(|t| serde_json::from_str::<Value>(t).ok());
     let Some(Value::Object(mut saved)) = saved else {
-        return Settings { widgets: vec![tray_clock()], ..Default::default() };
+        // A fresh install: the tray clock, and the status icons out of the tray on the bar
+        // (their clicks work there; the tray keeps the apps' icons). Reverse order, so they
+        // line up sound, network, battery, Bluetooth after the main bar.
+        let mut s = Settings { widgets: vec![tray_clock()], ..Default::default() };
+        s.bubble_order = vec!["main".into()];
+        for name in QS_ICONS.iter().rev() {
+            take_out(&mut s, name);
+        }
+        return s;
     };
     // Installed before the welcome existed: not shown it.
     saved.entry("onboarded").or_insert(Value::Bool(true));
@@ -870,6 +878,17 @@ pub fn parse(text: Option<&str>) -> Settings {
                 if icon.click == "flyout" {
                     icon.click = "auto".into();
                 }
+            }
+        }
+    }
+    if !(schema >= 8.0) {
+        // The status icons live outside the tray by default (their clicks work there; the
+        // tray keeps the apps' icons): sound, network, battery and Bluetooth take their own
+        // bubble beside the tray, unless already out or hidden by the user. Reverse order,
+        // so they line up sound, network, battery, Bluetooth after the main bar.
+        for name in QS_ICONS.iter().rev() {
+            if !s.tray_system.get(*name).is_some_and(|c| !c.show) {
+                take_out(&mut s, name);
             }
         }
     }
@@ -1503,7 +1522,11 @@ mod tests {
     #[test]
     fn loads_like_settings_ts() {
         let fresh = parse(None);
-        assert_eq!(fresh.widgets, vec![tray_clock()]);
+        // Fresh: the tray clock, and the status icons out of the tray on the bar.
+        assert_eq!(
+            fresh.widgets.iter().map(|w| (w.kind.as_str(), w.place)).collect::<Vec<_>>(),
+            [("clock", Place::Tray), ("bluetooth", Place::Bubble), ("battery", Place::Bubble), ("network", Place::Bubble), ("sound", Place::Bubble)]
+        );
         assert_eq!((fresh.icon_size, fresh.radius, fresh.magnify_scale), (28.0, 22.0, 1.6));
         // The "Dock" design's layout (presets.rs), without its magnifier: centred, floating, nothing split off.
         assert!(fresh.floating && !fresh.full_width && !fresh.spread && !fresh.split_start && !fresh.split_tray);
@@ -1519,7 +1542,7 @@ mod tests {
         }
         // Pre-schema file: gets the tray clock; no glass: the style's preset.
         let old = parse(Some(r#"{"style":"midnight","iconSize":48}"#));
-        assert_eq!((old.icon_size, old.schema, old.widgets.len()), (48.0, SCHEMA, 1));
+        assert_eq!((old.icon_size, old.schema, old.widgets.len()), (48.0, SCHEMA, 5));
         assert_eq!(old.glass, Glass::preset("midnight"));
         // A bad value keeps its default, the rest still loads; unknown widget types are dropped.
         let s = parse(Some(
@@ -1530,7 +1553,8 @@ mod tests {
         assert_eq!((s.icon_size, s.radius, s.position), (28.0, 10.0, Position::Top));
         assert_eq!(s.glass.tint, "#000000");
         assert_eq!(s.glass.tint_alpha, 0.04); // missing glass fields: defaults
-        assert_eq!(s.widgets.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(s.widgets[0].id, "a");
+        assert_eq!(s.widgets.len(), 5); // its clock, plus the status icons taken out (schema 8)
         // A retired type (the quick toggles widget) goes, and its bubbles with it; a group someone
         // else is still in stays.
         let r = parse(Some(
@@ -1538,7 +1562,8 @@ mod tests {
                 "widgets":[{"id":"t1","type":"toggles","place":"bubble"},{"id":"t2","type":"toggles","place":"bubble","group":"g1"},
                            {"id":"t3","type":"toggles","place":"bubble","group":"g2"},{"id":"c","type":"clock","place":"bubble","group":"g2"}]}"#,
         ));
-        assert_eq!((r.widgets.len(), r.bubble_order.join(" ")), (1, "main g:g2".into()));
+        assert_eq!(r.widgets.len(), 5); // the clock left, plus the status icons taken out (schema 8)
+        assert!(r.bubble_order[0] == "main" && r.bubble_order.last().is_some_and(|k| k == "g:g2"));
         // Round trip keeps the stored JSON names.
         let j = serde_json::to_value(&s).unwrap();
         assert!(j.get("iconSize").is_some() && j.get("magnifyScale").is_some() && j["widgets"][0]["type"] == "clock");
@@ -1592,15 +1617,18 @@ mod tests {
         // The first sound widget gives the icon its look (its panel off: nothing on hover; its
         // "settings" click was the mixer); it was next to the tray, where the icon is: it goes
         // (`back_in_tray`), and the second, in a bubble, is the icon out on the bar.
-        assert_eq!(s.widgets.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["c", "b", "s2"]);
-        assert_eq!(s.bubble_order.join(" "), "main g:g1 w:s2 w:n1");
+        assert_eq!(s.widgets.iter().take(3).map(|w| w.id.as_str()).collect::<Vec<_>>(), ["c", "b", "s2"]);
+        assert_eq!(s.widgets.len(), 5); // plus network and Bluetooth, taken out by schema 8
+        let nw = s.taken_out("network").map(|w| w.id.clone()).unwrap();
+        let bt = s.taken_out("bluetooth").map(|w| w.id.clone()).unwrap();
+        assert_eq!(s.bubble_order.join(" "), format!("main w:{nw} w:{bt} g:g1 w:s2 w:n1"));
         assert_eq!(s.taken_out("volume").map(|w| w.id.as_str()), Some("s2"));
         let v = &s.tray_system["volume"];
         assert!(v.hover == "none" && v.click == "mixer");
         assert_eq!(v.opts, json!({ "text": "none", "wheelStep": 5 }));
-        // No network widget: the icon stays in the tray, keeps its panel and click; the old
-        // widget defaults in `pop` (its name beside it, a click) aren't the icon's look.
-        assert!(s.taken_out("network").is_none());
+        // No network widget in the file: schema 8 took the icon out; it keeps its panel and
+        // click, and the old widget defaults in `pop` aren't the icon's look all the same.
+        assert!(s.taken_out("network").is_some());
         let n = &s.tray_system["network"];
         assert_eq!((n.click.as_str(), &n.opts), ("networks", &json!({ "hover": { "ip": false } })));
         // Saved again it stays as it is (schema 2: no second migration).
@@ -1618,10 +1646,14 @@ mod tests {
         assert_eq!((a.click.as_str(), a.hover.as_str()), ("flyout", "panel"));
         assert_eq!(a.opts, json!({ "time": "end", "click": "60", "hover": { "until": false } }));
         // Where it was, once.
-        assert_eq!((s.widgets.len(), s.taken_out("awake").map(|w| w.id.as_str()), s.bubble_order.join(" ")), (1, Some("a"), "main w:a".into()));
+        assert_eq!(s.widgets.len(), 5); // the cup, plus the status icons taken out (schema 8)
+        assert_eq!(s.taken_out("awake").map(|w| w.id.as_str()), Some("a"));
+        let order = |n: &str| s.taken_out(n).map(|w| w.id.clone()).unwrap();
+        assert_eq!(s.bubble_order.join(" "), format!("main w:{} w:{} w:{} w:{} w:a", order("volume"), order("network"), order("power"), order("bluetooth")));
         // Next to the tray: in it. Its click and panel as they were.
         let s = parse(Some(r#"{"schema":3,"widgets":[{"id":"a","type":"awake","place":"tray","opts":{"click":"none","pop":false}}]}"#));
-        assert!(s.widgets.is_empty() && s.tray_system["awake"].always);
+        assert_eq!(s.widgets.len(), 4); // only the status icons schema 8 took out; the cup is an icon again
+        assert!(s.tray_system["awake"].always && s.taken_out("awake").is_none());
         assert_eq!((s.tray_system["awake"].click.as_str(), s.tray_system["awake"].hover.as_str()), ("none", "none"));
         // Without the widget nothing changes: the cup only while it's on.
         assert_eq!(parse(Some(r#"{"schema":3}"#)).tray_system.get("awake"), None);
@@ -1678,7 +1710,9 @@ mod tests {
         assert_eq!(s.bubble_order.join(" "), "start main w:x");
         // Only one per icon, whatever a file says.
         let two = parse(Some(r#"{"schema":2,"widgets":[{"id":"a","type":"network","place":"dock"},{"id":"b","type":"network","place":"bubble"}],"bubbleOrder":["main","w:b"]}"#));
-        assert_eq!((two.widgets.len(), two.widgets[0].id.as_str(), two.bubble_order.join(" ")), (1, "a", "main".into()));
+        assert_eq!((two.widgets.len(), two.widgets[0].id.as_str()), (4, "a")); // network kept, the other three taken out (schema 8)
+        assert_eq!(two.bubble_order[0], "main");
+        assert_eq!(two.bubble_order.len(), 4);
         // One next to the tray is the icon in the tray: not out, and gone on load (its options are
         // the icon's, untouched); taking it out then makes one of its own.
         let mut v = Settings { widgets: vec![WidgetInstance { id: "p".into(), kind: "battery".into(), place: Place::Tray, group: None, opts: json!({}) }], ..Default::default() };
@@ -1686,7 +1720,8 @@ mod tests {
         take_out(&mut v, "power");
         assert!(v.widgets.len() == 1 && v.widgets[0].place == Place::Bubble && v.taken_out("power").is_some());
         let tray = parse(Some(r#"{"schema":3,"traySystem":{"power":{"show":true,"opts":{"text":"beside"}}},"widgets":[{"id":"p","type":"battery","place":"tray"},{"id":"w","type":"weather","place":"tray"}]}"#));
-        assert_eq!(tray.widgets.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["w"]);
+        assert_eq!(tray.widgets[0].id, "w"); // the weather widget; the battery is out on the bar now (schema 8)
+        assert!(tray.taken_out("power").is_some());
         assert_eq!(tray.tray_system["power"].opts, json!({ "text": "beside" }));
     }
 
