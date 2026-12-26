@@ -93,7 +93,7 @@ pub fn quick_settings(page: &str) {
             format!("ms-actioncenter:controlcenter/{page}"),
             "ms-controlcenter:".to_string(),
         ];
-        if !uris.iter().any(|&u| apps::open_quiet(u)) {
+        if !uris.iter().any(|u| apps::open_quiet(u)) {
             winkey(0x41); // Win+A: Quick Settings (11) / Action Center (10)
         }
     });
@@ -104,7 +104,7 @@ pub fn quick_settings(page: &str) {
 pub fn networks() {
     std::thread::spawn(|| {
         let uris = ["ms-availablenetworks:", "ms-controlcenter:", "ms-actioncenter:controlcenter/wifi"];
-        if !uris.iter().any(|&u| apps::open_quiet(u)) {
+        if !uris.iter().any(|u| apps::open_quiet(u)) {
             winkey(0x41); // Win+A
         }
     });

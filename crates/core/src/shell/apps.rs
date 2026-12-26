@@ -654,7 +654,7 @@ pub(super) fn shell(verb: PCWSTR, what: &str, args: &str) -> bool {
 /// to open it with (SEE_MASK_FLAG_NO_UI). False: nobody took it; the caller tries the next form.
 pub(super) fn open_quiet(what: &str) -> bool {
     use windows::Win32::UI::Shell::SEE_MASK_FLAG_NO_UI;
-    shell_with(w!("open"), what, "", SEE_MASK_FLAG_NO_UI.0).is_ok()
+    shell_with(w!("open"), what, "", SEE_MASK_FLAG_NO_UI).is_ok()
 }
 
 /// `shell` with more SEE_MASK_* flags, and why it couldn't.
