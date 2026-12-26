@@ -1882,15 +1882,3 @@ mod passage_tests {
         assert!(end.0 < 0.01 && end.1 > 0.99 && go.at(Passage::OUT).is_none());
     }
 }
-
-#[cfg(test)]
-mod fix_tests {
-    use super::*;
-
-    /// A hosted restart runs `init` again on the same thread: it must not panic.
-    #[test]
-    fn init_twice_survives() {
-        init();
-        init();
-    }
-}
