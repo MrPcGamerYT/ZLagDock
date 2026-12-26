@@ -376,15 +376,16 @@ if ($main -and $sound) {
 
 # --- 3: drag the tray app in, out, and back in ---
 $panel = Open-Panel
+Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }))
 Save-Screen '04-hidden-panel-open'
-[ZT]::Move(60, 60); Start-Sleep -Milliseconds 700
+[ZT]::Move(60, 60); Start-Sleep -Milliseconds 1200
 $wFull = Row-W
 $draggedIn = $false
 if ($panel) {
     $pa = ([ZT]::RectOf($panel.H)) -split ' '
     [ZT]::Drag([int]$pa[0] + 36, [int]$pa[1] + 36, [int]($main.L + $main.W * 0.5), $bar.PillY)
     Start-Sleep -Seconds 1
-    [ZT]::Move(60, 60); Start-Sleep -Milliseconds 700
+    [ZT]::Move(60, 60); Start-Sleep -Milliseconds 1200
     $b = Get-Bar $dock.Id; if ($b) { $bar = $b; $bar.PillY = $b.T + $pillOff }
     $draggedIn = (Row-W) -gt $wFull + 12
 }
@@ -398,7 +399,7 @@ for ($try = 0; $try -lt 6 -and -not $draggedOut; $try++) {
     $wBefore = Row-W
     [ZT]::Drag($x, $bar.PillY, $x, $bar.PillY - 280)
     Start-Sleep -Seconds 1
-    [ZT]::Move(60, 60); Start-Sleep -Milliseconds 700
+    [ZT]::Move(60, 60); Start-Sleep -Milliseconds 1200
     $b = Get-Bar $dock.Id
     if ($b) { $bar = $b; $bar.PillY = $b.T + $pillOff }
     $wOut = Row-W
@@ -406,6 +407,7 @@ for ($try = 0; $try -lt 6 -and -not $draggedOut; $try++) {
 }
 Record 'tray-app-dragged-out' $draggedOut ("pill row width now {0} (was {1})" -f $wOut, $wFull)
 $panel = Open-Panel
+Record 'panel-open-2' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }))
 Save-Screen '06-hidden-panel-again'
 $draggedBack = $false
 if ($panel) {
@@ -413,7 +415,7 @@ if ($panel) {
     $main = Get-MainSeg
     [ZT]::Drag([int]$pa[0] + 36, [int]$pa[1] + 36, [int]($main.L + $main.W * 0.5), $bar.PillY)
     Start-Sleep -Seconds 1
-    [ZT]::Move(60, 60); Start-Sleep -Milliseconds 700
+    [ZT]::Move(60, 60); Start-Sleep -Milliseconds 1200
     $b = Get-Bar $dock.Id; if ($b) { $bar = $b; $bar.PillY = $b.T + $pillOff }
     $draggedBack = (Row-W) -gt $wOut + 12
 }
@@ -494,10 +496,15 @@ reg add $delay /v $clsid /d '' /f | Out-Null
 reg add $clsidKey /ve /d $dll /f | Out-Null
 reg add $clsidKey /v ThreadingModel /d Apartment /f | Out-Null
 reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' /v 'Z LAG Dock' /d "`"$Exe`" --autostart" /f | Out-Null
+$regq = @()
+foreach ($rk in @($sso, $delay, $clsidKey)) { $regq += ((& reg query $rk 2>&1) -join ' ') }
+Record 'diag-reg' $false (($regq -join ' ; ').Substring(0, [Math]::Min(700, ($regq -join ' ; ').Length)))
+$binFiles = ((Get-ChildItem $bin -Filter '*.dll' | ForEach-Object { $_.Name }) -join ',')
+Record 'diag-shimfile' $false ("dll={0} exists={1}; bin dlls: {2}" -f $dll, (Test-Path $dll), $binFiles.Substring(0, [Math]::Min(300, $binFiles.Length)))
 Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 2
 Start-Process explorer.exe
-Start-Sleep -Seconds 7
+Start-Sleep -Seconds 12
 $exp = Get-Process explorer | Select-Object -First 1
 $noExe = @(Get-Process ZLagDock -ErrorAction SilentlyContinue).Count -eq 0
 Record 'hosted-no-exe-process' $noExe ("ZLagDock processes: {0}" -f @(Get-Process ZLagDock -ErrorAction SilentlyContinue).Count)
@@ -510,6 +517,9 @@ try { $tl = ((& tasklist /M ZLagDockShim.dll 2>$null) -join ' ') } catch { }
 if ($exp -and $tl -match ("explorer\.exe\s+" + $exp.Id + "\s")) { $mod = $true; $modName = 'tasklist /m' }
 if (-not $mod -and $exp) { try { foreach ($m in $exp.Modules) { if ($m.FileName -like '*ZLagDockShim*') { $mod = $true; $modName = $m.FileName; break } } } catch { } }
 Record 'shim-module-loaded' $mod ("ZLagDockShim.dll loaded in explorer pid {0} ({1})" -f $exp.Id, $modName)
+$expMods = ''
+if ($exp) { try { $expMods = ((& tasklist /FI "PID eq $($exp.Id)" /M) | Where-Object { $_ -match 'lag' }) -join ' ; ' } catch { $expMods = 'tasklist threw' } }
+Record 'diag-expmods' $false ("explorer {0} lag modules: {1}" -f $exp.Id, $expMods)
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null
