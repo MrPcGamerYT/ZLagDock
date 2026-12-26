@@ -229,6 +229,9 @@ impl Widget for BtW {
             ];
             // As the tray's (`made`): on, with devices connected.
             self.card = crate::tray::sample_card(s, "bluetooth", sysicons::bluetooth_icon(sysicons::Bt::Connected), (String::new(), false, (0.0, 0.0)));
+        } else if inst.place != zlagdock_core::settings::Place::Tray && self.card.w == 0.0 {
+            // Taken out on the bar: the dimmed rune holds its bubble's place.
+            self.card = crate::tray::sample_card(s, "bluetooth", sysicons::bluetooth_icon(sysicons::Bt::Off), (String::new(), false, (0.0, 0.0)));
         }
     }
 

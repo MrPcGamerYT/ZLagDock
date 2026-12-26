@@ -472,6 +472,10 @@ impl Widget for SoundW {
             let text = if look(&inst.opts).text != IconText::None && !n.muted { format!("{pct}%") } else { String::new() };
             self.card = crate::tray::sample_card(s, "volume", sysicons::volume_icon(sysicons::volume_waves(Some(pct)), n.muted), (text, false, (0.0, 0.0)));
             self.s = Some(n);
+        } else if inst.place != zlagdock_core::settings::Place::Tray && self.card.w == 0.0 {
+            // Taken out on the bar: the icon holds its bubble's place before the first reading
+            // (and with no output device at all), as the tray's icon does in the tray.
+            self.card = crate::tray::sample_card(s, "volume", sysicons::volume_icon(sysicons::volume_waves(None), false), (String::new(), false, (0.0, 0.0)));
         }
     }
 

@@ -94,6 +94,8 @@ public static class ZT {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibrary(string p);
+    [DllImport("kernel32.dll", SetLastError = true)] public static extern IntPtr GetProcAddress(IntPtr h, string n);
     [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
     [DllImport("user32.dll")] static extern void mouse_event(int f, int x, int y, int d, int e);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int c);
@@ -513,6 +515,28 @@ New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer
 reg add $clsidKey /ve /d $dll /f | Out-Null
 reg add $clsidKey /v ThreadingModel /d Apartment /f | Out-Null
 reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' /v 'Z LAG Dock' /d "`"$Exe`" --autostart" /f | Out-Null
+$loadProbe = 'skipped'
+try {
+    $lh = [ZT]::LoadLibrary($dll)
+    $le1 = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    $gp1 = [IntPtr]::Zero; $gp2 = [IntPtr]::Zero; $le2 = 0
+    if ($lh -ne [IntPtr]::Zero) {
+        $gp1 = [ZT]::GetProcAddress($lh, 'DllGetClassObject')
+        $gp2 = [ZT]::GetProcAddress($lh, 'DllCanUnloadNow')
+        $le2 = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    }
+    $deps = 'no dumpbin'
+    $dump = $null
+    $vsw = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path $vsw) {
+        $vsi = (& $vsw -latest -property installationPath 2>$null)
+        if ($vsi) { $dump = (Get-ChildItem (Join-Path $vsi 'VC\Tools\MSVC') -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1 | ForEach-Object { Join-Path $_.FullName 'bin\Hostx64\x64\dumpbin.exe' }) }
+    }
+    if ($dump -and (Test-Path $dump)) {
+        $deps = (((& $dump /dependents $dll 2>&1) | Where-Object { $_ -match '\.dll' } | ForEach-Object { $_.Trim() }) -join ',')
+    }
+    $loadProbe = "LoadLibrary=0x{0:X} err={1} GCO=0x{2:X} CUR=0x{3:X} err2={4} deps=[{5}]" -f $lh.ToInt64(), $le1, $gp1.ToInt64(), $gp2.ToInt64(), $le2, $deps
+} catch { $loadProbe = 'loadprobe threw: ' + $_.Exception.Message }
 $regq = @()
 foreach ($rk in @($sso, $delay, $clsidKey)) { $regq += ((& reg query $rk 2>&1) -join ' ') }
 Inspect 'diag-reg' (($regq -join ' ; ').Substring(0, [Math]::Min(700, ($regq -join ' ; ').Length)))
@@ -560,14 +584,13 @@ try {
     if ($oo) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($oo) }
 } catch { $ccRes = 'threw HR=0x{0:X8} {1}' -f $_.Exception.HResult, $_.Exception.Message }
 Start-Sleep -Seconds 3
-$sl2 = if (Test-Path $shimLogPath) { ((Get-Content $shimLogPath -Tail 5) -join ' | ') } else { 'no shim log file' }
+$sl2 = if (Test-Path $shimLogPath) { ((Get-Content $shimLogPath -Tail 3) -join ' | ') } else { 'no shim log file' }
 $psbar = $null
 try { $aw = [ZT]::AnyWin($PID); if ($aw) { $pp = $aw -split ' '; if (([int]$pp[4]) -le 220) { $psbar = $aw } } } catch { }
 $regShort = ''
 try {
     $q1 = ((& reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /ve 2>&1) -join ' ')
-    $q2 = ((& reg query $sso /ve 2>&1) -join ' ')
-    $regShort = "ssoDef=[$q1] ssoInproc=[$q2]"
+    $regShort = "ssoDef=[$q1]"
 } catch { $regShort = 'reg query threw' }
 $wl2 = '<unread>'
 try {
@@ -577,7 +600,7 @@ try {
 } catch { $wl2 = 'settings read threw: ' + $_.Exception.Message }
 $enumMods = ''
 try { foreach ($e in $exps) { $mm = @(($e.Modules | Where-Object { $_.FileName -like '*Lag*' } | ForEach-Object { $_.FileName }) -join ';'); if ($mm) { $enumMods += "pid $($e.Id): $mm " } } } catch { $enumMods = 'enum threw' }
-Record 'diag-sec6' $true ("shimlog: {0}; cocreate: {1}; widgets: {2}; {3}; psbar: {4}; tasklistmod: [{5}]; enummod: [{6}]" -f $sl2, $ccRes, $wl2, $regShort, $(if ($psbar) { $psbar } else { 'none' }), $expMods, $enumMods)
+Record 'diag-sec6' $true ("loadprobe: {0}; shimlog: {1}; cocreate: {2}; widgets: {3}; {4}; psbar: {5}; tasklistmod: [{6}]; enummod: [{7}]" -f $loadProbe, $sl2, $ccRes, $wl2, $regShort, $(if ($psbar) { $psbar } else { 'none' }), $expMods, $enumMods)
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null

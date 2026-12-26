@@ -436,6 +436,12 @@ impl Widget for BatteryW {
             let l = look(&inst.opts);
             let icon = sysicons::battery_icon(now.pct, now.plugged, now.saver, l.text == IconText::Inside, l.tint);
             self.card = crate::tray::sample_card(s, "power", icon, crate::tray::power_label(l.text, &now));
+        } else if inst.place != zlagdock_core::settings::Place::Tray && self.card.w == 0.0 {
+            // Taken out on the bar: a plain battery glyph holds its bubble's place until its
+            // reading lands (the tray draws none at all without a battery).
+            let l = look(&inst.opts);
+            let icon = sysicons::battery_icon(100, true, false, l.text == IconText::Inside, l.tint);
+            self.card = crate::tray::sample_card(s, "power", icon, (String::new(), false, (0.0, 0.0)));
         }
     }
 

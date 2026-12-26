@@ -283,6 +283,10 @@ impl Widget for NetW {
             let text = if look(&inst.opts).text != IconText::None { n.name.clone() } else { String::new() };
             self.card = crate::tray::sample_card(s, "network", sysicons::net_icon(n.kind, n.bars), (text, false, (0.0, 0.0)));
         }
+        if inst.place != zlagdock_core::settings::Place::Tray && self.card.w == 0.0 {
+            // Taken out on the bar before the first reading: the icon as the tray draws it now.
+            self.card = crate::tray::sample_card(s, "network", sysicons::net_icon(sysicons::net(), None), (String::new(), false, (0.0, 0.0)));
+        }
     }
 
     /// No card of its own: the tray draws the icon (Settings' preview: its picture, [`demo`]).
