@@ -84,7 +84,7 @@ fn winkey(ch: u16) {
 /// registered only from Windows 11 24H2 (26100); below that (23H2) it has no handler and only
 /// the `ms-actioncenter:` forms answer, so those are asked first there.
 fn os_build() -> u32 {
-    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, KEY_READ, RegGetValueW};
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS, RegGetValueW};
     static BUILD: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *BUILD.get_or_init(|| unsafe {
         let mut buf = [0u16; 32];
@@ -93,7 +93,7 @@ fn os_build() -> u32 {
             HKEY_LOCAL_MACHINE,
             windows::core::w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
             windows::core::w!("CurrentBuildNumber"),
-            KEY_READ,
+            REG_ROUTINE_FLAGS(0),
             None,
             Some(buf.as_mut_ptr() as *mut std::ffi::c_void),
             Some(&mut size),
