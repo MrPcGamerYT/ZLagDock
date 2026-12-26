@@ -671,7 +671,7 @@ pub fn system_items(es: bool, s: System, out: bool, on: bool, panel: bool) -> Ve
             System::Volume => Cmd::QuickSettings("volume"),
             System::Bluetooth => Cmd::QuickSettings("bluetooth"),
             System::Network => Cmd::Networks,
-            _ => launch(s.flyout()),
+            _ => Cmd::QuickSettings(""),
         }));
     }
     // Z LAG Dock's own: its options in Settings' Tray page (the icon's, and its panel's: the editor's

@@ -5,7 +5,7 @@
   "hover": {
     "type": "object",
     "fields": {
-      "head": { "type": "bool", "default": true },
+      "head": { "type": "bool", "default": false },
       "mute": { "type": "bool", "default": true },
       "slider": { "type": "bool", "default": true },
       "value": { "type": "bool", "default": true },

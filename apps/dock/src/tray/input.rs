@@ -495,7 +495,8 @@ impl Tray {
                 System::Volume => flyouts::quick_settings("volume"),
                 System::Bluetooth => flyouts::quick_settings("bluetooth"),
                 System::Network => flyouts::networks(),
-                _ => open(s.flyout()),
+                System::Mic => flyouts::quick_settings("volume"),
+                _ => flyouts::quick_settings(""),
             },
         }
     }

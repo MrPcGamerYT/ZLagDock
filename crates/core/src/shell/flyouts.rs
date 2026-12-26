@@ -80,19 +80,30 @@ fn winkey(ch: u16) {
     }
 }
 
+/// The Windows build number. Which flyout links exist depends on it: `ms-controlcenter:` is
+/// registered only from Windows 11 24H2 (26100); below that (23H2) it has no handler and only
+/// the `ms-actioncenter:` forms answer, so those are asked first there.
+fn os_build() -> u32 {
+    use windows::Win32::System::SystemInformation::{RTL_OSVERSIONEXW, RtlGetVersion};
+    static BUILD: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BUILD.get_or_init(|| unsafe {
+        let mut v: RTL_OSVERSIONEXW = std::mem::zeroed();
+        v.dwOSVersionInfoSize = std::mem::size_of_val(&v) as u32;
+        _ = RtlGetVersion(&mut v);
+        v.dwBuildNumber
+    })
+}
+
 /// Windows' Quick Settings on its `page` ("volume", "bluetooth"; "" for the panel itself).
-/// The `ms-controlcenter:` link exists only on newer Windows 11 (23H2 has no handler for it: it
-/// answers with a "get an app to open this link" dialog), so each form is asked quietly
-/// (`apps::open_quiet`) and the tries pass to `ms-actioncenter:controlcenter/<page>`
-/// (ShellExperienceHost's form, which 23H2 does take), with Win+A last.
+/// Each form is asked quietly (`apps::open_quiet`: an unregistered scheme fails instead of the
+/// "get an app to open this link" dialog), in the order this Windows takes them (see
+/// [`os_build`]), with Win+A last.
 pub fn quick_settings(page: &str) {
     let page = page.to_string();
     std::thread::spawn(move || {
-        let uris = [
-            format!("ms-controlcenter:{page}"),
-            format!("ms-actioncenter:controlcenter/{page}"),
-            "ms-controlcenter:".to_string(),
-        ];
+        let cc = format!("ms-controlcenter:{page}");
+        let ac = format!("ms-actioncenter:controlcenter/{page}");
+        let uris: [&str; 3] = if os_build() >= 26100 { [&cc, &ac, "ms-controlcenter:"] } else { [&ac, &cc, "ms-controlcenter:"] };
         if !uris.iter().any(|u| apps::open_quiet(u)) {
             winkey(0x41); // Win+A: Quick Settings (11) / Action Center (10)
         }
@@ -103,7 +114,11 @@ pub fn quick_settings(page: &str) {
 /// Quick Settings' Wi-Fi page), then Quick Settings itself, Win+A last.
 pub fn networks() {
     std::thread::spawn(|| {
-        let uris = ["ms-availablenetworks:", "ms-controlcenter:", "ms-actioncenter:controlcenter/wifi"];
+        let uris = if os_build() >= 26100 {
+            ["ms-availablenetworks:", "ms-controlcenter:", "ms-actioncenter:controlcenter/wifi"]
+        } else {
+            ["ms-availablenetworks:", "ms-actioncenter:controlcenter/wifi", "ms-controlcenter:"]
+        };
         if !uris.iter().any(|u| apps::open_quiet(u)) {
             winkey(0x41); // Win+A
         }
