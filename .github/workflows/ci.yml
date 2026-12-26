@@ -20,25 +20,6 @@ jobs:
         shell: pwsh
         run: ./scripts/new-widget.ps1 cicheck -DryRun
 
-      # Diagnostic (temporary): surface shim compiler errors as annotations, which are
-      # readable without job logs.
-      - name: Check shim (diagnostic)
-        shell: pwsh
-        run: |
-          cargo check -p zlagdock-shim 2>&1 | Tee-Object -Variable out | Out-Null
-          if ($LASTEXITCODE -ne 0) {
-            $clean = $out | ForEach-Object { "$_" -replace "`e\[[0-9;]*m", '' }
-            $hits = $clean | Select-String -Pattern '^error' -Context 0,8
-            Write-Host ("::error title=shim::error-lines=" + $hits.Count)
-            foreach ($h in $hits) {
-              foreach ($l in @($h.Line) + $h.Context.PostContext) {
-                $m = "$l" -replace '%', '%25'
-                Write-Host "::error title=shim::$m"
-              }
-            }
-            exit 1
-          }
-
       - name: Test
         run: cargo test -p zlagdock-core -p zlagdock-dock
 
