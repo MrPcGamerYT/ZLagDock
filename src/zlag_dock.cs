@@ -2303,6 +2303,14 @@ namespace ZLag
                     // throughput, battery and weather -- each its own
                     // press target opening its own surface.
                     int grpSep = 2 * padIn + pillGap;   // content-to-content across a bubble boundary
+                    // Widget slots must start where the bubble pass
+                    // put the first widget bubble (fit-loop position
+                    // plus magnification shift), not where the main
+                    // progression happens to end: the two origins
+                    // differed by 2*padIn+pillGap-grpGap, shifting every
+                    // widget text left inside its pill (the weather
+                    // value spilled over the pill rim in screenshots).
+                    if (wc > 0) { x = firstWidgetX + magShiftAfter; }
                     if (widgetMediaW > 0) { DrawMediaWidget(g, x, top, widgetMediaW, 1f); x += widgetMediaW + grpSep; }
                     if (widgetSysW > 0) { DrawWidget(g, "wsys", x, top, widgetSysW, "CPU \u00B7 RAM", SysLoadText(), 1f); x += widgetSysW + (widgetNetW > 0 || widgetBatW > 0 ? S(10) : grpSep); }
                     if (widgetNetW > 0) { DrawWidget(g, "wnet", x, top, widgetNetW, "DOWN \u00B7 UP", NetSpeedText(), 1f); x += widgetNetW + (widgetBatW > 0 ? S(10) : grpSep); }
