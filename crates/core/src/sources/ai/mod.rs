@@ -237,7 +237,7 @@ static CACHE: Mutex<Option<HashMap<String, (Instant, Provider)>>> = Mutex::new(N
 
 /// A key was saved or removed: ask that source again on the next poll.
 pub fn forget(source: &str) {
-    if let Some(c) = CACHE.lock().unwrap().as_mut() {
+    if let Some(c) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         c.remove(source);
     }
 }
@@ -266,7 +266,7 @@ fn one(id: &str) -> Provider {
         return answer(id, Err(Fail::Offline));
     }
     let who = (src.account)(id);
-    if let Some((at, p)) = CACHE.lock().unwrap().get_or_insert_default().get(id)
+    if let Some((at, p)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().get(id)
         && at.elapsed() < Duration::from_secs(src.every)
         // Signed in to another account meanwhile (here, in its app or in Settings): asked at once.
         && p.account == who
@@ -287,7 +287,7 @@ fn one(id: &str) -> Provider {
         return one(id);
     }
     if keep && src.every > 0 {
-        CACHE.lock().unwrap().get_or_insert_default().insert(id.into(), (Instant::now(), p.clone()));
+        CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(id.into(), (Instant::now(), p.clone()));
     }
     p
 }

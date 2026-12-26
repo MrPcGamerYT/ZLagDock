@@ -73,13 +73,13 @@ static POSTED: Mutex<Vec<Note>> = Mutex::new(Vec::new());
 
 /// From any thread: show `note` (if its option is on) once the loop runs.
 pub fn post(note: Note) {
-    POSTED.lock().unwrap().push(note);
+    POSTED.lock().unwrap_or_else(|e| e.into_inner()).push(note);
     _ = slint::invoke_from_event_loop(|| {}); // wake the loop
 }
 
 /// The notes posted since the last call (app.rs hands them to [`Osd::note`]).
 pub fn take_posted() -> Vec<Note> {
-    std::mem::take(&mut *POSTED.lock().unwrap())
+    std::mem::take(&mut *POSTED.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// Where it shows: the monitor (physical px), its scale and refresh rate, the bar's rect (None:

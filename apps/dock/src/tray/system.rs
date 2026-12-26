@@ -24,7 +24,7 @@ impl Tray {
         {
             // The kind now (cheap); the details from the last worker reading, if it's of that kind.
             let n = sysicons::net();
-            let d = NET_NOW.lock().unwrap().clone().filter(|d| d.kind == n);
+            let d = NET_NOW.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|d| d.kind == n);
             self.read_net(if d.is_none() { NET_RETRY } else { NET_EVERY });
             let key = (n, d.as_ref().and_then(|d| d.bars));
             if self.net.as_ref().is_none_or(|(o, _)| *o != key) {
@@ -50,7 +50,7 @@ impl Tray {
             }
         }
         // Bluetooth, while the PC has a radio (`bt_changed`: none before the first reading).
-        let bt = *BT_NOW.lock().unwrap();
+        let bt = *BT_NOW.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(b) = bt
             && let Some(on) = b.radio
         {
@@ -70,7 +70,7 @@ impl Tray {
         }
         // The bell: always (unless set otherwise), or while something waits or Do not disturb is on, or
         // only with Do not disturb.
-        let n = NOTE_NOW.lock().unwrap().unwrap_or_default();
+        let n = NOTE_NOW.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_default();
         let waiting = n.count.is_some_and(|c| c > 0);
         if n.dnd || (!self.bell_look.dnd_only && (self.bell_look.always || waiting)) {
             use sysicons::Bell;
@@ -166,7 +166,7 @@ impl Tray {
         std::thread::spawn(|| {
             unsafe { _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) }; // WinRT
             let d = network::now();
-            *NET_NOW.lock().unwrap() = Some(d);
+            *NET_NOW.lock().unwrap_or_else(|e| e.into_inner()) = Some(d);
             NET_BUSY.store(false, Ordering::Release);
             NET_NEW.store(true, Ordering::Release);
             _ = slint::invoke_from_event_loop(|| {}); // wake the loop
@@ -209,13 +209,13 @@ pub(super) static NOTE_NOW: Mutex<Option<notifications::NotifyNow>> = Mutex::new
 pub(super) static NOTE_NEW: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn bt_changed(n: bluetooth::BtNow) {
-    *BT_NOW.lock().unwrap() = Some(n);
+    *BT_NOW.lock().unwrap_or_else(|e| e.into_inner()) = Some(n);
     BT_NEW.store(true, Ordering::Release);
     _ = slint::invoke_from_event_loop(|| {}); // wake the loop
 }
 
 pub(super) fn note_changed(n: notifications::NotifyNow) {
-    *NOTE_NOW.lock().unwrap() = Some(n);
+    *NOTE_NOW.lock().unwrap_or_else(|e| e.into_inner()) = Some(n);
     NOTE_NEW.store(true, Ordering::Release);
     _ = slint::invoke_from_event_loop(|| {}); // wake the loop
 }

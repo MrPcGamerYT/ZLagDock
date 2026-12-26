@@ -21,7 +21,21 @@ jobs:
         run: ./scripts/new-widget.ps1 cicheck -DryRun
 
       - name: Test
-        run: cargo test -p zlagdock-core -p zlagdock-dock
+        shell: pwsh
+        run: |
+          $out = cargo test -p zlagdock-core -p zlagdock-dock 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          $lines = $out -split "`n"
+          $shown = 0
+          for ($i = 0; $i -lt $lines.Count -and $shown -lt 40; $i++) {
+            if ($lines[$i] -match '^error(\[|:)' -or $lines[$i] -match 'test result FAILED' -or $lines[$i] -match '^    \S+::\S+$') {
+              $ctx = ($lines[$i..([Math]::Min($i + 2, $lines.Count - 1))] -join ' | ')
+              Write-Host "::error::$ctx"
+              $shown++
+            }
+          }
+          if ($code -ne 0) { exit $code }
 
       - name: Build ZLagDock.exe
         run: cargo build --release -p zlagdock-dock
@@ -34,7 +48,7 @@ jobs:
         run: |
           $v = [string](Get-Item target/release/ZLagDock.exe).VersionInfo.FileVersion
           Write-Host "ZLagDock.exe FileVersion=$v"
-          if (-not $v.StartsWith('6.7.0')) { throw "expected 6.7.0.x, got $v" }
+          if (-not $v.StartsWith('6.8.0')) { throw "expected 6.8.0.x, got $v" }
 
       - uses: actions/upload-artifact@v4
         with:

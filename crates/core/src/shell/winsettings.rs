@@ -106,21 +106,21 @@ static STATE: Mutex<State> = Mutex::new(State { stamp: None, catalog: None, busy
 
 /// Windows' settings as last read (`refresh`). None: not read yet, or this Windows keeps none.
 pub fn current() -> Option<Arc<Catalog>> {
-    STATE.lock().unwrap().catalog.clone()
+    STATE.lock().unwrap_or_else(|e| e.into_inner()).catalog.clone()
 }
 
 /// Read Windows' settings if they changed since the last time (or never were), on a thread of
 /// its own: a megabyte of JSON, or a thousand small files. Start asks each time it opens.
 pub fn refresh() {
     {
-        let mut st = STATE.lock().unwrap();
+        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
         if std::mem::replace(&mut st.busy, true) {
             return;
         }
     }
     std::thread::spawn(|| {
         let found = source();
-        let known = STATE.lock().unwrap().stamp.clone();
+        let known = STATE.lock().unwrap_or_else(|e| e.into_inner()).stamp.clone();
         let read = match &found {
             Some((path, at, json)) if known.as_ref() != Some(&(path.clone(), *at)) => {
                 let list = if *json { read_cache(path) } else { read_indexed(path) };
@@ -128,7 +128,7 @@ pub fn refresh() {
             }
             _ => None,
         };
-        let mut st = STATE.lock().unwrap();
+        let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(catalog) = read {
             st.stamp = found.map(|(path, at, _)| (path, at));
             // Unreadable this time (being rewritten): the last one stays.

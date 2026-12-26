@@ -29,7 +29,7 @@ pub fn flat(s: &zlagdock_core::settings::Settings) -> bool {
 pub fn set_panel_look(s: &zlagdock_core::settings::Settings) {
     let accent = crate::widgets::util::accent(s);
     let flat = flat(s);
-    *LOOK.lock().unwrap() = Look {
+    *LOOK.lock().unwrap_or_else(|e| e.into_inner()) = Look {
         alpha: (s.panel_opacity.clamp(0.8, 1.0) * s.shell_transparency).clamp(0.0, 1.0),
         // Square corners in the flat look, whatever the bar's.
         radius: if flat { 0.0 } else { (s.radius * 0.64).clamp(0.0, 16.0) },
@@ -56,12 +56,12 @@ pub fn dark_on(r: u8, g: u8, b: u8) -> bool {
 
 /// The panel opacity (menus put it on their own background).
 pub fn panel_alpha() -> f32 {
-    LOOK.lock().unwrap().alpha
+    LOOK.lock().unwrap_or_else(|e| e.into_inner()).alpha
 }
 
 /// The hover panels' corner (fluent.slint `Fl.corner`): Windows' 8 px, at most the bar's.
 pub fn panel_corner() -> f32 {
-    LOOK.lock().unwrap().radius.min(8.0)
+    LOOK.lock().unwrap_or_else(|e| e.into_inner()).radius.min(8.0)
 }
 
 /// Give window `ui` the shared look.
@@ -69,7 +69,7 @@ pub fn panel<'a, T: slint::ComponentHandle>(ui: &'a T)
 where
     Panel<'a>: slint::Global<'a, T>,
 {
-    let k = *LOOK.lock().unwrap();
+    let k = *LOOK.lock().unwrap_or_else(|e| e.into_inner());
     let p = ui.global::<Panel>();
     // Windows 11's dark flyout (#2b2b2b), at the panel opacity; the flat look's is Windows 8.1's
     // dark page (#1d1d1d, ApplicationPageBackgroundThemeBrush).

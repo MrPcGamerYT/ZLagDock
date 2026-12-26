@@ -295,7 +295,7 @@ unsafe extern "system" fn on_key(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         let win = k.vkCode == VK_LWIN.0 as u32 || k.vkCode == VK_RWIN.0 as u32;
         if TABS_ON.load(Ordering::Relaxed) {
             let p = Press { vk: k.vkCode, scan: k.scanCode, up, alt: down(VK_MENU), ctrl: down(VK_CONTROL), shift: down(VK_SHIFT), win: win_held() };
-            let mut sw = SWITCH.lock().unwrap();
+            let mut sw = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
             let was = sw.open;
             let (ask, ours) = sw.press(p, TABS_SAME.load(Ordering::Relaxed), |vk| TABS_FIND.load(Ordering::Relaxed).then(|| typed(vk)).flatten());
             if !was && sw.open {
@@ -310,7 +310,7 @@ unsafe extern "system" fn on_key(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
             drop(sw);
             if let Some(ask) = ask {
-                TABS.lock().unwrap().push(ask);
+                TABS.lock().unwrap_or_else(|e| e.into_inner()).push(ask);
                 _ = slint::invoke_from_event_loop(|| {}); // wake the loop
             }
             if ours {
@@ -463,17 +463,17 @@ pub fn set_tabs(s: &zlagdock_core::settings::Settings) {
 
 /// What the keys asked of Z LAG Dock's Alt+Tab since the last call.
 pub fn take_tabs() -> Vec<Tab> {
-    std::mem::take(&mut TABS.lock().unwrap())
+    std::mem::take(&mut TABS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// Z LAG Dock's Alt+Tab closed by itself (a click): the keys are everybody's again.
 pub fn tabs_closed() {
-    SWITCH.lock().unwrap().open = false;
+    SWITCH.lock().unwrap_or_else(|e| e.into_inner()).open = false;
 }
 
 /// Alt was let go without the hook hearing it (the lock screen, a UAC prompt took it).
 pub fn tabs_lost() -> bool {
-    let sw = SWITCH.lock().unwrap();
+    let sw = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
     sw.open && !sw.stay && !down(VK_MENU)
 }
 
@@ -550,7 +550,7 @@ fn sync() {
         MUTE_HELD.store(false, Ordering::Relaxed);
         SPACE_HELD.store(false, Ordering::Relaxed);
         ESC_HELD.store(false, Ordering::Relaxed);
-        *SWITCH.lock().unwrap() = Switch { open: false, stay: false, held: [0; 4] };
+        *SWITCH.lock().unwrap_or_else(|e| e.into_inner()) = Switch { open: false, stay: false, held: [0; 4] };
     }
 }
 

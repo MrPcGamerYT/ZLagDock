@@ -128,12 +128,12 @@ const SIGN_IN_FOR: Duration = Duration::from_secs(300);
 
 /// The sign-in to `source` under way (or how it ended, until [`clear`]).
 pub fn step(source: &str) -> Option<Step> {
-    RUNS.lock().unwrap().as_ref()?.get(source).map(|r| r.step.clone())
+    RUNS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(source).map(|r| r.step.clone())
 }
 
 /// Forget it: cancels what's under way (its thread ends what it started).
 pub fn clear(source: &str) {
-    if let Some(m) = RUNS.lock().unwrap().as_mut() {
+    if let Some(m) = RUNS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         m.remove(source);
     }
 }
@@ -168,7 +168,7 @@ pub fn leave(source: &str) {
 
 fn run(source: &str, first: Step, work: impl FnOnce(&Turn) -> Option<Step> + Send + 'static) {
     let turn = Turn { source: source.into(), turn: TURNS.fetch_add(1, Ordering::Relaxed) };
-    RUNS.lock().unwrap().get_or_insert_default().insert(source.into(), Run { turn: turn.turn, step: first, stdin: None });
+    RUNS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(source.into(), Run { turn: turn.turn, step: first, stdin: None });
     std::thread::spawn(move || {
         if let Some(end) = work(&turn) {
             if end == Step::Done {
@@ -181,7 +181,7 @@ fn run(source: &str, first: Step, work: impl FnOnce(&Turn) -> Option<Step> + Sen
 
 /// The code its page gave, to the app that waits for it.
 pub fn paste(source: &str, code: &str) {
-    let mut runs = RUNS.lock().unwrap();
+    let mut runs = RUNS.lock().unwrap_or_else(|e| e.into_inner());
     let Some(r) = runs.as_mut().and_then(|m| m.get_mut(source)) else { return };
     // One line, whatever was pasted.
     let code: String = code.chars().filter(|c| !c.is_control()).collect();
@@ -201,7 +201,7 @@ struct Turn {
 impl Turn {
     /// Its run, unless it was cancelled (or started again).
     fn with<T>(&self, f: impl FnOnce(&mut Run) -> T) -> Option<T> {
-        let mut runs = RUNS.lock().unwrap();
+        let mut runs = RUNS.lock().unwrap_or_else(|e| e.into_inner());
         runs.as_mut()?.get_mut(&self.source).filter(|r| r.turn == self.turn).map(f)
     }
 
@@ -281,7 +281,7 @@ fn with_cli(turn: &Turn, cli: &'static Cli) -> Option<Step> {
     if let Some(e) = child.stderr.take() {
         listen(e, &said);
     }
-    let text = || plain(&String::from_utf8_lossy(&said.lock().unwrap()));
+    let text = || plain(&String::from_utf8_lossy(&said.lock().unwrap_or_else(|e| e.into_inner())));
     let mut shown = false;
     let ended = turn.wait(&mut child, SIGN_IN_FOR, || {
         if !shown && let Some(link) = link_in(&text(), cli.hosts) {
@@ -347,7 +347,7 @@ fn listen(mut from: impl Read + Send + 'static, to: &Arc<Mutex<Vec<u8>>>) {
     std::thread::spawn(move || {
         let mut buf = [0u8; 4096];
         while let Ok(n @ 1..) = from.read(&mut buf) {
-            to.lock().unwrap().extend_from_slice(&buf[..n]);
+            to.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&buf[..n]);
         }
     });
 }
@@ -425,7 +425,7 @@ fn ask(cmd: &mut Command, most: Duration) -> Option<String> {
     while Instant::now() < until {
         if let Some(s) = child.try_wait().ok()? {
             std::thread::sleep(LOOK); // the rest of it, still on its way
-            return s.success().then(|| String::from_utf8_lossy(&said.lock().unwrap()).into_owned());
+            return s.success().then(|| String::from_utf8_lossy(&said.lock().unwrap_or_else(|e| e.into_inner())).into_owned());
         }
         std::thread::sleep(LOOK);
     }
@@ -451,7 +451,7 @@ mod tests {
     #[test]
     fn a_sign_in_ends_when_its_forgotten() {
         let t = Turn { source: "t".into(), turn: 1 };
-        RUNS.lock().unwrap().get_or_insert_default().insert("t".into(), Run { turn: 1, step: Step::Starting, stdin: None });
+        RUNS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert("t".into(), Run { turn: 1, step: Step::Starting, stdin: None });
         assert!(t.show(Step::Checking) && step("t") == Some(Step::Checking));
         let mut child = quiet("ping").args(["-n", "30", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap();
         clear("t");

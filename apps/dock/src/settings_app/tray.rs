@@ -38,9 +38,14 @@ pub fn complete(json: &mut Value) {
     let def = serde_json::to_value(SysIcon::default()).unwrap_or_default();
     let def = def.as_object().cloned().unwrap_or_default();
     for k in ICONS {
+        let had_click = tray.get(k).and_then(|i| i.get("click")).is_some();
         let Some(icon) = tray.entry(k).or_insert_with(|| Value::Object(def.clone())).as_object_mut() else { continue };
         for (f, v) in &def {
             icon.entry(f.as_str()).or_insert_with(|| v.clone());
+        }
+        // Never chosen: this Windows' own default click ("auto" for the Quick Settings icons).
+        if !had_click {
+            icon.insert("click".into(), settings::default_click(k).into());
         }
         if let Some(schema) = settings::kind_of(k).and_then(schemas::hosted) {
             let opts = icon.get("opts").cloned().unwrap_or(Value::Null);

@@ -301,7 +301,7 @@ pub fn switched() -> Vec<String> {
 /// devices at once (one that says nothing takes seconds, and doesn't hold up the rest).
 pub fn devices(switch: bool) -> Vec<BtDevice> {
     let mut rows = Vec::new();
-    let mut last = LAST.lock().unwrap();
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     let mut present = Vec::new();
     // G HUB's readings, asked once, when a Logitech device of its own (not a receiver) is there.
     let mut gh: Option<Vec<(u16, u8, bool)>> = None;

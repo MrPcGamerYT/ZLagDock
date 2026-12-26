@@ -191,7 +191,7 @@ const FMT: PDH_FMT = PDH_FMT(PDH_FMT_DOUBLE.0 | 0x8000); // | PDH_FMT_NOCAP100: 
 /// compare with yet; call again in a second or two). Keeps a counter query open until
 /// [`stop_apps`]: only while something shows them.
 pub fn top_apps(n: usize) -> Option<Vec<App>> {
-    let mut g = PROCS.lock().unwrap();
+    let mut g = PROCS.lock().unwrap_or_else(|e| e.into_inner());
     if g.is_none() {
         let mut q = PDH_HQUERY::default();
         let mut c = PDH_HCOUNTER::default();
@@ -225,7 +225,7 @@ pub fn top_apps(n: usize) -> Option<Vec<App>> {
 
 /// Close the query `top_apps` keeps open.
 pub fn stop_apps() {
-    if let Some(p) = PROCS.lock().unwrap().take() {
+    if let Some(p) = PROCS.lock().unwrap_or_else(|e| e.into_inner()).take() {
         unsafe { PdhCloseQuery(p.q) };
     }
 }
@@ -280,13 +280,13 @@ fn rank(items: Vec<(String, f64)>, cores: f64, n: usize) -> Vec<App> {
 static INFO: Mutex<Option<HashMap<String, (String, String)>>> = Mutex::new(None);
 
 fn info(name: &str, pid: Option<u32>) -> (String, Option<String>) {
-    let hit = INFO.lock().unwrap().get_or_insert_with(HashMap::new).get(name).cloned();
+    let hit = INFO.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(name).cloned();
     if let Some((shown, path)) = hit {
         return (shown, Some(path));
     }
     let Some(path) = pid.filter(|&p| p != 0).and_then(exe).or_else(|| system_exe(name)) else { return (capitalized(name), None) };
     let shown = description(&path).unwrap_or_else(|| capitalized(name));
-    INFO.lock().unwrap().get_or_insert_with(HashMap::new).insert(name.to_string(), (shown.clone(), path.clone()));
+    INFO.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(name.to_string(), (shown.clone(), path.clone()));
     (shown, Some(path))
 }
 

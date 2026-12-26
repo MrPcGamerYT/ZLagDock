@@ -339,15 +339,15 @@ impl<T: Send + 'static> Inbox<T> {
     }
     /// From any thread: store (replacing an unread value) and wake the UI loop.
     pub fn put(&self, v: T) {
-        *self.v.lock().unwrap() = Some(v);
+        *self.v.lock().unwrap_or_else(|e| e.into_inner()) = Some(v);
         _ = slint::invoke_from_event_loop(|| {});
     }
     pub fn take(&self) -> Option<T> {
-        self.v.lock().unwrap().take()
+        self.v.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
     /// For `next_wake`: due now while a value waits.
     pub fn due(&self) -> Option<Instant> {
-        self.v.lock().unwrap().is_some().then_some(self.born)
+        self.v.lock().unwrap_or_else(|e| e.into_inner()).is_some().then_some(self.born)
     }
 }
 
@@ -435,8 +435,12 @@ pub fn has_panel(name: &str) -> bool {
 /// every panel opens on click and this one has something to show.
 pub fn on_click(name: &str, s: &Settings) -> bool {
     let c = s.tray_system.get(name).cloned().unwrap_or_default();
+    let click = match s.tray_system.get(name) {
+        Some(_) => zlagdock_core::settings::resolve_click(name, &c.click),
+        None => zlagdock_core::settings::resolve_click(name, "auto"),
+    };
     has_panel(name)
-        && (c.click == "panel"
+        && (&*click == "panel"
             || c.hover == "panel" && s.panels_on_click() && HOSTED.iter().find(|(n, _)| *n == name).is_some_and(|(_, k)| filled(&hosted_inst(name, k, c), s)))
 }
 
@@ -2267,7 +2271,7 @@ mod tests {
     fn inbox_due_only_while_full() {
         let b: Inbox<u32> = Inbox::new();
         assert!(b.due().is_none());
-        *b.clone().v.lock().unwrap() = Some(7); // what `put` does, minus the wake
+        *b.clone().v.lock().unwrap_or_else(|e| e.into_inner()) = Some(7); // what `put` does, minus the wake
         assert!(b.due().is_some_and(|t| t <= Instant::now()));
         assert_eq!((b.take(), b.take(), b.due()), (Some(7), None, None));
     }

@@ -38,7 +38,7 @@ pub fn list() -> Vec<Layout> {
     let mut hkls = vec![HKL::default(); n];
     let got = unsafe { GetKeyboardLayoutList(Some(&mut hkls)) }.max(0) as usize;
     let raw: Vec<usize> = hkls[..got.min(n)].iter().map(|h| h.0 as usize).collect();
-    let mut cache = CACHE.lock().unwrap();
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((k, v)) = cache.as_ref()
         && *k == raw
     {

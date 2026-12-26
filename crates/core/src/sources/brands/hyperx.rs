@@ -148,7 +148,7 @@ fn universal(io: &Io, d: &Dev) -> Got {
     // On its cable a mouse says its radio's link is down.
     if !matches!(d.pid, 0x0D97 | 0x0AB8 | 0x04BF) {
         let link = q(0x52, 1, 2).map(|r| r[0]);
-        let mut asleep = ASLEEP.lock().unwrap();
+        let mut asleep = ASLEEP.lock().unwrap_or_else(|e| e.into_inner());
         let was = asleep.iter().position(|u| *u == d.usb);
         match (link, was) {
             (Some(0), None) => asleep.push(d.usb.clone()),

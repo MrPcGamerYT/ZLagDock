@@ -133,6 +133,9 @@ LangString deleteAppData ${LANG_SPANISHINTERNATIONAL} "Eliminar también los aju
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}\InprocServer32" "" "$INSTDIR\ZLagDockShim.dll"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}\InprocServer32" "ThreadingModel" "Apartment"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" "ZLagDock" "${SHIMCLSID}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" "${SHIMCLSID}" ""
+  WriteRegStr HKCU "Software\Classes\CLSID\${SHIMCLSID}\InprocServer32" "" "$INSTDIR\ZLagDockShim.dll"
+  WriteRegStr HKCU "Software\Classes\CLSID\${SHIMCLSID}\InprocServer32" "ThreadingModel" "Apartment"
 !macroend
 
 ; Gives shortcut `lnk` Z LAG Dock's AppUserModelId: Windows shows Z LAG Dock's notifications under it.

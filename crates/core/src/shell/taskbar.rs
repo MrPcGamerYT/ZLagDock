@@ -174,7 +174,7 @@ fn see_through(h: HWND, on: bool) {
 }
 
 pub fn hide() {
-    let mut hidden = HIDDEN.lock().unwrap();
+    let mut hidden = HIDDEN.lock().unwrap_or_else(|e| e.into_inner());
     if *hidden {
         return;
     }
@@ -207,7 +207,7 @@ pub fn hide() {
 /// from the new Explorer would release working strips during a DPI change.
 pub fn sync_explorer(recreated: bool) {
     if recreated {
-        BARS.lock().unwrap().clear();
+        BARS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         crate::shell::taskband::claim();
         crate::shell::tray::bypass(|| {
             if appbar(ABM_GETSTATE, 0) & ABS_AUTOHIDE == 0 {
@@ -429,7 +429,7 @@ fn dock_bar(dock: HWND, monitor: RECT, at: Position, thickness: i32) -> APPBARDA
 /// Register the dock as an AppBar on edge `at` of its monitor so maximized windows stop at it,
 /// like they do with the real taskbar. `thickness` = how deep the reserved strip is, in px.
 pub fn reserve(dock: HWND, monitor: RECT, at: Position, thickness: i32) {
-    let mut bars = BARS.lock().unwrap();
+    let mut bars = BARS.lock().unwrap_or_else(|e| e.into_inner());
     let last = bars.insert(dock.0 as isize, (at, thickness));
     let first = last.is_none();
     let changed = last != Some((at, thickness));
@@ -475,7 +475,7 @@ pub fn strip(dock: HWND) -> Option<(Position, i32)> {
 
 /// Drop one dock's appbar when its window is going away.
 pub fn unreserve(dock: HWND) {
-    if BARS.lock().unwrap().remove(&(dock.0 as isize)).is_some() {
+    if BARS.lock().unwrap_or_else(|e| e.into_inner()).remove(&(dock.0 as isize)).is_some() {
         let mut data = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: dock, ..Default::default() };
         crate::shell::tray::bypass(|| unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) });
     }

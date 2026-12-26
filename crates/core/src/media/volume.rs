@@ -159,7 +159,7 @@ fn label(path: &str) -> String {
     if path.is_empty() {
         return String::new();
     }
-    if let Some(l) = LABELS.lock().unwrap().get_or_insert_with(HashMap::new).get(path) {
+    if let Some(l) = LABELS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(path) {
         return l.clone();
     }
     let l = description(path).unwrap_or_else(|| {
@@ -167,7 +167,7 @@ fn label(path: &str) -> String {
         let mut c = s.chars();
         c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
     });
-    LABELS.lock().unwrap().get_or_insert_with(HashMap::new).insert(path.to_owned(), l.clone());
+    LABELS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(path.to_owned(), l.clone());
     l
 }
 

@@ -64,15 +64,15 @@ fn catalog(code: &str) -> Option<&'static Catalog> {
 pub fn is_es(lang: &str) -> bool {
     let c = code(lang);
     let other = if c == "en" || c == "es" { "" } else { c };
-    if *CURRENT.read().unwrap() != other {
-        *CURRENT.write().unwrap() = other;
+    if *CURRENT.read().unwrap_or_else(|e| e.into_inner()) != other {
+        *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = other;
     }
     c == "es"
 }
 
 /// The current language's code when it is neither English nor Spanish, else "".
 pub fn other() -> &'static str {
-    *CURRENT.read().unwrap()
+    *CURRENT.read().unwrap_or_else(|e| e.into_inner())
 }
 
 /// English text `s` in the current language (itself in English, or when it has no translation).

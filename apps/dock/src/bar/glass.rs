@@ -97,7 +97,7 @@ pub fn wallpaper_changed() -> bool {
         let m = std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
         (p, m)
     });
-    let mut last = LAST.lock().unwrap();
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     let changed = *last != now;
     *last = now;
     changed

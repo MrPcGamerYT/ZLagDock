@@ -69,7 +69,7 @@ fn cpu() -> f64 {
         return 0.0;
     }
     let cur = (ticks(i), ticks(k), ticks(u));
-    let Some(p) = PREV.lock().unwrap().replace(cur) else { return 0.0 };
+    let Some(p) = PREV.lock().unwrap_or_else(|e| e.into_inner()).replace(cur) else { return 0.0 };
     let total = cur.1.saturating_sub(p.1) + cur.2.saturating_sub(p.2);
     let idle = cur.0.saturating_sub(p.0).min(total);
     if total == 0 { 0.0 } else { ((total - idle) as f64 / total as f64 * 100.0).round() }
@@ -292,7 +292,7 @@ fn collect(want: &[String]) -> SystemStats {
     };
     let has = |g: &str| want.iter().any(|w| w == g);
 
-    let mut lock = PDH.lock().unwrap();
+    let mut lock = PDH.lock().unwrap_or_else(|e| e.into_inner());
     if lock.is_none() {
         *lock = Pdh::new();
     }
@@ -401,7 +401,7 @@ fn sampler() {
         }
         let stats = collect(&want);
         let sample = {
-            let mut h = HISTORY.lock().unwrap();
+            let mut h = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
             let seq = h.back().map_or(0, |s| s.seq + 1);
             if h.len() == 60 {
                 h.pop_front();
@@ -423,7 +423,7 @@ pub fn system_watch(to: &str, id: u32) -> Vec<Sample> {
     if WATCHERS.add(to, id, ()) {
         std::thread::spawn(sampler);
     }
-    HISTORY.lock().unwrap().iter().cloned().collect()
+    HISTORY.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect()
 }
 
 pub fn system_unwatch(to: &str, id: u32) {

@@ -112,11 +112,11 @@ pub fn activator(aumid: &str) -> Option<GUID> {
     if aumid.is_empty() {
         return None;
     }
-    if let Some(c) = CACHE.lock().unwrap().get_or_insert_with(HashMap::new).get(aumid) {
+    if let Some(c) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(aumid) {
         return *c;
     }
     let c = registered(aumid).or_else(|| packaged(aumid)).or_else(|| shortcut(aumid));
-    CACHE.lock().unwrap().get_or_insert_with(HashMap::new).insert(aumid.to_string(), c);
+    CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(aumid.to_string(), c);
     c
 }
 
@@ -176,7 +176,7 @@ fn packaged(aumid: &str) -> Option<GUID> {
 fn shortcut(aumid: &str) -> Option<GUID> {
     static MAP: Mutex<Option<(u64, HashMap<String, GUID>)>> = Mutex::new(None);
     let stamp = crate::shell::startdata::apps_stamp();
-    let mut m = MAP.lock().unwrap();
+    let mut m = MAP.lock().unwrap_or_else(|e| e.into_inner());
     if m.as_ref().is_none_or(|(s, _)| *s != stamp) {
         *m = Some((stamp, shortcuts()));
     }
@@ -222,7 +222,7 @@ fn shortcuts() -> HashMap<String, GUID> {
 /// The extras of toasts `ids` (of app `aumid` each): read once per toast, then kept while it lives.
 pub fn extras(ids: &[(u32, String)]) -> HashMap<u32, Arc<Extra>> {
     static CACHE: Mutex<Option<HashMap<u32, Arc<Extra>>>> = Mutex::new(None);
-    let mut cache = CACHE.lock().unwrap();
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let cache = cache.get_or_insert_with(HashMap::new);
     cache.retain(|id, _| ids.iter().any(|(i, _)| i == id)); // gone toasts
     let new: Vec<&(u32, String)> = ids.iter().filter(|(id, _)| !cache.contains_key(id)).collect();

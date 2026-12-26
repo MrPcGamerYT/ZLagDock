@@ -412,6 +412,7 @@ pub fn kept(s: &Settings) -> Settings {
         lock_bar: s.lock_bar,
         auto_hide: s.auto_hide,
         auto_hide_full: s.auto_hide_full,
+        hide_mode: s.hide_mode.clone(),
         win_numbers: s.win_numbers,
         start_frequent: s.start_frequent,
         start_recent: s.start_recent,

@@ -27,7 +27,7 @@ fn token(id: &str) -> Option<String> {
 }
 
 fn account(id: &str) -> Option<String> {
-    USERS.lock().unwrap().as_ref()?.get(&token(id)?).cloned()
+    USERS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(&token(id)?).cloned()
 }
 
 fn fetch(id: &str) -> Got {
@@ -42,7 +42,7 @@ fn fetch(id: &str) -> Got {
     ];
     let b = get("https://api.github.com/copilot_internal/user", &headers)?;
     if let Some(w) = who(b["login"].as_str(), None) {
-        USERS.lock().unwrap().get_or_insert_default().insert(token, w);
+        USERS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(token, w);
     }
     meters(&b)
 }

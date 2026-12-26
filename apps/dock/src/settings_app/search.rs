@@ -203,7 +203,7 @@ const INDEX: &[(&str, &[E])] = &[
             Row("Lock the bar", "Bloquear la barra", "Unlocked, drag a widget or a bubble along the bar to move it", "Desbloqueada, arrastra un widget o una burbuja por la barra para moverlos"),
             Row("Position", "Posición", "", ""),
             Row("Automatically hide the bar", "Ocultar automáticamente la barra", "It comes back when you take the pointer to its edge of the screen", "Vuelve al llevar el puntero a su borde de la pantalla"),
-            When(|u| (!b(u, "autoHide")).then_some(("Automatically hide the bar", "Ocultar automáticamente la barra")), &Row("Also over full screen apps", "También sobre las apps a pantalla completa", "Videos, the browser with F11 and games", "Vídeos, el navegador con F11 y juegos")),
+            When(|u| (s(u, "hideMode") != "auto").then_some(("Automatically hide the bar", "Ocultar automáticamente la barra")), &Row("Also over full screen apps", "También sobre las apps a pantalla completa", "Videos, the browser with F11 and games", "Vídeos, el navegador con F11 y juegos")),
             Row("Shape", "Forma", "Like the Windows taskbar: side to side, no margins or corners", "Como la barra de Windows: de lado a lado, sin márgenes ni esquinas"),
             Row("Line after Start", "Línea tras Inicio", "Separates the Start button from the apps", "Separa el botón Inicio de las apps"),
             Row("Open apps", "Apps abiertas", "Not available while the magnifier is on", "No disponible con la lupa activada"),

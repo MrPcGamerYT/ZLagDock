@@ -704,7 +704,7 @@ impl Tray {
             // The number of notifications in a badge over the bell's corner ("on it" with no box:
             // tray.slint `TrayGlyph`); not with Do not disturb, its own bell.
             Some(System::Notifications) if self.bell_look.count => {
-                let n = NOTE_NOW.lock().unwrap().unwrap_or_default();
+                let n = NOTE_NOW.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_default();
                 match n.count.filter(|&c| c > 0 && !n.dnd) {
                     Some(c) => (if c > 9 { "9+".to_string() } else { c.to_string() }, true, (0.0, 0.0)),
                     None => none,
@@ -716,7 +716,7 @@ impl Tray {
                 use sysicons::Net;
                 let name = match self.net.as_ref().map_or(Net::Off, |((k, _), _)| *k) {
                     Net::Off => (if self.es { "Sin conexión" } else { crate::lang::en("Not connected") }).to_string(),
-                    k => NET_NOW.lock().unwrap().as_ref().filter(|d| d.kind == k && !d.name.is_empty()).map_or_else(|| (if k == Net::Wifi { "Wi-Fi" } else { "Ethernet" }).to_string(), |d| d.name.clone()),
+                    k => NET_NOW.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|d| d.kind == k && !d.name.is_empty()).map_or_else(|| (if k == Net::Wifi { "Wi-Fi" } else { "Ethernet" }).to_string(), |d| d.name.clone()),
                 };
                 (name, false, (0.0, 0.0))
             }
@@ -1067,14 +1067,13 @@ impl Tray {
         let np = self.pinned.len();
         let dragged = self.drag.as_ref().map(|d| d.0.as_str());
         let rows: Vec<TraySlot> = (0..=np)
-            .map(|m| {
-                let s = self.row.iter().find(|s| s.m == m).unwrap();
-                match self.pinned.get(m) {
-                    Some(&i) => {
-                        let it = &self.items[i];
-                        TraySlot { x: s.x, a: s.a, ghost: dragged == Some(it.id.as_str()), ..self.look.slot(it, s.w) }
-                    }
-                    None => TraySlot {
+            .filter_map(|m| {
+                // A slot the row doesn't have (count changed mid-drag) is skipped, not fatal:
+                // a panic here killed the very drag it was only drawing.
+                let s = self.row.iter().find(|s| s.m == m)?;
+                match self.pinned.get(m).and_then(|&i| self.items.get(i)) {
+                    Some(it) => Some(TraySlot { x: s.x, a: s.a, ghost: dragged == Some(it.id.as_str()), ..self.look.slot(it, s.w) }),
+                    None => Some(TraySlot {
                         img: self.chev[0].clone(),
                         alt: self.chev[1].clone(),
                         x: s.x,
@@ -1091,11 +1090,11 @@ impl Tray {
                         text_l: 0.0,
                         text_w: 0.0,
                         flat: self.look.win8,
-                    },
+                    }),
                 }
             })
             .collect();
-        let keys: Vec<String> = (0..=np).map(|m| self.pinned.get(m).map_or_else(String::new, |&i| self.items[i].id.clone())).collect();
+        let keys: Vec<String> = (0..=np).map(|m| self.pinned.get(m).and_then(|&i| self.items.get(i)).map_or_else(String::new, |it| it.id.clone())).collect();
         let mut old = self.slot_keys.borrow_mut();
         match patch(&old, &keys) {
             // The icons that stay keep their elements (their x glides); only one that comes is

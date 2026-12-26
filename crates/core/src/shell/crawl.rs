@@ -193,7 +193,7 @@ pub fn scan(root: &str, o: &Opts) -> Tree {
             let mut subs = Vec::new();
             loop {
                 let job = {
-                    let mut q = queue.lock().unwrap();
+                    let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
                     loop {
                         if let Some(j) = q.0.pop() {
                             break Some(j);
@@ -226,7 +226,7 @@ pub fn scan(root: &str, o: &Opts) -> Tree {
                 });
                 // The new folders in as this one counts as done.
                 let wake_all = {
-                    let mut q = queue.lock().unwrap();
+                    let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
                     let n = subs.len();
                     q.0.append(&mut subs);
                     q.1 = q.1 + n - 1;
@@ -416,7 +416,7 @@ pub fn content(trees: &[Arc<Tree>], q: &str, max: usize, max_bytes: u64, stop: &
                     }
                     buf.make_ascii_lowercase();
                     if finder.find(&buf).is_some() {
-                        let mut h = hits.lock().unwrap();
+                        let mut h = hits.lock().unwrap_or_else(|e| e.into_inner());
                         h.push(trees[k].hit(e));
                         if h.len() >= max {
                             done.store(true, Ordering::Relaxed);
@@ -432,7 +432,7 @@ pub fn content(trees: &[Arc<Tree>], q: &str, max: usize, max_bytes: u64, stop: &
             std::thread::sleep(Duration::from_millis(10));
             if told.elapsed() >= Duration::from_millis(80) {
                 told = Instant::now();
-                let h = hits.lock().unwrap();
+                let h = hits.lock().unwrap_or_else(|e| e.into_inner());
                 if h.len() > shown {
                     shown = h.len();
                     progress(&h);
@@ -463,7 +463,7 @@ static EPOCH: AtomicU64 = AtomicU64::new(0);
 /// `o`: call it at every settings change.
 pub fn configure(o: Opts) {
     let epoch = {
-        let mut s = STATE.lock().unwrap();
+        let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
         if s.opts == o {
             return;
         }
@@ -484,7 +484,7 @@ pub fn configure(o: Opts) {
         .name("crawl".into())
         .spawn(move || {
             let n = o.folders.len();
-            let mut dirty: Vec<bool> = STATE.lock().unwrap().trees.iter().map(Option::is_none).collect();
+            let mut dirty: Vec<bool> = STATE.lock().unwrap_or_else(|e| e.into_inner()).trees.iter().map(Option::is_none).collect();
             // Windows signals a folder's handle when a name under it changes (no polling here).
             let handles: Vec<HANDLE> = o
                 .folders
@@ -501,7 +501,7 @@ pub fn configure(o: Opts) {
                     for (i, d) in dirty.iter_mut().enumerate() {
                         if std::mem::take(d) {
                             let t = Arc::new(scan(&o.folders[i], &o));
-                            let mut s = STATE.lock().unwrap();
+                            let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
                             if s.epoch != epoch {
                                 break;
                             }
@@ -537,7 +537,7 @@ pub fn configure(o: Opts) {
 
 /// The folders as last read (those read so far).
 pub fn trees() -> Vec<Arc<Tree>> {
-    STATE.lock().unwrap().trees.iter().flatten().cloned().collect()
+    STATE.lock().unwrap_or_else(|e| e.into_inner()).trees.iter().flatten().cloned().collect()
 }
 
 #[cfg(test)]

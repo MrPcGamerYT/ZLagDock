@@ -104,14 +104,14 @@ fn track(s: &Session) -> windows::core::Result<MediaNow> {
     let key = (title.clone(), artist.clone());
     // The thumbnail read blocks (two WinRT joins into the player's process): never under the lock,
     // or a slow player stalls every other media read behind it.
-    let cached = COVER.lock().unwrap().as_ref().filter(|(k, _)| *k == key).map(|(_, c)| c.clone());
+    let cached = COVER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, _)| *k == key).map(|(_, c)| c.clone());
     let cover = match cached {
         Some(c) => c,
         None => {
             // Only a cover that was read is kept: browsers send the artwork a moment after the title.
             let c = read_cover(&p).ok();
             if c.is_some() {
-                *COVER.lock().unwrap() = Some((key, c.clone()));
+                *COVER.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, c.clone()));
             }
             c
         }

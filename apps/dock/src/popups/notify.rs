@@ -128,13 +128,13 @@ fn fetch(gone: Option<Vec<u32>>) {
         // One at a time: "Clear all" removes them one by one and each removal starts a read; one
         // that read before the removals and stored after them brought them all back.
         static ONE: Mutex<()> = Mutex::new(());
-        let _one = ONE.lock().unwrap();
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         match gone {
             Some(ids) if ids.is_empty() => notifications::remove(None),
             Some(ids) => ids.into_iter().for_each(|id| notifications::remove(Some(id))),
             None => {}
         }
-        *LIST.lock().unwrap() = Some(notifications::list());
+        *LIST.lock().unwrap_or_else(|e| e.into_inner()) = Some(notifications::list());
         _ = slint::invoke_from_event_loop(|| {});
     });
 }
@@ -722,7 +722,7 @@ impl Notify {
             (self.asked, self.seen) = (true, n);
             fetch(None);
         }
-        if let Some(list) = LIST.lock().unwrap().take() {
+        if let Some(list) = LIST.lock().unwrap_or_else(|e| e.into_inner()).take() {
             self.primed = true;
             self.denied = list.is_none();
             let list = list.unwrap_or_default();

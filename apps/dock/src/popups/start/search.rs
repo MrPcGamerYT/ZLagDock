@@ -101,14 +101,14 @@ pub(super) static ASKED: AtomicU64 = AtomicU64::new(0);
 /// what it looks for next (the last of them).
 pub(super) fn find_files(q: String, how: Search) {
     ASKED.fetch_add(1, Ordering::AcqRel);
-    let mut f = FIND.lock().unwrap();
+    let mut f = FIND.lock().unwrap_or_else(|e| e.into_inner());
     f.0 = Some((q, how));
     if std::mem::replace(&mut f.1, true) {
         return;
     }
     std::thread::spawn(|| loop {
         let ((q, how), asked) = {
-            let mut f = FIND.lock().unwrap();
+            let mut f = FIND.lock().unwrap_or_else(|e| e.into_inner());
             match f.0.take() {
                 Some(r) => (r, ASKED.load(Ordering::Acquire)),
                 None => break f.1 = false,
@@ -116,7 +116,7 @@ pub(super) fn find_files(q: String, how: Search) {
         };
         let stale = || ASKED.load(Ordering::Acquire) != asked;
         let send = |list: Vec<(String, String)>| {
-            *FOUND.lock().unwrap() = Some((q.clone(), list));
+            *FOUND.lock().unwrap_or_else(|e| e.into_inner()) = Some((q.clone(), list));
             _ = slint::invoke_from_event_loop(|| {});
         };
         // Paths both sources found: once (the index's first).
@@ -289,7 +289,7 @@ impl Start {
     /// name matches (the latest changed first among equals), the apps' own shortcuts (on the
     /// desktop...) left out, the first `FILES`; into the list without moving it.
     pub(super) fn found(&mut self, apps: &mut Apps) {
-        let Some((q, list)) = FOUND.lock().unwrap().take() else { return };
+        let Some((q, list)) = FOUND.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
         let Some(o) = &mut self.open else { return };
         if q != o.q {
             return;

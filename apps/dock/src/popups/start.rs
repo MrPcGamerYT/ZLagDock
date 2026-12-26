@@ -309,7 +309,7 @@ impl Start {
         std::thread::spawn(move || {
             // Only what changed since the last open is read again (startdata's stamps, a few ms):
             // the Apps folder and the Start Menu trees (~250 ms together) almost never have.
-            let mut cache = CACHE.lock().unwrap();
+            let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
             let (stamp, used) = (startdata::apps_stamp(), startdata::used_stamp());
             let (mut c, fresh) = match cache.take() {
                 Some(c) if c.stamp == stamp => (c, false),
@@ -329,9 +329,9 @@ impl Start {
             let list = fresh.then(|| (c.all.clone(), Index::new(c.all.iter().zip(&c.targets).map(|((n, k), t)| (n.as_str(), k.as_str(), t.as_str())))));
             *cache = Some(c);
             drop(cache);
-            *DATA.lock().unwrap() = Some(d);
+            *DATA.lock().unwrap_or_else(|e| e.into_inner()) = Some(d);
             if list.is_some() {
-                *LIST.lock().unwrap() = list;
+                *LIST.lock().unwrap_or_else(|e| e.into_inner()) = list;
             }
             _ = slint::invoke_from_event_loop(|| {}); // wakes the UI thread: `frame` picks it up
         });
@@ -1005,7 +1005,7 @@ impl Start {
         if glide {
             self.rows(apps);
         }
-        let data = DATA.lock().unwrap().take();
+        let data = DATA.lock().unwrap_or_else(|e| e.into_inner()).take();
         let mut read = data.is_some();
         if let Some(d) = data {
             (self.pins, self.freq, self.pic, self.name, self.sizes, self.recent, self.files) = (d.pins, d.freq, d.pic, d.name, d.sizes, d.recent, d.files);
@@ -1019,7 +1019,7 @@ impl Start {
             self.face();
             self.filter(apps);
         }
-        let fresh = LIST.lock().unwrap().take();
+        let fresh = LIST.lock().unwrap_or_else(|e| e.into_inner()).take();
         read |= fresh.is_some();
         if let Some((list, index)) = fresh {
             self.index = index;

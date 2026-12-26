@@ -65,7 +65,7 @@ static READ: Mutex<Option<Option<Vec<Note>>>> = Mutex::new(None);
 fn read() {
     std::thread::spawn(|| {
         unsafe { _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
-        *READ.lock().unwrap() = Some(notifications::list());
+        *READ.lock().unwrap_or_else(|e| e.into_inner()) = Some(notifications::list());
         _ = slint::invoke_from_event_loop(|| {});
     });
 }
@@ -122,7 +122,7 @@ fn take_all() {
         let apps = core::all_apps();
         let ids: Vec<&str> = apps.iter().filter_map(|a| a.1.strip_prefix("shell:AppsFolder\\")).collect();
         let changed = notifications::hide_banners(&ids);
-        TAKEN.lock().unwrap().extend(changed);
+        TAKEN.lock().unwrap_or_else(|e| e.into_inner()).extend(changed);
         _ = slint::invoke_from_event_loop(|| {});
     });
 }
@@ -329,13 +329,13 @@ impl Banners {
             self.waiting = true;
             read();
         }
-        let taken = std::mem::take(&mut *TAKEN.lock().unwrap());
+        let taken = std::mem::take(&mut *TAKEN.lock().unwrap_or_else(|e| e.into_inner()));
         if self.on {
             remember(taken);
         } else if !taken.is_empty() {
             notifications::show_banners(&taken); // switched back meanwhile
         }
-        if let Some(list) = READ.lock().unwrap().take()
+        if let Some(list) = READ.lock().unwrap_or_else(|e| e.into_inner()).take()
             && self.on
         {
             self.arrived(list, docks, panel_open);

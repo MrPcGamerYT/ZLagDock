@@ -215,7 +215,7 @@ fn current_block(all: &[(f64, f64)], now: f64) -> (f64, Option<f64>) {
 fn local(_id: &str) -> Got {
     let now = now_ms();
     let cutoff = SystemTime::now() - Duration::from_secs(8 * 86400);
-    let mut logs = LOGS.lock().unwrap();
+    let mut logs = LOGS.lock().unwrap_or_else(|e| e.into_inner());
     let logs = logs.get_or_insert_default();
     let mut files = vec![];
     let mut stack = vec![home().join(".claude/projects")];

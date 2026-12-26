@@ -90,7 +90,7 @@ fn capture(push: &mut Push) -> windows::core::Result<bool> {
         let cap: IAudioCaptureClient = client.GetService()?;
         client.Start()?;
         {
-            let mut r = RING.lock().unwrap();
+            let mut r = RING.lock().unwrap_or_else(|e| e.into_inner());
             *r = Ring { buf: vec![0.; N], pos: 0, rate, seq: r.seq + 1 };
         }
         // Device changes come from Windows (volume.rs's client, called on its own MTA threads; it
@@ -112,7 +112,7 @@ fn capture(push: &mut Push) -> windows::core::Result<bool> {
                 // ponytail: shared-mode mix format is float32 in practice; anything else reads as silence.
                 let ok = bits == 32 && flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 == 0 && !data.is_null();
                 let s = if ok { std::slice::from_raw_parts(data as *const f32, frames as usize * ch) } else { &[] };
-                let mut r = RING.lock().unwrap();
+                let mut r = RING.lock().unwrap_or_else(|e| e.into_inner());
                 for f in 0..frames as usize {
                     let v = if ok { s[f * ch..f * ch + ch].iter().sum::<f32>() / ch as f32 } else { 0. };
                     let p = r.pos;
@@ -148,7 +148,7 @@ fn run() {
             }
         }
     }
-    RING.lock().unwrap().buf.clear();
+    RING.lock().unwrap_or_else(|e| e.into_inner()).buf.clear();
 }
 
 /// Hann window of N and the FFT twiddles e^(-2πik/N) for k < N/2, computed once.
@@ -253,9 +253,9 @@ pub fn forget(label: &str) {
 /// `bands` levels of the ring as it is now; the FFT is redone only when new samples came in.
 fn spectrum_now(bands: usize) -> Vec<f32> {
     // RING is held only for the copy.
-    let mut c = CACHE.lock().unwrap();
+    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let fresh = {
-        let r = RING.lock().unwrap();
+        let r = RING.lock().unwrap_or_else(|e| e.into_inner());
         if r.buf.len() != N {
             return vec![0.; bands];
         }

@@ -133,13 +133,13 @@ fn fetch(lat: f64, lon: f64) -> Result<Weather, String> {
 /// Cached 10 min per ~1 km; otherwise blocks on the network: call it from a worker thread.
 pub fn weather(lat: f64, lon: f64) -> Result<Weather, String> {
     let key = ((lat * 100.0).round() as i64, (lon * 100.0).round() as i64);
-    if let Some((at, w)) = CACHE.lock().unwrap().get_or_insert_default().get(&key) {
+    if let Some((at, w)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().get(&key) {
         if at.elapsed() < Duration::from_secs(600) {
             return Ok(w.clone());
         }
     }
     let w = fetch(key.0 as f64 / 100.0, key.1 as f64 / 100.0)?;
-    CACHE.lock().unwrap().get_or_insert_default().insert(key, (Instant::now(), w.clone()));
+    CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(key, (Instant::now(), w.clone()));
     Ok(w)
 }
 

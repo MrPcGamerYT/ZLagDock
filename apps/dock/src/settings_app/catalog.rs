@@ -87,7 +87,7 @@ impl Catalog {
                 RUNNING => applook::running_apps(),
                 _ => applook::start_apps(),
             };
-            inbox.lock().unwrap().push((which, list));
+            inbox.lock().unwrap_or_else(|e| e.into_inner()).push((which, list));
             _ = slint::invoke_from_event_loop(|| {});
         });
     }
@@ -163,8 +163,8 @@ impl Catalog {
 
     /// The threads' answers taken: true when any came (the pages show them).
     pub fn frame(&self) -> bool {
-        let lists = std::mem::take(&mut *self.lists_in.lock().unwrap());
-        let icons = std::mem::take(&mut *self.icons_in.lock().unwrap());
+        let lists = std::mem::take(&mut *self.lists_in.lock().unwrap_or_else(|e| e.into_inner()));
+        let icons = std::mem::take(&mut *self.icons_in.lock().unwrap_or_else(|e| e.into_inner()));
         if lists.is_empty() && icons.is_empty() {
             return false;
         }
@@ -184,7 +184,7 @@ impl Catalog {
 
     /// When an answer waits.
     pub fn due(&self) -> Option<Instant> {
-        let waits = !self.lists_in.lock().unwrap().is_empty() || !self.icons_in.lock().unwrap().is_empty();
+        let waits = !self.lists_in.lock().unwrap_or_else(|e| e.into_inner()).is_empty() || !self.icons_in.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
         waits.then_some(self.born)
     }
 }
@@ -199,7 +199,7 @@ fn worker(out: Arc<Mutex<Vec<(String, Option<Rgba>)>>>) -> mpsc::Sender<Job> {
                 Job::Own(tag, app) => (tag, apps::icon_rgba(&app, PX)),
                 Job::Look(tag, app, look, accent, px) => (tag, applook::icon(&app, &look, px, &accent)),
             };
-            out.lock().unwrap().push((tag, rgba));
+            out.lock().unwrap_or_else(|e| e.into_inner()).push((tag, rgba));
             _ = slint::invoke_from_event_loop(|| {});
         }
     });

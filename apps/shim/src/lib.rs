@@ -17,8 +17,7 @@
 //! answers IUnknown identity only, which is all a shell service object needs.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use std::sync::Once;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use windows::Win32::Foundation::{CloseHandle, HINSTANCE};
 use windows::Win32::System::Registry::{
@@ -272,14 +271,22 @@ fn register() -> bool {
     let Some(dll) = own_path() else { return false };
     let key = format!("{SSO}\\{}", clsid_braced());
     let server = format!("{key}\\InprocServer32");
-    set_at(&server, "", &dll) && set_at(&server, "ThreadingModel", "Apartment") && set_at(DELAY, "ZLagDock", &clsid_braced())
+    let clsid = format!("Software\\Classes\\CLSID\\{}\\InprocServer32", clsid_braced());
+    set_at(&server, "", &dll)
+        && set_at(&server, "ThreadingModel", "Apartment")
+        && set_at(DELAY, "ZLagDock", &clsid_braced())
+        && set_at(DELAY, &clsid_braced(), "")
+        && set_at(&clsid, "", &dll)
+        && set_at(&clsid, "ThreadingModel", "Apartment")
 }
 
 fn unregister() {
     let key = format!("{SSO}\\{}", clsid_braced());
     unsafe {
         _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(&key));
+        _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(format!("Software\\Classes\\CLSID\\{}", clsid_braced())));
         _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(DELAY), &HSTRING::from("ZLagDock"));
+        _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(DELAY), &HSTRING::from(clsid_braced()));
     }
 }
 
@@ -289,20 +296,24 @@ fn unregister() {
 /// object again, or after a restart of the shell service, must not double it). The thread runs
 /// `hosted_entry` for good: dock up, and on quit/crash dormant until `--autostart` re-asks.
 fn start_host() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        if !autostart_on() {
-            return; // "Start with Windows" is off (Run value gone or disabled in Startup apps)
-        }
-        let module = MODULE.load(Ordering::Relaxed);
-        std::thread::Builder::new()
-            .name("zlagdock-host".into())
-            .stack_size(8 << 20)
-            .spawn(move || {
-                zlagdock_dock::hosted_entry(module);
-            })
-            .ok();
-    });
+    // Spawned once, but the wait for "Start with Windows" is the thread's: Explorer can create
+    // this object before the Run value lands (or read it disabled at that instant), and a
+    // one-shot check then meant no host for the whole session — the exe docked alone instead.
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let module = MODULE.load(Ordering::Relaxed);
+    std::thread::Builder::new()
+        .name("zlagdock-host".into())
+        .stack_size(8 << 20)
+        .spawn(move || {
+            while !autostart_on() {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }
+            zlagdock_dock::hosted_entry(module);
+        })
+        .ok();
 }
 
 /// The switch, as the dock's autostart reads it: the Run value is there and Windows' Startup
