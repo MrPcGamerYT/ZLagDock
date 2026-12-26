@@ -19,14 +19,14 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Once;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{CloseHandle, HINSTANCE, BOOL};
+use windows::Win32::Foundation::{CloseHandle, HINSTANCE};
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use windows::core::{GUID, HRESULT, HSTRING};
+use windows::core::{BOOL, GUID, HRESULT, HSTRING};
 
 /// {7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F} (see the module doc).
 const CLSID: GUID = GUID {
@@ -72,7 +72,7 @@ unsafe extern "system" {
     fn DisableThreadLibraryCalls(module: *mut c_void) -> i32;
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn DllMain(hinst: HINSTANCE, reason: u32, _reserved: *mut c_void) -> BOOL {
     if reason == 1 {
         // DLL_PROCESS_ATTACH
@@ -82,7 +82,7 @@ pub unsafe extern "system" fn DllMain(hinst: HINSTANCE, reason: u32, _reserved: 
     BOOL(1)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn DllGetClassObject(clsid: *const GUID, iid: *const GUID, ppv: *mut *mut c_void) -> HRESULT {
     if ppv.is_null() {
         return E_POINTER_HR;
@@ -102,13 +102,13 @@ pub unsafe extern "system" fn DllGetClassObject(clsid: *const GUID, iid: *const 
     S_OK_HR
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn DllCanUnloadNow() -> HRESULT {
     // Never unload: the watcher thread (respawn on crash) lives in this module.
     S_FALSE_HR
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn DllRegisterServer() -> HRESULT {
     match register() {
         true => S_OK_HR,
@@ -116,7 +116,7 @@ pub unsafe extern "system" fn DllRegisterServer() -> HRESULT {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn DllUnregisterServer() -> HRESULT {
     unregister();
     S_OK_HR
