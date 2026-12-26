@@ -7,7 +7,7 @@
 use crate::shell::apps;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use windows::Win32::UI::Input::KeyboardAndMouse::{KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_ESCAPE, keybd_event};
+use windows::Win32::UI::Input::KeyboardAndMouse::{KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_ESCAPE, VK_LWIN, keybd_event};
 use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

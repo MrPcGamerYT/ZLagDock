@@ -20,6 +20,12 @@ pub(super) const RUN: &str = "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}";
 pub enum Cmd {
     Activate(isize),
     Launch(String),
+    /// Windows' Quick Settings on `page` (core shell/flyouts: quiet tries, Win+A last).
+    QuickSettings(&'static str),
+    /// Windows' network list (core shell/flyouts::networks).
+    Networks,
+    /// Windows' notification center (core shell/flyouts::notify_center).
+    NotifyCenter,
     /// A dock tile's app, as its windows ask to be started (`launch_tile`: Edge's profile).
     LaunchTile(String),
     /// Pin / unpin this app (state.json).
@@ -655,13 +661,18 @@ pub fn system_items(es: bool, s: System, out: bool, on: bool, panel: bool) -> Ve
         ],
         System::Keyboard => vec![row(t("Language & region settings", "Configuración de idioma y región"), icon::SETTINGS, launch("ms-settings:regionlanguage"))],
         System::Notifications => vec![
-            row(t("Open notification center", "Abrir el centro de notificaciones"), icon::OPEN, launch("ms-actioncenter:")),
+            row(t("Open notification center", "Abrir el centro de notificaciones"), icon::OPEN, Cmd::NotifyCenter),
             switch(t("Do not disturb", "No molestar"), icon::MOON, on, Cmd::Switch(Switch::Dnd, !on)),
             row(t("Notification settings", "Configuración de notificaciones"), icon::SETTINGS, launch("ms-settings:notifications")),
         ],
     };
     if panel && matches!(s, System::Volume | System::Network | System::Power | System::Bluetooth) {
-        m.insert(0, row(t("Open Quick settings", "Abrir Configuración rápida"), icon::OPEN, launch(s.flyout())));
+        m.insert(0, row(t("Open Quick settings", "Abrir Configuración rápida"), icon::OPEN, match s {
+            System::Volume => Cmd::QuickSettings("volume"),
+            System::Bluetooth => Cmd::QuickSettings("bluetooth"),
+            System::Network => Cmd::Networks,
+            _ => launch(s.flyout()),
+        }));
     }
     // Z LAG Dock's own: its options in Settings' Tray page (the icon's, and its panel's: the editor's
     // two tabs); then all but the microphone can

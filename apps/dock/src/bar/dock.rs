@@ -536,6 +536,7 @@ impl Dock {
             held: None,
             hidden: false,
             full: false,
+            grace: None,
             auto: (false, false),
             tuck: Tuck::default(),
             line: None,
@@ -1909,7 +1910,15 @@ impl Dock {
 
     /// A fullscreen app took / left this monitor.
     pub fn set_full(&mut self, full: bool) {
+        let was = self.covered();
         self.full = full;
+        if was && !self.covered() {
+            // The app let go of the monitor: take the bar back at once. The tuck would
+            // otherwise keep it gone until the pointer finds the edge again.
+            self.reveal();
+            self.grace = Some(Instant::now() + Duration::from_millis(2500));
+            return;
+        }
         if self.covered() || !self.auto.0 {
             self.set_hidden(self.covered());
         }
@@ -1942,6 +1951,8 @@ impl Dock {
             unsafe { _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) };
             (r.left..r.right).contains(&p.x) && (r.top..r.bottom).contains(&p.y)
         };
+        // Just uncovered (`set_full`): stay up a while, the pointer anywhere or nowhere.
+        let near = near || self.grace.is_some_and(|g| now < g);
         let busy = busy || self.pointer.is_some() || self.arr.is_some() || self.ts.drag.is_some();
         let wait = self.tuck.step(near, busy, now, dt);
         // Off the edge of the screen; with another monitor right there it fades in its place instead.

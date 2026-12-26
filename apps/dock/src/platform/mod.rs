@@ -207,6 +207,17 @@ static CALLS: Mutex<Vec<Call>> = Mutex::new(Vec::new());
 static POSTED: AtomicBool = AtomicBool::new(false);
 static MSG_HWND: AtomicIsize = AtomicIsize::new(0);
 
+/// The module our windows' classes and icon come from: ZLagDock.exe's own, or the proxy DLL's
+/// when hosted inside Explorer (see `zlagdock_core::shell::apps::set_host_module`).
+pub(crate) fn module() -> HINSTANCE {
+    zlagdock_core::shell::apps::module()
+}
+
+/// Hosted inside the shell: our windows belong to the DLL's module, not the process's exe.
+pub fn set_module(m: usize) {
+    zlagdock_core::shell::apps::set_host_module(m);
+}
+
 fn wake() {
     if !POSTED.swap(true, Ordering::AcqRel) {
         let h = HWND(MSG_HWND.load(Ordering::Acquire) as _);
@@ -318,6 +329,31 @@ pub fn take_msgs() -> Vec<(HWND, Msg)> {
     MSGS.take()
 }
 
+/// Note a layered window's pixels (each present: the DIB may be new).
+fn register_alpha(h: isize, bits: *mut Bgra, size: SIZE) {
+    if bits.is_null() || size.cx <= 0 || size.cy <= 0 {
+        return;
+    }
+    ALPHAS.with_borrow_mut(|v| {
+        if let Some(e) = v.iter_mut().find(|e| e.0 == h) {
+            *e = (h, bits, size.cx, size.cy);
+        } else {
+            v.push((h, bits, size.cx, size.cy));
+        }
+    });
+}
+
+/// The alpha of window `h`'s pixel at client (`x`, `y`), if its pixels are known.
+fn alpha_at(h: isize, x: i32, y: i32) -> Option<u8> {
+    ALPHAS.with_borrow(|v| {
+        let (_, bits, cx, cy) = *v.iter().find(|e| e.0 == h)?;
+        if x < 0 || y < 0 || x >= cx || y >= cy || bits.is_null() {
+            return None;
+        }
+        Some(unsafe { (*bits.add((y * cx + x) as usize)).a })
+    })
+}
+
 pub(crate) fn push(h: HWND, m: Msg) {
     MSGS.with_borrow_mut(|q| q.push((h, m)));
 }
@@ -410,6 +446,11 @@ unsafe extern "system" fn layered_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     }
     match msg {
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_CREATE => zlagdock_core::shell::apps::mark_own(h.0 as isize),
+        WM_DESTROY => {
+            zlagdock_core::shell::apps::unmark_own(h.0 as isize);
+            ALPHAS.with_borrow_mut(|v| v.retain(|e| e.0 != h.0 as isize));
+        }
         WM_NCHITTEST => {
             let (x, y) = ((lp.0 & 0xffff) as i16 as i32, ((lp.0 >> 16) & 0xffff) as i16 as i32);
             if HOLES.with_borrow(|v| v.iter().any(|(w, r)| *w == h.0 as isize && x >= r.left && x < r.right && y >= r.top && y < r.bottom)) {
@@ -505,11 +546,11 @@ unsafe extern "system" fn msg_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
 /// The window classes of [`Layered`] and of the wake window (again does nothing).
 pub(crate) fn classes() {
     unsafe {
-        let inst = GetModuleHandleW(None).unwrap();
+        let inst = module();
         let cursor = LoadCursorW(None, IDC_ARROW).unwrap();
         let classes: [(PCWSTR, WNDPROC); 2] = [(w!("Z LAG Dock-layered"), Some(layered_proc)), (w!("Z LAG Dock-msg"), Some(msg_proc))];
         for (name, proc) in classes {
-            let wc = WNDCLASSW { lpfnWndProc: proc, hInstance: inst.into(), lpszClassName: name, hCursor: cursor, ..Default::default() };
+            let wc = WNDCLASSW { lpfnWndProc: proc, hInstance: inst, lpszClassName: name, hCursor: cursor, ..Default::default() };
             RegisterClassW(&wc);
         }
     }
@@ -520,14 +561,15 @@ pub(crate) fn classes() {
 pub fn init() {
     classes();
     unsafe {
-        let inst = GetModuleHandleW(None).unwrap();
+        let inst = module();
         let cursor = LoadCursorW(None, IDC_ARROW).unwrap();
         // Settings' window, with Z LAG Dock's icon (resource 1, build.rs) in its caption and taskbar button.
-        let icon = LoadIconW(Some(inst.into()), PCWSTR(1 as _)).unwrap_or_default();
-        let wc = WNDCLASSW { lpfnWndProc: Some(framed_proc), hInstance: inst.into(), lpszClassName: FRAMED_CLASS, hCursor: cursor, hIcon: icon, ..Default::default() };
+        let icon = LoadIconW(Some(inst), PCWSTR(1 as _)).unwrap_or_default();
+        let wc = WNDCLASSW { lpfnWndProc: Some(framed_proc), hInstance: inst, lpszClassName: FRAMED_CLASS, hCursor: cursor, hIcon: icon, ..Default::default() };
         RegisterClassW(&wc);
-        let h = CreateWindowExW(WINDOW_EX_STYLE(0), w!("Z LAG Dock-msg"), None, WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(inst.into()), None).unwrap();
+        let h = CreateWindowExW(WINDOW_EX_STYLE(0), w!("Z LAG Dock-msg"), None, WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(inst), None).unwrap();
         MSG_HWND.store(h.0 as isize, Ordering::Release);
+        zlagdock_core::shell::apps::mark_own(h.0 as isize);
         zlagdock_core::shell::sysicons::watch_power(h);
     }
     slint::platform::set_platform(Box::new(Plat)).unwrap();

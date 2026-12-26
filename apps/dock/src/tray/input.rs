@@ -425,7 +425,7 @@ impl Tray {
             "settings" => open(s.settings()),
             "mixer" => open("ms-settings:apps-volume"),
             // Quick Settings' sound outputs page; a second click closes it (see below).
-            "outputs" if !qs_closed => open("ms-controlcenter:volume"),
+            "outputs" if !qs_closed => flyouts::quick_settings("volume"),
             // A program or link; none typed yet: nothing (not the default click).
             "custom" => {
                 if !command.trim().is_empty() {
@@ -460,7 +460,7 @@ impl Tray {
             "wifisettings" => open("ms-settings:network-wifi"),
             // Windows' Wi-Fi list (Windows 11: Quick Settings on its Wi-Fi page); a second click
             // closes it, as for the panel below.
-            "networks" if !qs_closed => open(crate::widgets::network::NETWORKS),
+            "networks" if !qs_closed => flyouts::networks(),
             "bluetooth" => {
                 std::thread::spawn(|| {
                     unsafe { _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) }; // WinRT radios
@@ -491,7 +491,12 @@ impl Tray {
             }
             // A second click: the press closed Windows' panel, don't open it again.
             _ if qs_closed => {}
-            _ => open(s.flyout()),
+            _ => match s {
+                System::Volume => flyouts::quick_settings("volume"),
+                System::Bluetooth => flyouts::quick_settings("bluetooth"),
+                System::Network => flyouts::networks(),
+                _ => open(s.flyout()),
+            },
         }
     }
 
