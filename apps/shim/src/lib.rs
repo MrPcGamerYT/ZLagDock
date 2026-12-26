@@ -19,8 +19,7 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Once;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HMODULE, BOOL};
-use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
+use windows::Win32::Foundation::{CloseHandle, HINSTANCE, BOOL};
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ,
 };
@@ -69,12 +68,19 @@ const DOCK_EXE: &str = "ZLagDock.exe";
 
 static MODULE: AtomicUsize = AtomicUsize::new(0);
 
+extern "system" {
+    // Declared directly: two calls whose windows-crate shapes are the only ones this crate
+    // has no in-repo precedent for. kernel32, plain Win32.
+    fn GetModuleFileNameW(module: *mut c_void, filename: *mut u16, size: u32) -> u32;
+    fn DisableThreadLibraryCalls(module: *mut c_void) -> i32;
+}
+
 #[no_mangle]
 pub unsafe extern "system" fn DllMain(hinst: HINSTANCE, reason: u32, _reserved: *mut c_void) -> BOOL {
     if reason == 1 {
         // DLL_PROCESS_ATTACH
         MODULE.store(hinst.0 as usize, Ordering::Relaxed);
-        unsafe { _ = windows::Win32::System::LibraryLoader::DisableThreadLibraryCalls(HMODULE(hinst.0)) };
+        unsafe { _ = DisableThreadLibraryCalls(hinst.0) };
     }
     BOOL(1)
 }
@@ -256,7 +262,7 @@ fn own_path() -> Option<String> {
         return None;
     }
     let mut buf = vec![0u16; 1024];
-    let n = unsafe { GetModuleFileNameW(Some(HMODULE(h as *mut c_void)), &mut buf) };
+    let n = unsafe { GetModuleFileNameW(h as *mut c_void, buf.as_mut_ptr(), buf.len() as u32) };
     if n == 0 || n as usize >= buf.len() {
         return None;
     }
