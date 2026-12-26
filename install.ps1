@@ -234,7 +234,6 @@ if ($toolArguments) {
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Name>Z-LAG Dock (explorer-restart)</Name>
     <URI>\Z-LAG Dock (explorer-restart)</URI>
     <Description>One-shot: fires the Z-LAG Dock starter when Explorer crashes (Application Error 1000). Nothing resident; the starter exits after its single run.</Description>
   </RegistrationInfo>
