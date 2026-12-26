@@ -305,6 +305,17 @@ if (-not $bar) {
     Stop-Process -Id $dock.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $marker.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $trayApp.Id -Force -ErrorAction SilentlyContinue; Complete-Test
 }
 Record 'dock-bar-found' $true ("pid={0} rect={1},{2}-{3},{4} W={5}" -f $dock.Id, $bar.L, $bar.T, $bar.R, $bar.B, $bar.W)
+# The pill is drawn inside a taller window (magnification space above it): find the row that
+# actually crosses the pills (several segments) instead of trusting a height fraction.
+$bestY = $bar.PillY; $bestN = -1
+foreach ($f in @(0.30, 0.40, 0.50, 0.60, 0.70, 0.78)) {
+    $y = [int]($bar.T + $bar.H * $f)
+    $n = @(Get-Segments $y).Count
+    if ($n -gt $bestN) { $bestN = $n; $bestY = $y }
+}
+$bar.PillY = $bestY
+$pillOff = $bestY - $bar.T
+Record 'pill-row' $true ("pill row y={0} (offset {1} of {2}); segments there={3}" -f $bestY, $pillOff, $bar.H, $bestN)
 Save-Screen '01-dock-icons-outside-tray'
 
 function Read-Clicks {
@@ -323,6 +334,9 @@ function Get-SoundSeg($main) {
     $segs = @(Get-Segments $bar.PillY) | Where-Object { $_.L -gt $main.R } | Sort-Object L
     return ($segs | Select-Object -First 1)
 }
+# Total drawn width on the pill row: the window is monitor-wide whatever the pill holds, so
+# an icon joining/leaving the tray shows here, not in the window width.
+function Row-W { $s = (@(Get-Segments $bar.PillY) | Measure-Object -Property W -Sum).Sum; if ($null -eq $s) { 0 } else { $s } }
 function Open-Panel {
     # click the chevron (rightmost tray slot, left of the clock) until the panel window shows
     $main = Get-MainSeg
@@ -359,28 +373,34 @@ if ($main -and $sound) {
 # --- 3: drag the tray app in, out, and back in ---
 $panel = Open-Panel
 Save-Screen '04-hidden-panel-open'
-$wFull = $bar.W
+[ZT]::Move(60, 60); Start-Sleep -Milliseconds 700
+$wFull = Row-W
 $draggedIn = $false
 if ($panel) {
     $pa = ([ZT]::RectOf($panel.H)) -split ' '
     [ZT]::Drag([int]$pa[0] + 36, [int]$pa[1] + 36, [int]($main.L + $main.W * 0.5), $bar.PillY)
     Start-Sleep -Seconds 1
-    $b = Get-Bar $dock.Id; if ($b) { $bar = $b }
-    $draggedIn = $bar.W -gt $wFull + 12
+    [ZT]::Move(60, 60); Start-Sleep -Milliseconds 700
+    $b = Get-Bar $dock.Id; if ($b) { $bar = $b; $bar.PillY = $b.T + $pillOff }
+    $draggedIn = (Row-W) -gt $wFull + 12
 }
-Record 'tray-app-dragged-in' $draggedIn ("width {0} -> {1}" -f $wFull, $bar.W)
+Record 'tray-app-dragged-in' $draggedIn ("pill row width {0} -> {1}" -f $wFull, (Row-W))
 Save-Screen '05-tray-app-on-bar'
 $main = Get-MainSeg
 $draggedOut = $false
+$wOut = Row-W
 for ($try = 0; $try -lt 6 -and -not $draggedOut; $try++) {
     $x = $main.R - 150 - $try * 22
-    $wBefore = (Get-Bar $dock.Id).W
+    $wBefore = Row-W
     [ZT]::Drag($x, $bar.PillY, $x, $bar.PillY - 280)
     Start-Sleep -Seconds 1
+    [ZT]::Move(60, 60); Start-Sleep -Milliseconds 700
     $b = Get-Bar $dock.Id
-    if ($b -and $b.W -lt $wBefore - 16) { $draggedOut = $true; $bar = $b }
+    if ($b) { $bar = $b; $bar.PillY = $b.T + $pillOff }
+    $wOut = Row-W
+    if ($wOut -lt $wBefore - 16) { $draggedOut = $true }
 }
-Record 'tray-app-dragged-out' $draggedOut ("width now {0}" -f $bar.W)
+Record 'tray-app-dragged-out' $draggedOut ("pill row width now {0} (was {1})" -f $wOut, $wFull)
 $panel = Open-Panel
 Save-Screen '06-hidden-panel-again'
 $draggedBack = $false
@@ -389,10 +409,11 @@ if ($panel) {
     $main = Get-MainSeg
     [ZT]::Drag([int]$pa[0] + 36, [int]$pa[1] + 36, [int]($main.L + $main.W * 0.5), $bar.PillY)
     Start-Sleep -Seconds 1
-    $b = Get-Bar $dock.Id; if ($b) { $bar = $b }
-    $draggedBack = $bar.W -gt $wFull
+    [ZT]::Move(60, 60); Start-Sleep -Milliseconds 700
+    $b = Get-Bar $dock.Id; if ($b) { $bar = $b; $bar.PillY = $b.T + $pillOff }
+    $draggedBack = (Row-W) -gt $wOut + 12
 }
-Record 'tray-app-dragged-back' $draggedBack ("width back to {0} (full was {1})" -f $bar.W, $wFull)
+Record 'tray-app-dragged-back' $draggedBack ("pill row width back to {0} (out was {1}, full {2})" -f (Row-W), $wOut, $wFull)
 
 # --- 4: the sound bubble (outside the tray) opens its panel on click ---
 $main = Get-MainSeg; $sound = Get-SoundSeg $main
@@ -478,9 +499,12 @@ $noExe = @(Get-Process ZLagDock -ErrorAction SilentlyContinue).Count -eq 0
 Record 'hosted-no-exe-process' $noExe ("ZLagDock processes: {0}" -f @(Get-Process ZLagDock -ErrorAction SilentlyContinue).Count)
 $hbar = if ($exp) { Get-Bar $exp.Id } else { $null }
 Record 'hosted-dock-in-explorer' ([bool]$hbar) ("explorer pid={0}; dock bar={1}" -f $exp.Id, $(if ($hbar) { "$($hbar.L),$($hbar.T)-$($hbar.R),$($hbar.B)" } else { 'none' }))
-$mod = $false
-try { $mod = [bool]($exp.Modules | Where-Object { $_.FileName -like '*ZLagDockShim*' }) } catch { }
-Record 'shim-module-loaded' $mod 'ZLagDockShim.dll in explorer.exe module list'
+$mod = $false; $modName = ''
+$tl = ''
+try { $tl = ((& tasklist /M ZLagDockShim.dll 2>$null) -join ' ') } catch { }
+if ($exp -and $tl -match ("explorer\.exe\s+" + $exp.Id + "\s")) { $mod = $true; $modName = 'tasklist /m' }
+if (-not $mod -and $exp) { try { foreach ($m in $exp.Modules) { if ($m.FileName -like '*ZLagDockShim*') { $mod = $true; $modName = $m.FileName; break } } } catch { } }
+Record 'shim-module-loaded' $mod ("ZLagDockShim.dll loaded in explorer pid {0} ({1})" -f $exp.Id, $modName)'
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null
