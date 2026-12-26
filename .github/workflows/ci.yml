@@ -26,7 +26,15 @@ jobs:
           $out = cargo test -p zlagdock-core -p zlagdock-dock 2>&1 | Out-String
           $code = $LASTEXITCODE
           Write-Host $out
-          ($out -split "`n") | Where-Object { $_ -match 'FAILED|failures:|panicked at|^    \S+\s*$' } | Select-Object -First 40 | ForEach-Object { Write-Host "::error::$_" }
+          $lines = $out -split "`n"
+          $shown = 0
+          for ($i = 0; $i -lt $lines.Count -and $shown -lt 40; $i++) {
+            if ($lines[$i] -match '^error(\[|:)' -or $lines[$i] -match 'test result FAILED' -or $lines[$i] -match '^    \S+::\S+$') {
+              $ctx = ($lines[$i..([Math]::Min($i + 2, $lines.Count - 1))] -join ' | ')
+              Write-Host "::error::$ctx"
+              $shown++
+            }
+          }
           if ($code -ne 0) { exit $code }
 
       - name: Build ZLagDock.exe
