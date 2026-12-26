@@ -1286,7 +1286,7 @@ impl Layered {
     }
 
     /// Keep the pointer for `r` (screen px) even where this window draws almost nothing.
-    pub fn solid(&self, r: Option<RECT>) {
+    pub fn solid_rect(&self, r: Option<RECT>) {
         let h = self.hwnd.0 as isize;
         SOLIDS.with_borrow_mut(|v| {
             v.retain(|x| x.0 != h);

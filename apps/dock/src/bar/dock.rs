@@ -1421,7 +1421,7 @@ impl Dock {
         // The pill itself always takes the click, even faded past the alpha hit test: a press
         // on the dock's background is the dock's, never the app behind it.
         let solid = self.placed.iter().map(|p| self.screen_rect(p.x, self.bar_y, p.x + p.w, self.bar_y + self.bar_h)).reduce(|a, b| RECT { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) });
-        self.layer.solid(solid);
+        self.layer.solid_rect(solid);
         // Rest centres relative to the row centre (what the magnifier works in); a split Start sits in its bubble.
         let start_cx = start_x + self.tile / 2.0;
         // Scrolled apps move by the scroll; Start (row 0) stays.

@@ -63,14 +63,16 @@ impl Tray {
             TrayWhat::Up(Button::Middle) => {
                 if let Some(&i) = m.and_then(|m| self.pinned.get(m)) {
                     if let Some(it) = self.items.get(i) {
-                        self.middle_click(&it.id, &d.tray_ctx());
+                        let id = it.id.clone();
+                        self.middle_click(&id, &d.tray_ctx());
                     }
                 }
             }
             TrayWhat::Wheel(d) => {
                 if let Some(&i) = m.and_then(|m| self.pinned.get(m)) {
                     if let Some(it) = self.items.get(i) {
-                        self.wheel(&it.id, d);
+                        let id = it.id.clone();
+                        self.wheel(&id, d);
                     }
                 }
             }
