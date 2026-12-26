@@ -84,13 +84,22 @@ fn winkey(ch: u16) {
 /// registered only from Windows 11 24H2 (26100); below that (23H2) it has no handler and only
 /// the `ms-actioncenter:` forms answer, so those are asked first there.
 fn os_build() -> u32 {
-    use windows::Win32::System::SystemInformation::{RTL_OSVERSIONEXW, RtlGetVersion};
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, KEY_READ, RegGetValueW};
     static BUILD: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *BUILD.get_or_init(|| unsafe {
-        let mut v: RTL_OSVERSIONEXW = std::mem::zeroed();
-        v.dwOSVersionInfoSize = std::mem::size_of_val(&v) as u32;
-        _ = RtlGetVersion(&mut v);
-        v.dwBuildNumber
+        let mut buf = [0u16; 32];
+        let mut size = std::mem::size_of_val(&buf) as u32;
+        let _ = RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            windows::core::w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
+            windows::core::w!("CurrentBuildNumber"),
+            KEY_READ,
+            None,
+            Some(buf.as_mut_ptr() as *mut std::ffi::c_void),
+            Some(&mut size),
+        );
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        String::from_utf16_lossy(&buf[..n]).trim().parse().unwrap_or(0)
     })
 }
 
