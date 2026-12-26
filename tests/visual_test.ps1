@@ -70,8 +70,8 @@ function Get-Segments([int]$Y) {
     for ($x = 0; $x -lt $bounds.Width; $x++) {
         $p = $bmp.GetPixel($x, 0)
         $diff = [Math]::Abs([int]$p.R) + [Math]::Abs([int]$p.G) + [Math]::Abs([int]$p.B - 128)
-        if ($diff -gt 60 -and $start -lt 0) { $start = $x }
-        if ($diff -le 60 -and $start -ge 0) {
+        if ($diff -gt 15 -and $start -lt 0) { $start = $x }
+        if ($diff -le 15 -and $start -ge 0) {
             if ($x - $start -ge 24) { $segs += [pscustomobject]@{ L = $start; R = $x; W = $x - $start } }
             $start = -1
         }
@@ -308,10 +308,11 @@ Record 'dock-bar-found' $true ("pid={0} rect={1},{2}-{3},{4} W={5}" -f $dock.Id,
 # The pill is drawn inside a taller window (magnification space above it): find the row that
 # actually crosses the pills (several segments) instead of trusting a height fraction.
 $bestY = $bar.PillY; $bestN = -1
-foreach ($f in @(0.30, 0.40, 0.50, 0.60, 0.70, 0.78)) {
+foreach ($f in @(0.35, 0.45, 0.55, 0.65, 0.75)) {
     $y = [int]($bar.T + $bar.H * $f)
     $n = @(Get-Segments $y).Count
     if ($n -gt $bestN) { $bestN = $n; $bestY = $y }
+    if ($n -ge 2) { $bestY = $y; $bestN = $n; break }
 }
 $bar.PillY = $bestY
 $pillOff = $bestY - $bar.T
