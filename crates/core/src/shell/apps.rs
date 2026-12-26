@@ -1609,22 +1609,32 @@ fn covers(h: HWND, m: RECT) -> bool {
     }
 }
 
-/// A maximized, framed app window has the focus on the dock's monitor: smart hiding's cue
-/// (the dock's `hideMode` "smart"): the bar gives way to it and comes back when it lets go.
-pub fn maximized_in_front(dock: isize) -> bool {
+/// Some app window on the dock's monitor is maximized, focused or not: smart hiding's cue
+/// (the dock's `hideMode` "smart"). Minimized, closed and other-desktop windows don't count.
+pub fn any_maximized(dock: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::EnumWindows;
+    struct Find {
+        monitor: windows::Win32::Graphics::Gdi::HMONITOR,
+        found: bool,
+    }
+    unsafe extern "system" fn each(h: HWND, l: windows::Win32::Foundation::LPARAM) -> windows::core::BOOL {
+        let find = unsafe { &mut *(l.0 as *mut Find) };
+        unsafe {
+            if !IsZoomed(h).as_bool() || IsIconic(h).as_bool() || is_own(h) || !is_app_window(h) {
+                return true.into();
+            }
+            let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
+            if style & WS_CAPTION.0 != WS_CAPTION.0 && style & WS_THICKFRAME.0 == 0 {
+                return true.into();
+            }
+            find.found = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) == find.monitor;
+        }
+        (!find.found).into()
+    }
     unsafe {
-        let fg = GetForegroundWindow();
-        if fg.is_invalid() || is_own(fg) || !is_app_window(fg) || IsIconic(fg).as_bool() || !IsZoomed(fg).as_bool() {
-            return false;
-        }
-        if matches!(class(fg).as_str(), "Progman" | "WorkerW") {
-            return false;
-        }
-        let style = GetWindowLongPtrW(fg, GWL_STYLE) as u32;
-        if style & WS_CAPTION.0 != WS_CAPTION.0 && style & WS_THICKFRAME.0 == 0 {
-            return false;
-        }
-        MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) == MonitorFromWindow(HWND(dock as *mut std::ffi::c_void), MONITOR_DEFAULTTONEAREST)
+        let mut find = Find { monitor: MonitorFromWindow(HWND(dock as *mut std::ffi::c_void), MONITOR_DEFAULTTONEAREST), found: false };
+        _ = EnumWindows(Some(each), windows::Win32::Foundation::LPARAM(&mut find as *mut Find as isize));
+        find.found
     }
 }
 
@@ -1806,5 +1816,37 @@ mod tests {
         assert!(super::is_task_switcher("TaskSwitcherOverlayWnd"));
         assert!(!super::is_task_switcher("Chrome_WidgetWin_1"));
         assert!(!super::is_task_switcher("Shell_TrayWnd"));
+    }
+}
+
+#[cfg(test)]
+mod maximized_tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, SW_MAXIMIZE, SW_MINIMIZE, ShowWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW, WS_POPUP};
+    use windows::core::w;
+
+    /// Smart hiding: a maximized window counts with another one in front, and stops counting once
+    /// minimized or closed.
+    #[test]
+    fn maximized_window_counts_until_minimized_or_closed() {
+        unsafe {
+            let make = |style| CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("t"), style, 10, 10, 300, 200, None, None, None, None).unwrap();
+            super::set_hosted(true); // so this process's own test windows count as apps
+            let dock = make(WS_POPUP);
+            assert!(!any_maximized(dock.0 as isize));
+            let app = make(WS_OVERLAPPEDWINDOW);
+            _ = ShowWindow(app, SW_MAXIMIZE);
+            let other = make(WS_OVERLAPPEDWINDOW);
+            _ = ShowWindow(other, windows::Win32::UI::WindowsAndMessaging::SW_SHOW);
+            assert!(any_maximized(dock.0 as isize));
+            _ = ShowWindow(app, SW_MINIMIZE);
+            assert!(!any_maximized(dock.0 as isize));
+            _ = ShowWindow(app, SW_MAXIMIZE);
+            _ = DestroyWindow(app);
+            assert!(!any_maximized(dock.0 as isize));
+            _ = DestroyWindow(other);
+            _ = DestroyWindow(dock);
+            super::set_hosted(false);
+        }
     }
 }

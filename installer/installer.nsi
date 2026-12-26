@@ -338,6 +338,7 @@ Function ZLagDockFinishLeave
     DeleteRegValue HKCU "${RUNKEY}" "${PRODUCTNAME}"
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" "ZLagDock"
+    DeleteRegKey HKCU "Software\Classes\CLSID\${SHIMCLSID}"
   ${EndIf}
 FunctionEnd
 
@@ -408,6 +409,7 @@ Section Uninstall
     DeleteRegValue HKCU "${RUNKEY}" "${PRODUCTNAME}"
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" "ZLagDock"
+    DeleteRegKey HKCU "Software\Classes\CLSID\${SHIMCLSID}"
     ReadEnvStr $0 USERNAME
     nsExec::Exec 'schtasks /delete /tn "Z LAG Dock ($0)" /f'
     Pop $0

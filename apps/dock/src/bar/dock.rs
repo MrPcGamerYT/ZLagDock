@@ -792,7 +792,8 @@ impl Dock {
             // deep), which is how it hears of F11 (`apps::watch_fullscreen`). A floating pill/spread
             // bar is an overlay too: reserving a full-width strip for a centred pill left an empty
             // band under it and stopped maximized windows short of the edge.
-            let overlay = self.auto.0 || self.shape != Shape::Full;
+            // Smart hiding leaves the screen to maximized apps too: no strip.
+            let overlay = self.auto.0 || self.smart || self.shape != Shape::Full;
             let want = (self.mon.rect, self.pos, if overlay { 0 } else { (th * k).round() as i32 });
             // A template held on the bar leaves the strip as it is: moving it resizes every
             // maximized window and wakes Windows' taskbar, and then again on letting go.
@@ -1422,7 +1423,7 @@ impl Dock {
         // a press on a drawn pill is the dock's, never the app behind it. The gaps and margins
         // between bubbles draw nothing and stay click-through, as they should.
         let solids: Vec<RECT> = self.placed.iter().map(|p| self.screen_rect(p.x, self.bar_y, p.x + p.w, self.bar_y + self.bar_h)).collect();
-        self.layer.solid_rect(&solids);
+        self.layer.solid_rects(&solids);
         // Rest centres relative to the row centre (what the magnifier works in); a split Start sits in its bubble.
         let start_cx = start_x + self.tile / 2.0;
         // Scrolled apps move by the scroll; Start (row 0) stays.
@@ -1970,7 +1971,7 @@ impl Dock {
             // `covered`), then away until that app lets go; the pointer on the bar brings it back.
             if now >= self.maxcov_at {
                 self.maxcov_at = now + Duration::from_millis(200);
-                self.maxcov = zlagdock_core::shell::apps::maximized_in_front(self.layer.hwnd.0 as isize);
+                self.maxcov = zlagdock_core::shell::apps::any_maximized(self.layer.hwnd.0 as isize);
             }
             let deep = ((self.bar_h + 2.0 * self.gap) * self.mon.scale).round() as i32;
             let r = taskbar::strip_of(self.mon.rect, self.pos, deep);

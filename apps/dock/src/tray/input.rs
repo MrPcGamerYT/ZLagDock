@@ -367,6 +367,9 @@ impl Tray {
                 // Its panel is this one: don't reopen Windows' over it when ours is the way.
                 if &*eff != "panel" {
                     self.run_click(s, &eff, &c.command);
+                } else {
+                    // Our own panel, where the icon was (app.rs, after `panel_msg`).
+                    self.click_panel = self.rect_of(id, ctx).map(|r| (s.name(), r));
                 }
                 return self.close();
             }

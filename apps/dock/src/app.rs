@@ -467,6 +467,12 @@ impl App {
                         self.system_menu(s, at, false);
                     }
                 }
+                // An icon there whose click opens its panel (sound...).
+                if let Some((slot, r)) = self.tray.take_click_panel().and_then(|(name, r)| Some((self.widgets.hosted_slot(name)?, r)))
+                    && let Some(a) = self.dock_at_cursor().map(|d| d.tray_anchor(r))
+                {
+                    self.widgets.toggle(slot, a);
+                }
                 self.sync_tray();
             }
             // The context menu and the previews popup.

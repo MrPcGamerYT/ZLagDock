@@ -22,7 +22,7 @@ param([switch]$Stable, [switch]$Yes, [switch]$Uninstall)
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
     $Repo = 'MrPcGamerYT/ZLagDock'
-    $Key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ZLagDock'
+    $Key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Z LAG Dock'
     $Nightly = -not ($Stable -or [bool]$env:ZLAGDOCK_STABLE)
     $Yes = $Yes -or [bool]$env:ZLAGDOCK_YES
     $es = (Get-UICulture).TwoLetterISOLanguageName -eq 'es'
@@ -144,7 +144,7 @@ param([switch]$Stable, [switch]$Yes, [switch]$Uninstall)
         Note ((T 'Installer exit code: ' 'Código de salida del instalador: ') + "$code, $meaning")
         $reg = Get-ItemProperty $Key -ErrorAction SilentlyContinue
         Note ((T 'Registered in Windows: ' 'Registrado en Windows: ') + $(if ($reg) { $reg.DisplayVersion } else { T 'no' 'no' }))
-        $target = Join-Path $env:LOCALAPPDATA 'ZLagDock'
+        $target = Join-Path $env:LOCALAPPDATA 'Z LAG Dock'
         $files = @('ZLagDock.exe', 'ZLagDock-settings.exe') | Where-Object { Test-Path (Join-Path $target $_) }
         Note ((T 'Files in ' 'Archivos en ') + $target + ': ' + $(if ($files) { $files -join ', ' } else { T 'none' 'ninguno' }))
         $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -226,6 +226,10 @@ param([switch]$Stable, [switch]$Yes, [switch]$Uninstall)
                 New-Item $sso -Force | Out-Null
                 Set-ItemProperty $sso '(Default)' $shimDll
                 Set-ItemProperty $sso ThreadingModel Apartment
+                $com = "HKCU:\Software\Classes\CLSID\$clsid\InprocServer32"
+                New-Item $com -Force | Out-Null
+                Set-ItemProperty $com '(Default)' $shimDll
+                Set-ItemProperty $com ThreadingModel Apartment
                 Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad' ZLagDock $clsid
             }
         }

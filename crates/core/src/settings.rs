@@ -153,17 +153,24 @@ pub fn default_click(name: &str) -> &'static str {
 }
 
 /// A saved click as it acts: "auto" detects this Windows — Quick Settings where its panel
-/// links are registered (Windows 11 24H2, build 26100+), our own panel below that, where the
-/// links only bring up an error dialog. A click always works, stock-style where stock works.
+/// links are registered (Windows 11, from build 22000; the network list also on Windows 10),
+/// our own panel below that, where the links only bring up an error dialog. A click always
+/// works, stock-style where stock works.
 pub fn resolve_click<'a>(name: &str, click: &'a str) -> std::borrow::Cow<'a, str> {
     if click != "auto" {
         return std::borrow::Cow::Borrowed(click);
     }
-    if QS_ICONS.contains(&name) && crate::shell::flyouts::os_build() < 26100 {
+    if QS_ICONS.contains(&name) && crate::shell::flyouts::os_build() < stock_from(name) {
         std::borrow::Cow::Borrowed("panel")
     } else {
         std::borrow::Cow::Borrowed("flyout")
     }
+}
+
+/// The first build whose own panel `name` opens: Windows 11 (Quick Settings, with Win+A where the
+/// link has no handler). Windows 10 has a network list too; its others fall back to our panel.
+fn stock_from(name: &str) -> u32 {
+    if name == "network" { 0 } else { 22000 }
 }
 
 /// The tray icons that were widgets of their own before schema 2 (`take_out_widgets`).
