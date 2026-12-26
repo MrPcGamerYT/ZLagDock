@@ -1958,9 +1958,11 @@ impl Dock {
         }
     }
 
-    /// A fullscreen app has the monitor and the bar doesn't show over it.
+    /// A fullscreen app has the monitor and the bar doesn't show over it — unless the bar's
+    /// hide mode is "never" (always on top means always, fullscreen included) or "auto" with
+    /// "also over full screen apps" (auto.0 with auto_hide_full).
     pub fn covered(&self) -> bool {
-        self.full && self.auto != (true, true)
+        self.full && self.auto != (true, true) && (self.smart || self.auto.0)
     }
 
     /// Hiding by itself: one frame of going or coming back. `busy`: something of the bar's is open.
