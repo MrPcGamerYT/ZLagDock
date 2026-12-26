@@ -21,7 +21,15 @@ jobs:
         run: ./scripts/new-widget.ps1 cicheck -DryRun
 
       - name: Test
-        run: cargo test -p zlagdock-core -p zlagdock-dock
+        shell: bash
+        run: |
+          set +e
+          cargo test -p zlagdock-core -p zlagdock-dock 2>&1 | tee test.log
+          rc=${PIPESTATUS[0]}
+          echo "::error title=meta::test-lines=$(wc -l < test.log) rc=$rc"
+          grep -E "FAILED|failures:|^error|panicked" test.log | head -40 | while IFS= read -r l; do echo "::error title=test::$l"; done
+          tail -30 test.log | while IFS= read -r l; do echo "::error title=testtail::$l"; done
+          exit $rc
 
       - name: Build ZLagDock.exe
         run: cargo build --release -p zlagdock-dock
@@ -35,10 +43,6 @@ jobs:
         shell: bash
         run: |
           set +e
-          cargo test -p zlagdock-core -p zlagdock-dock > diag-test.log 2>&1
-          echo "cargo-test-exit=$?"
-          grep -E "FAILED|failures:|^error|panicked" diag-test.log | head -60 | while IFS= read -r line; do echo "::error title=diag::$line"; done
-          tail -40 diag-test.log | sed 's/\x1b\[[0-9;]*m//g' | while IFS= read -r line; do echo "::error title=tail::$line"; done
           cargo check --workspace --all-targets --message-format short > diag-check.log 2>&1
           grep -E "error(\[|:)" diag-check.log | sed 's/\x1b\[[0-9;]*m//g' | head -40 | while IFS= read -r line; do echo "::error title=diag::$line"; done
           echo DIAG-DONE
