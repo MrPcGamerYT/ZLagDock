@@ -81,7 +81,7 @@ function Get-Segments([int]$Y) {
 }
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -TypeDefinition @'
+$ztSrc = @'
 using System; using System.Runtime.InteropServices; using System.Text;
 public static class ZT {
     [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Ri, B; }
@@ -197,12 +197,8 @@ public static class ZT {
 }
 '@
 # Fail loud, not blind: a ZT that did not compile makes every later check a silent no-op.
-$ztOk = $false
-try { $null = [ZT]::GetSystemMetrics(0); $ztOk = $true } catch { }
-if (-not $ztOk) {
-    Record 'zt-loads' $false 'ZT failed to compile (Add-Type errors in the log above)'
-    Complete-Test
-}
+try { Add-Type -TypeDefinition $ztSrc }
+catch { Record 'zt-loads' $false ("ZT failed to compile: " + $_.Exception.Message); Complete-Test }
 
 # --- marker window behind the dock ---
 $markerSrc = Join-Path $OutDir 'marker.cs'
