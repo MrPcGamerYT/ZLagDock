@@ -149,6 +149,18 @@ public static class ZT {
         }, IntPtr.Zero);
         return best;
     }
+    // "hwnd vis WxH" lines of every top-level window of pid, visible or not.
+    public static string[] AllOf(int pid) {
+        var list = new System.Collections.Generic.List<string>();
+        EnumWindows(delegate(IntPtr w, IntPtr l) {
+            int p; GetWindowThreadProcessId(w, out p);
+            if (p != pid) return true;
+            R r; string s = w.ToInt64() + " " + (IsWindowVisible(w) ? "vis" : "hid");
+            if (GetWindowRect(w, out r)) s += " " + (r.Ri - r.L) + "x" + (r.B - r.T) + " @" + r.L + "," + r.T;
+            list.Add(s); return true;
+        }, IntPtr.Zero);
+        return list.ToArray();
+    }
     // "hwnd W H" lines of every visible window of pid.
     public static string[] WindowsOf(int pid) {
         var list = new System.Collections.Generic.List<string>();
@@ -215,7 +227,7 @@ Start-Sleep -Seconds 2
 # --- dock (dev-overlay: no shell takeover on the runner) ---
 $settingsDir = Join-Path $env:APPDATA 'ZLagDock'
 New-Item -ItemType Directory -Path $settingsDir -Force | Out-Null
-Set-Content (Join-Path $settingsDir 'settings.json') '{"schema":7,"onboarded":true}' -Encoding UTF8
+[IO.File]::WriteAllText((Join-Path $settingsDir 'settings.json'), '{"schema":7,"onboarded":true}', (New-Object Text.UTF8Encoding $false))
 $dock = Start-Process $Exe -ArgumentList '--dev-overlay' -PassThru
 
 function Get-Bar([int]$Pid_) {
@@ -239,8 +251,12 @@ for ($i = 0; $i -lt 90 -and -not $bar; $i++) {
 }
 Start-Sleep -Seconds 2
 if (-not $bar) {
-    $wins = ([ZT]::WindowsOf($dock.Id) -join '; ')
-    Record 'dock-bar-found' $false ("pid={0} alive={1} windows=[{2}]" -f $dock.Id, (-not $dock.HasExited), $wins)
+    $dock.Refresh()
+    $wins = ([ZT]::AllOf($dock.Id) -join '; ')
+    $exit = try { $dock.ExitCode } catch { 'running' }
+    $clog = Join-Path $settingsDir 'crash.log'
+    $crash = if (Test-Path $clog) { ((Get-Content $clog -Tail 3) -join ' | ') -replace '\s+', ' ' } else { 'no crash.log' }
+    Record 'dock-bar-found' $false ("pid={0} exit={1} windows=[{2}] crash={3}" -f $dock.Id, $exit, $wins, $crash)
     Save-Screen '00-no-dock'
     Stop-Process -Id $dock.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $marker.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $trayApp.Id -Force -ErrorAction SilentlyContinue; Complete-Test
 }
