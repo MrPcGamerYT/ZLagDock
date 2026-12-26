@@ -92,7 +92,6 @@ public static class ZT {
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
     [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
@@ -197,6 +196,13 @@ public static class ZT {
     }
 }
 '@
+# Fail loud, not blind: a ZT that did not compile makes every later check a silent no-op.
+$ztOk = $false
+try { $null = [ZT]::GetSystemMetrics(0); $ztOk = $true } catch { }
+if (-not $ztOk) {
+    Record 'zt-loads' $false 'ZT failed to compile (Add-Type errors in the log above)'
+    Complete-Test
+}
 
 # --- marker window behind the dock ---
 $markerSrc = Join-Path $OutDir 'marker.cs'
