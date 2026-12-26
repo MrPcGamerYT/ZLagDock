@@ -502,6 +502,16 @@ fn carry_content(from: &[WidgetInstance], to: &mut [WidgetInstance]) {
 /// options.json), under the template's.
 pub fn apply_theme(s: &Settings, th: &Theme, color: Option<&str>, defaults: &dyn Fn(&str) -> Value) -> Settings {
     let mut out = kept(s);
+    // The status icons' bubbles out of the tray are layout, not content: a template places
+    // them (or leaves them in the tray, their traySystem options untouched).
+    let gone: Vec<String> = out
+        .widgets
+        .iter()
+        .filter(|w| settings::TRAY_ICONS.iter().any(|&(_, k)| k == w.kind))
+        .map(|w| format!("w:{}", w.id))
+        .collect();
+    out.widgets.retain(|w| !settings::TRAY_ICONS.iter().any(|&(_, k)| k == w.kind));
+    out.bubble_order.retain(|k| !gone.contains(k));
     let own_start = out.start_icon == "custom";
     if let Some(tp) = template(th.base) {
         out = apply(&out, tp);

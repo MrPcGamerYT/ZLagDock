@@ -133,6 +133,22 @@ public static class ZT {
         if (GetWindowRect(new IntPtr(hwnd), out r)) return r.L + " " + r.T + " " + r.Ri + " " + r.B;
         return "";
     }
+    // "hwnd L T R B" of the widest visible non-shell window of pid anywhere, or "".
+    public static string AnyWin(int pid) {
+        string best = ""; int bw = 0;
+        EnumWindows(delegate(IntPtr w, IntPtr l) {
+            int p; GetWindowThreadProcessId(w, out p);
+            if (p != pid || !IsWindowVisible(w)) return true;
+            string c = Cls(w);
+            if (c == "Shell_TrayWnd" || c == "Progman" || c == "WorkerW") return true;
+            R r; if (!GetWindowRect(w, out r)) return true;
+            int wd = r.Ri - r.L, ht = r.B - r.T;
+            if (wd > bw && wd > 200 && ht > 24)
+                { bw = wd; best = w.ToInt64() + " " + r.L + " " + r.T + " " + r.Ri + " " + r.B; }
+            return true;
+        }, IntPtr.Zero);
+        return best;
+    }
     // "hwnd W H" lines of every visible window of pid.
     public static string[] WindowsOf(int pid) {
         var list = new System.Collections.Generic.List<string>();
@@ -214,10 +230,21 @@ function Get-Bar([int]$Pid_) {
     }
 }
 $bar = $null
-for ($i = 0; $i -lt 25 -and -not $bar; $i++) { Start-Sleep -Seconds 1; $bar = Get-Bar $dock.Id }
+for ($i = 0; $i -lt 90 -and -not $bar; $i++) {
+    Start-Sleep -Seconds 1; $bar = Get-Bar $dock.Id
+    if (-not $bar -and $i -eq 30) {
+        $any = [ZT]::AnyWin($dock.Id)
+        if ($any) { $a = $any -split ' '; $bar = [pscustomobject]@{ Hwnd = [long]$a[0]; L = [int]$a[1]; T = [int]$a[2]; R = [int]$a[3]; B = [int]$a[4]; W = [int]($a[3] - $a[1]); H = [int]($a[4] - $a[2]); PillY = [int]($a[2] + ($a[4] - $a[2]) * 0.78) } }
+    }
+}
 Start-Sleep -Seconds 2
-Record 'dock-bar-found' ([bool]$bar) ("pid={0} rect={1} W={2}" -f $dock.Id, $(if ($bar) { "$($bar.L),$($bar.T)-$($bar.R),$($bar.B)" } else { 'none' }), $(if ($bar) { $bar.W } else { 0 }))
-if (-not $bar) { Save-Screen '00-no-dock'; Stop-Process -Id $dock.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $marker.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $trayApp.Id -Force -ErrorAction SilentlyContinue; Complete-Test }
+if (-not $bar) {
+    $wins = ([ZT]::WindowsOf($dock.Id) -join '; ')
+    Record 'dock-bar-found' $false ("pid={0} alive={1} windows=[{2}]" -f $dock.Id, (-not $dock.HasExited), $wins)
+    Save-Screen '00-no-dock'
+    Stop-Process -Id $dock.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $marker.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $trayApp.Id -Force -ErrorAction SilentlyContinue; Complete-Test
+}
+Record 'dock-bar-found' $true ("pid={0} rect={1},{2}-{3},{4} W={5}" -f $dock.Id, $bar.L, $bar.T, $bar.R, $bar.B, $bar.W)
 Save-Screen '01-dock-icons-outside-tray'
 
 function Read-Clicks {

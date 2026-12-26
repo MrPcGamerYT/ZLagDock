@@ -754,9 +754,11 @@ pub fn remove_widgets(s: &mut Settings, kind: &str) {
 
 /// An id no widget has (the type and the time, as Settings has always made them).
 fn new_id(s: &Settings, kind: &str) -> String {
-    let mut n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    // Sequential, not clock-based: the same settings always get the same ids (a fresh parse
+    // must equal another, and migrations must be reproducible).
+    let mut n = 1;
     loop {
-        let id = format!("{kind}-{n:x}");
+        let id = format!("{kind}-{n}");
         if !s.widgets.iter().any(|w| w.id == id) {
             return id;
         }
