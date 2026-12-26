@@ -125,11 +125,12 @@ mod tests {
         assert!(has(&s)[1]);
         flip(&mut s, "weather", json!({}));
         assert!(!has(&s)[1] && s.widgets.iter().all(|w| w.kind != "weather"));
-        // The battery is the tray's icon: shown out of the box; hidden and shown again, no widget.
-        assert!(has(&s)[2]);
+        // The battery is a status icon out of the tray on the bar (schema 8): shown out of
+        // the box in its own bubble; hidden and shown again, the bubble is where it lives.
+        assert!(has(&s)[2] && s.taken_out("power").is_some());
         flip(&mut s, "battery", json!({ "text": "beside" }));
         assert!(!has(&s)[2] && !s.tray_system["power"].show);
         flip(&mut s, "battery", json!({}));
-        assert!(has(&s)[2] && s.widgets.iter().all(|w| w.kind != "battery"));
+        assert!(has(&s)[2] && s.taken_out("power").is_some());
     }
 }
