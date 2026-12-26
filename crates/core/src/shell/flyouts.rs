@@ -103,6 +103,22 @@ fn os_build() -> u32 {
     })
 }
 
+/// A flyout matching `kind` at the front within `ms`, polling: a link can be "taken" by a
+/// registered handler that opens nothing (23H2's `ms-controlcenter:`), which must not stop the
+/// tries — so success means the panel actually came up, not just that the shell answered.
+fn front_within(ms: u64, kind: impl Fn(Flyout) -> bool) -> bool {
+    let until = Instant::now() + Duration::from_millis(ms);
+    loop {
+        if in_front().is_some_and(|f| kind(f)) {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
 /// Windows' Quick Settings on its `page` ("volume", "bluetooth"; "" for the panel itself).
 /// Each form is asked quietly (`apps::open_quiet`: an unregistered scheme fails instead of the
 /// "get an app to open this link" dialog), in the order this Windows takes them (see
@@ -113,7 +129,7 @@ pub fn quick_settings(page: &str) {
         let cc = format!("ms-controlcenter:{page}");
         let ac = format!("ms-actioncenter:controlcenter/{page}");
         let uris: [&str; 3] = if os_build() >= 26100 { [&cc, &ac, "ms-controlcenter:"] } else { [&ac, &cc, "ms-controlcenter:"] };
-        if !uris.iter().any(|u| apps::open_quiet(u)) {
+        if !uris.iter().any(|u| apps::open_quiet(u) && front_within(500, |f| f == Flyout::QuickSettings)) {
             winkey(0x41); // Win+A: Quick Settings (11) / Action Center (10)
         }
     });
@@ -128,7 +144,7 @@ pub fn networks() {
         } else {
             ["ms-availablenetworks:", "ms-actioncenter:controlcenter/wifi", "ms-controlcenter:"]
         };
-        if !uris.iter().any(|u| apps::open_quiet(u)) {
+        if !uris.iter().any(|u| apps::open_quiet(u) && front_within(500, |f| f == Flyout::QuickSettings || f == Flyout::Notifications)) {
             winkey(0x41); // Win+A
         }
     });
@@ -137,7 +153,7 @@ pub fn networks() {
 /// The notification center: `ms-actioncenter:`, and Win+N when even that has no handler.
 pub fn notify_center() {
     std::thread::spawn(|| {
-        if !apps::open_quiet("ms-actioncenter:") {
+        if !(apps::open_quiet("ms-actioncenter:") && front_within(500, |f| f == Flyout::Notifications)) {
             winkey(0x4E); // Win+N
         }
     });
