@@ -1,6 +1,6 @@
 [package]
 name = "zlagdock-shim"
-version = "6.6.0"
+version = "6.7.0"
 edition = "2024"
 
 # The proxy DLL Explorer loads at shell start (ShellServiceObjects): creating its COM object

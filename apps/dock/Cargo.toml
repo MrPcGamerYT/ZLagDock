@@ -1,6 +1,6 @@
 [package]
 name = "zlagdock-dock"
-version = "6.6.0"
+version = "6.7.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/MrPcGamerYT/ZLagDock"
