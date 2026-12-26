@@ -2325,7 +2325,3 @@ mod tests {
         assert_eq!(sd_width(&s), 0.0);
     }
 }
-esktop = false;
-        assert_eq!(sd_width(&s), 0.0);
-    }
-}
