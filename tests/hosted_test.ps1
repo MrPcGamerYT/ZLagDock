@@ -294,7 +294,14 @@ try {
     try { $hostModule = [bool]((Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1).Modules | Where-Object { $_.ModuleName -eq 'ZLagDockHost.dll' }) } catch { }
     # SSO enrolled + plain AtLogOn starter task (one-shot at sign-in,
     # no watchdog chain); Explorer hosting is the dock itself.
-    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $loaderThere -and $taskThere -and $watchGone -and $eventTaskThere -and $ssoThere -and $clsidThere) "exit $($run.ExitCode) dll=$dllThere loader=$loaderThere task=$taskThere watchChainGone=$watchGone eventTask=$eventTaskThere ssoAutoStart=$ssoThere clsidInproc=[$clsidInproc] hostModuleInExplorer=$hostModule"
+    $etDiag = ''
+    try {
+        $q1 = (& schtasks /query /fo list 2>&1 | Select-String 'Z-LAG' | ForEach-Object { $_.Line.Trim() }) -join ';'
+        $q2 = ((& schtasks /query /tn 'Z-LAG Dock (explorer-restart)' /xml 2>&1) -join ' ').Trim()
+        if ($q2.Length -gt 220) { $q2 = $q2.Substring(0, 220) }
+        $etDiag = "zlagTasks=[$q1] eventQuery=[$q2]"
+    } catch { $etDiag = "diagErr=$($_.Exception.Message)" }
+    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $loaderThere -and $taskThere -and $watchGone -and $eventTaskThere -and $ssoThere -and $clsidThere) "exit $($run.ExitCode) dll=$dllThere loader=$loaderThere task=$taskThere watchChainGone=$watchGone eventTask=$eventTaskThere ssoAutoStart=$ssoThere clsidInproc=[$clsidInproc] hostModuleInExplorer=$hostModule $etDiag"
     Start-Sleep -Seconds 5
 
     Set-Content $layout ''

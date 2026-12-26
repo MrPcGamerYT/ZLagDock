@@ -280,7 +280,7 @@ if ($toolArguments) {
                 $tmpXml = Join-Path $env:TEMP 'zlag-event-task.xml'
                 try {
                     [IO.File]::WriteAllText($tmpXml, $eventTaskXml, [Text.Encoding]::Unicode)
-                    $regProc = Start-Process schtasks -ArgumentList '/create', '/tn', '"Z-LAG Dock (explorer-restart)"', '/xml', ('"' + $tmpXml + '"'), '/f' -PassThru -NoNewWindow -ErrorAction Stop
+                    $regProc = Start-Process schtasks -ArgumentList ('/create /tn "Z-LAG Dock (explorer-restart)" /xml "' + $tmpXml + '" /f') -PassThru -NoNewWindow -ErrorAction Stop
                     if (-not $regProc.WaitForExit(25000)) { try { $regProc.Kill() } catch { } }
                 } catch { }
                 Remove-Item -LiteralPath $tmpXml -Force -ErrorAction SilentlyContinue
