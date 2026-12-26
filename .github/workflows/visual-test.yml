@@ -1,4 +1,4 @@
-name: Visual test (click-through)
+name: Visual test (all fixes)
 
 # Drives the real dock on a Windows 11 runner desktop: a marker window behind
 # the dock logs every click it receives, the test clicks the bar window's
@@ -9,7 +9,7 @@ on:
   push:
     paths:
       - .github/workflows/visual-test.yml
-      - tests/clickthrough_test.ps1
+      - tests/visual_test.ps1
 
 permissions:
   contents: read
@@ -22,13 +22,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build ZLagDock.exe
-        run: cargo build --release -p zlagdock-dock
-      - name: Click-through test (drive the desktop, screenshot each step)
+      - name: Build ZLagDock.exe and ZLagDockShim.dll
+        run: cargo build --release -p zlagdock-dock -p zlagdock-shim
+      - name: Visual test (drive the desktop, screenshot each fix)
         shell: powershell
-        run: ./tests/clickthrough_test.ps1
+        run: ./tests/visual_test.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: clickthrough-windows-2025
-          path: ${{ github.workspace }}/visual-output-clickthrough
+          name: visual-windows-2025
+          path: ${{ github.workspace }}/visual-output-visual
