@@ -227,7 +227,9 @@ Start-Sleep -Seconds 2
 # --- dock (dev-overlay: no shell takeover on the runner) ---
 $settingsDir = Join-Path $env:APPDATA 'ZLagDock'
 New-Item -ItemType Directory -Path $settingsDir -Force | Out-Null
-[IO.File]::WriteAllText((Join-Path $settingsDir 'settings.json'), '{"schema":7,"onboarded":true}', (New-Object Text.UTF8Encoding $false))
+# hideMode never while the icon/click checks run: the marker is maximized-and-focused much of
+# the time, and in smart mode that alone tucks the bar before anything can be photographed.
+[IO.File]::WriteAllText((Join-Path $settingsDir 'settings.json'), '{"schema":7,"onboarded":true,"hideMode":"never"}', (New-Object Text.UTF8Encoding $false))
 $dock = Start-Process $Exe -ArgumentList '--dev-overlay' -PassThru
 
 function Get-Bar([int]$Pid_) {
@@ -370,6 +372,15 @@ if ($sound) {
 [ZT]::Click(60, 60) # dismiss panels onto the marker
 
 # --- 5: Smart hide with a maximized app, and return ---
+# The marker back to a normal window first (maximized and focused it would itself count as the
+# maximized app), and the hide mode to smart in the live settings file (the dock watches it):
+# from here only Notepad can tuck the bar.
+if ($marker.MainWindowHandle -ne 0) { [ZT]::ShowWindow($marker.MainWindowHandle, 9) | Out-Null }
+$sf = Join-Path $settingsDir 'settings.json'
+$j = Get-Content $sf -Raw | ConvertFrom-Json
+$j | Add-Member -NotePropertyName hideMode -NotePropertyValue 'smart' -Force
+[IO.File]::WriteAllText($sf, ($j | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
+Start-Sleep -Seconds 3
 $note = Start-Process notepad.exe -PassThru
 Start-Sleep -Seconds 3
 $np = Get-Process notepad -ErrorAction SilentlyContinue | Select-Object -First 1
