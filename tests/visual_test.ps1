@@ -323,7 +323,7 @@ foreach ($oy in @(35, 45, 55, 65, 75, 85, 95)) {
     $ss = @(Get-Segments $yy) | ForEach-Object { "$($_.L)-$($_.R)" }
     $prof += ("y{0}:" -f $oy) + ($ss -join ' ')
 }
-Inspect 'diag-rowprof' ($prof -join ' ; ')
+Record 'diag-rowprof' $true ($prof -join ' ; ')
 Save-Screen '01-dock-icons-outside-tray'
 
 function Read-Clicks {
@@ -352,7 +352,7 @@ function Open-Panel {
     $script:panelTries++
     $main = Get-MainSeg
     $right = if ($main) { $main.R } else { $bar.R }
-    foreach ($off in @(150, 130, 170, 110, 190)) {
+    foreach ($off in @(30, 50, 70, 90, 110, 130, 150, 170)) {
         [ZT]::Click($right - $off, $bar.PillY); Start-Sleep -Seconds 1
         $wins = [ZT]::WindowsOf($dock.Id) | ForEach-Object { $a = $_ -split ' '; [pscustomobject]@{ H = [long]$a[0]; W = [int]$a[1]; Ht = [int]$a[2] } }
         $cand = $wins | Where-Object { $_.H -ne $bar.Hwnd -and $_.Ht -ge 140 -and $_.W -ge 100 -and $_.W -le 700 } | Select-Object -First 1
@@ -515,9 +515,16 @@ Start-Sleep -Seconds 12
 $exps = @(Get-Process explorer -ErrorAction SilentlyContinue)
 $noExe = @(Get-Process ZLagDock -ErrorAction SilentlyContinue).Count -eq 0
 Record 'hosted-no-exe-process' $noExe ("ZLagDock processes: {0}" -f @(Get-Process ZLagDock -ErrorAction SilentlyContinue).Count)
+Record 'sec6-a' $true ("explorers after restart: {0}" -f (($exps | ForEach-Object { $_.Id }) -join ','))
 $hbar = $null; $hbarPid = 0
-foreach ($e in $exps) { $h = Get-Bar $e.Id; if ($h -and $h.H -le 220) { $hbar = $h; $hbarPid = $e.Id; break } }
-Record 'hosted-dock-in-explorer' ([bool]$hbar) ("explorers: {0}; dock bar in pid {1}={2}" -f (($exps | ForEach-Object { $_.Id }) -join ','), $hbarPid, $(if ($hbar) { "$($hbar.L),$($hbar.T)-$($hbar.R),$($hbar.B)" } else { 'none' }))
+try {
+    foreach ($e in $exps) {
+        $aw = [ZT]::AnyWin($e.Id)
+        if ($aw) { $p = $aw -split ' '; if (([int]$p[4] - [int]$p[2]) -le 220) { $hbar = $p; $hbarPid = $e.Id; break } }
+    }
+} catch { Record 'diag-sec6-bar' $false ("AnyWin threw: " + $_.Exception.Message) }
+Record 'sec6-b' $true 'bar scan done'
+Record 'hosted-dock-in-explorer' ([bool]$hbar) ("explorers: {0}; dock bar in pid {1}={2}" -f (($exps | ForEach-Object { $_.Id }) -join ','), $hbarPid, $(if ($hbar) { "$($hbar[1]),$($hbar[2])-$($hbar[3]),$($hbar[4])" } else { 'none' }))
 $mod = $false; $modName = ''; $modPid = 0
 try {
     $tl = ((& tasklist /M ZLagDockShim.dll 2>$null) -join ' ')
@@ -532,7 +539,8 @@ try {
 Record 'shim-module-loaded' $mod ("ZLagDockShim.dll loaded in explorer pid {0} ({1})" -f $modPid, $modName)
 $expMods = ''
 try { foreach ($e in $exps) { $x = ((& tasklist /FI "PID eq $($e.Id)" /M) | Where-Object { $_ -match 'lag' }) -join ' ; '; if ($x) { $expMods += "pid $($e.Id): $x " } } } catch { $expMods = 'tasklist threw' }
-Inspect 'diag-expmods' ("lag modules: {0}" -f $expMods)
+Record 'diag-expmods' $true ("lag modules: {0}" -f $expMods)
+Record 'sec6-c' $true 'shim scan done'
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null
