@@ -248,8 +248,8 @@ impl TrayCtx {
 /// A color with its alpha scaled (the shell-transparency setting): the bar's background only,
 /// never its icons.
 fn faded(c: Color, a: f32) -> Color {
-    let u = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
-    Color::from_argb_u8(u(c.alpha() * a.clamp(0.0, 1.0)), u(c.red()), u(c.green()), u(c.blue()))
+    let a = a.clamp(0.0, 1.0);
+    Color::from_argb_u8((c.alpha() as f32 * a).round() as u8, c.red(), c.green(), c.blue())
 }
 
 pub struct Dock {

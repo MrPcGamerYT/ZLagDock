@@ -100,11 +100,11 @@ pub fn hosted_entry(module: usize) -> i32 {
 fn exe_beside() -> PathBuf {
     use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
     let mut buf = [0u16; 1024];
-    let n = unsafe { GetModuleFileNameW(Some(platform::module()), &mut buf) } as usize;
+    let n = unsafe { GetModuleFileNameW(Some(platform::module().into()), &mut buf) } as usize;
     if n == 0 {
         return PathBuf::new();
     }
-    match PathBuf::from(String::from_utf16_lossy(&buf[..n]).into_owned()).parent() {
+    match PathBuf::from(String::from_utf16_lossy(&buf[..n])).parent() {
         Some(d) => d.join("ZLagDock.exe"),
         None => PathBuf::new(),
     }

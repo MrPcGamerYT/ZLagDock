@@ -411,7 +411,7 @@ impl Widget for NetW {
                 true
             }
             "networks" => {
-                launch(NETWORKS);
+                zlagdock_core::shell::flyouts::networks();
                 false
             }
             "settings" => {
