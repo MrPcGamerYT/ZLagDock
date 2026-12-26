@@ -253,8 +253,17 @@ pub fn drain(mut on_event: impl FnMut(Event)) {
         c();
     }
     let events = std::mem::take(&mut *EVENTS.lock().unwrap());
-    for e in events {
-        on_event(e);
+    // Latest-wins coalescing: a settings slider drag queues dozens of full applies (and the
+    // visualizer queues levels at frame rate); handling every one leaves this thread chewing
+    // backlog long after the drag ends, which reads as a hang. Only the last of each matters.
+    let last_settings = events.iter().rposition(|e| matches!(e, Event::Settings(_)));
+    let last_levels = events.iter().rposition(|e| matches!(e, Event::MediaLevels { .. }));
+    for (i, e) in events.into_iter().enumerate() {
+        let stale = (matches!(e, Event::Settings(_)) && Some(i) != last_settings)
+            || (matches!(e, Event::MediaLevels { .. }) && Some(i) != last_levels);
+        if !stale {
+            on_event(e);
+        }
     }
 }
 
