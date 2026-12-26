@@ -21,7 +21,7 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgb
 use slint::platform::{Clipboard, EventLoopProxy, Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
@@ -580,8 +580,12 @@ pub(crate) fn classes() {
 }
 
 /// Once, on the UI thread, before any window: the Slint platform, the window classes, the wake
-/// window and the bus sink.
+/// window and the bus sink. A hosted restart runs this again on the same thread: only the first
+/// call does anything (the platform and classes are already set, and a second message window or
+/// power watch would only pile up) — and never panic on the already-set platform (it looped).
 pub fn init() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
     classes();
     unsafe {
         let inst = module();
@@ -599,6 +603,7 @@ pub fn init() {
     // platform is already set: that's an error to ignore, not to panic on (it looped for good).
     _ = slint::platform::set_platform(Box::new(Plat));
     zlagdock_core::bus::set_sink(BusSink);
+    });
 }
 
 /* ---------------- input to Slint ---------------- */
