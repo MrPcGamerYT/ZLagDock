@@ -1,0 +1,513 @@
+// The clock's pages of the quick widget editor (popups/quick/clock.rs fills `ClockData`): its
+// Widget and Panel tabs (sheet.slint).
+//
+// Enums are indexes into options.json's `values` (Rust maps them through the schema), so the
+// options below are in that order. Every change goes to Rust through `Quick` (editor.slint).
+import { Kit, KitGroup, KitRow, KitGlyph, KitMore, KitSwitch, KitSegmented, KitSelect, KitSlider, KitTextField, KitButton, KitVariant, KitSwatch } from "../kit/kit.slint";
+import { Quick } from "shared.slint";
+
+// One of the panel's extra zones: its zone (index in `zones`, -1: not one of them), its label, its
+// city (the label's placeholder).
+export struct ClockZone {
+    tz: int,
+    label: string,
+    city: string,
+}
+
+export struct ClockData {
+    // The card (the Widget tab).
+    show: int,
+    hours: int,
+    seconds: bool,
+    blink: bool,
+    date-style: int,
+    weekday: bool,
+    layout: int,
+    align: int,
+    weight: int,
+    scale: float,
+    highlight: bool,
+    click: bool,
+    // The second zone: 0 none, else 1 + its index in `zones`; its label.
+    tz2: int,
+    tz2-label: string,
+    // Its click opens the panel (the Panel tab's "On click"): no click action of its own.
+    pop-click: bool,
+    // The panel (the Panel tab, `opts.hover`).
+    calendar: bool,
+    title: bool,
+    week-numbers: bool,
+    first-day: int,
+    highlight-today: bool,
+    // Today's colour: the accent, or `today-color`.
+    today-custom: bool,
+    today-color: color,
+    dim-weekends: bool,
+    date-line: int,
+    time: bool,
+    pop-hours: int,
+    pop-seconds: bool,
+    zones: [ClockZone],
+    week-number: bool,
+    day-of-year: bool,
+    progress: bool,
+    pop-scale: float,
+}
+
+// The Widget tab: the card's options.
+export component ClockWidget inherits VerticalLayout {
+    in property <ClockData> d;
+    // "None", then the zones' cities (clock.rs `ZONES`, by `city`).
+    in property <[string]> tz2-zones;
+    property <bool> no-time: d.show == 2;
+    property <bool> no-date: d.show == 0;
+    spacing: 4px;
+
+    KitGroup {
+        title: Kit.t("Content", "Contenido");
+        KitRow {
+            icon: KitGlyph.eye;
+            label: Kit.t("Show", "Mostrar");
+            KitSegmented {
+                options: [Kit.t("Time", "Hora"), Kit.t("Time + date", "Hora + fecha"), Kit.t("Date", "Fecha")];
+                current: root.d.show;
+                picked(i) => {
+                    Quick.choice("show", i);
+                }
+            }
+        }
+        if !root.no-time: KitRow {
+            icon: KitGlyph.clock;
+            label: Kit.t("Hour format", "Formato de hora");
+            KitSegmented {
+                options: [Kit.t("Automatic", "Automático"), "12 h", "24 h"];
+                current: root.d.hours;
+                picked(i) => {
+                    Quick.choice("hours", i);
+                }
+            }
+        }
+        if !root.no-time: KitRow {
+            icon: KitGlyph.timer;
+            label: Kit.t("Show seconds", "Mostrar segundos");
+            KitSwitch {
+                checked: root.d.seconds;
+                toggled(on) => {
+                    Quick.flag("seconds", on);
+                }
+            }
+        }
+        if !root.no-time: KitRow {
+            icon: KitGlyph.dots;
+            label: Kit.t("Blinking colon", "Dos puntos parpadeantes");
+            hint: Kit.t("The colon of the time flashes every second", "Los dos puntos de la hora parpadean cada segundo");
+            KitSwitch {
+                checked: root.d.blink;
+                toggled(on) => {
+                    Quick.flag("blink", on);
+                }
+            }
+        }
+    }
+
+    if !root.no-date: KitGroup {
+        title: Kit.t("Date", "Fecha");
+        KitRow {
+            icon: KitGlyph.calendar;
+            label: Kit.t("Date format", "Formato de fecha");
+            KitSelect {
+                options: [
+                    Kit.t("Short", "Corto"),
+                    Kit.t("Long", "Largo"),
+                    Kit.t("Numeric", "Numérico"),
+                    Kit.t("Day and month", "Día y mes"),
+                    Kit.t("Day and month (numbers)", "Día y mes (números)"),
+                    Kit.t("Day only", "Solo el día"),
+                ];
+                current: root.d.date-style;
+                picked(i) => {
+                    Quick.choice("dateStyle", i);
+                }
+            }
+        }
+        if root.d.date-style != 2: KitRow {
+            icon: KitGlyph.day;
+            label: Kit.t("Weekday", "Día de la semana");
+            hint: Kit.t("Sat 28, Sat, Nov 28… (not in the numeric format)", "sáb 28, sáb, 28 nov… (no en el formato numérico)");
+            KitSwitch {
+                checked: root.d.weekday;
+                toggled(on) => {
+                    Quick.flag("weekday", on);
+                }
+            }
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("Look", "Aspecto");
+        if root.d.show == 1: KitRow {
+            icon: KitGlyph.layout;
+            label: Kit.t("Layout", "Disposición");
+            hint: Kit.t("How the time and the date are arranged", "Cómo se colocan la hora y la fecha");
+            KitSegmented {
+                options: [Kit.t("Date below", "Fecha debajo"), Kit.t("Date above", "Fecha encima"), Kit.t("One line", "Una línea")];
+                current: root.d.layout;
+                picked(i) => {
+                    Quick.choice("layout", i);
+                }
+            }
+        }
+        if !(root.d.show == 1 && root.d.layout == 2): KitRow {
+            icon: KitGlyph.align;
+            label: Kit.t("Alignment", "Alineación");
+            KitSegmented {
+                options: [Kit.t("Left", "Izquierda"), Kit.t("Center", "Centro"), Kit.t("Right", "Derecha")];
+                current: root.d.align;
+                picked(i) => {
+                    Quick.choice("align", i);
+                }
+            }
+        }
+        KitMore {
+            KitRow {
+                icon: KitGlyph.bold;
+                label: Kit.t("Time weight", "Grosor de la hora");
+                KitSegmented {
+                    options: [Kit.t("Normal", "Normal"), Kit.t("Medium", "Medio"), Kit.t("Bold", "Negrita")];
+                    current: root.d.weight;
+                    picked(i) => {
+                        Quick.choice("weight", i);
+                    }
+                }
+            }
+            KitRow {
+                icon: KitGlyph.resize;
+                label: Kit.t("Size", "Tamaño");
+                KitSlider {
+                    value: root.d.scale;
+                    minimum: 0.8;
+                    maximum: 1.5;
+                    step: 0.05;
+                    factor: 100;
+                    unit: "%";
+                    moved(v) => {
+                        Quick.number("scale", v, false);
+                    }
+                    released(v) => {
+                        Quick.number("scale", v, true);
+                    }
+                }
+            }
+            KitRow {
+                icon: KitGlyph.marker;
+                label: Kit.t("Highlight when pointed at", "Resaltar al pasar el ratón");
+                KitSwitch {
+                    checked: root.d.highlight;
+                    toggled(on) => {
+                        Quick.flag("highlight", on);
+                    }
+                }
+            }
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("Second time zone", "Segunda zona horaria");
+        KitRow {
+            icon: KitGlyph.globe;
+            label: Kit.t("Time zone", "Zona horaria");
+            hint: Kit.t("Shown next to the clock on the bar. The panel has its own list.", "Se muestra junto al reloj en la barra. El panel tiene su propia lista.");
+            KitSelect {
+                options: root.tz2-zones;
+                current: root.d.tz2;
+                picked(i) => {
+                    Quick.act("tz2", 0, i, "");
+                }
+            }
+        }
+        if root.d.tz2 > 0: KitRow {
+            icon: KitGlyph.tag;
+            label: Kit.t("Label", "Etiqueta");
+            hint: Kit.t("Empty: the city's name", "Vacía: el nombre de la ciudad");
+            KitTextField {
+                value: root.d.tz2-label;
+                edited(s) => {
+                    Quick.text("tz2Label", s);
+                }
+            }
+        }
+    }
+
+    // Else its click opens its panel (the Panel tab).
+    if !root.d.pop-click: KitGroup {
+        title: Kit.t("Actions", "Acciones");
+        KitRow {
+            icon: KitGlyph.pointer;
+            label: Kit.t("Click the clock to open the calendar", "Clic en el reloj para abrir el calendario");
+            hint: Kit.t("The calendar and notifications (System > Notifications picks Windows' or Z LAG Dock's)", "El calendario y las notificaciones (Sistema > Notificaciones elige el de Windows o el de Z LAG Dock)");
+            KitSwitch {
+                checked: root.d.click;
+                toggled(on) => {
+                    Quick.flag("click", on);
+                }
+            }
+        }
+    }
+}
+
+// The Panel tab: the panel's options (`opts.hover`). A part's own options show only while
+// it's on.
+export component ClockPanel inherits VerticalLayout {
+    in property <ClockData> d;
+    in property <[string]> zones;
+    property <bool> has-time: d.time || d.zones.length > 0;
+    spacing: 4px;
+
+    KitGroup {
+        title: Kit.t("Date and time", "Fecha y hora");
+        KitRow {
+            icon: KitGlyph.calendar;
+            label: Kit.t("Date line", "Línea de fecha");
+            KitSelect {
+                // options.json's order; "Line" is feminine in Spanish ("Línea"), the card's
+                // "Format" masculine.
+                options: [
+                    Kit.t("None", "Ninguna"),
+                    Kit.t("Short", "Corta"),
+                    Kit.t("Long", "Larga"),
+                    Kit.t("Numeric", "Numérica"),
+                    Kit.t("Day and month", "Día y mes"),
+                    Kit.t("Day and month (numbers)", "Día y mes (números)"),
+                    Kit.t("Day only", "Solo el día"),
+                ];
+                current: root.d.date-line;
+                picked(i) => {
+                    Quick.choice("hover.dateLine", i);
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.clock;
+            label: Kit.t("Time line", "Línea de hora");
+            KitSwitch {
+                checked: root.d.time;
+                toggled(on) => {
+                    Quick.flag("hover.time", on);
+                }
+            }
+        }
+        if root.has-time: KitMore {
+            KitRow {
+                icon: KitGlyph.clock;
+                label: Kit.t("Hour format", "Formato de hora");
+                KitSegmented {
+                    options: [Kit.t("Automatic", "Automático"), "12 h", "24 h"];
+                    current: root.d.pop-hours;
+                    picked(i) => {
+                        Quick.choice("hover.hours", i);
+                    }
+                }
+            }
+            KitRow {
+                icon: KitGlyph.timer;
+                label: Kit.t("Show seconds", "Mostrar segundos");
+                hint: Kit.t("For the time line and the zones below", "Para la línea de hora y las zonas de abajo");
+                KitSwitch {
+                    checked: root.d.pop-seconds;
+                    toggled(on) => {
+                        Quick.flag("hover.seconds", on);
+                    }
+                }
+            }
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("Calendar", "Calendario");
+        KitRow {
+            icon: KitGlyph.calendar;
+            label: Kit.t("Month calendar", "Calendario del mes");
+            KitSwitch {
+                checked: root.d.calendar;
+                toggled(on) => {
+                    Quick.flag("hover.calendar", on);
+                }
+            }
+        }
+        if root.d.calendar: KitRow {
+            icon: KitGlyph.day;
+            label: Kit.t("Month and year", "Mes y año");
+            KitSwitch {
+                checked: root.d.title;
+                toggled(on) => {
+                    Quick.flag("hover.title", on);
+                }
+            }
+        }
+        if root.d.calendar: KitMore {
+            KitRow {
+                icon: KitGlyph.columns;
+                label: Kit.t("Week numbers", "Números de semana");
+                KitSwitch {
+                    checked: root.d.week-numbers;
+                    toggled(on) => {
+                        Quick.flag("hover.weekNumbers", on);
+                    }
+                }
+            }
+            KitRow {
+                icon: KitGlyph.flag;
+                label: Kit.t("First day of the week", "Primer día de la semana");
+                KitSelect {
+                    options: [Kit.t("Automatic", "Automático"), Kit.t("Monday", "Lunes"), Kit.t("Sunday", "Domingo"), Kit.t("Saturday", "Sábado")];
+                    current: root.d.first-day;
+                    picked(i) => {
+                        Quick.choice("hover.firstDay", i);
+                    }
+                }
+            }
+            KitRow {
+                icon: KitGlyph.done;
+                label: Kit.t("Mark today", "Marcar hoy");
+                KitSwitch {
+                    checked: root.d.highlight-today;
+                    toggled(on) => {
+                        Quick.flag("hover.highlightToday", on);
+                    }
+                }
+            }
+            if root.d.highlight-today: KitRow {
+                icon: KitGlyph.palette;
+                label: Kit.t("Today's color", "Color de hoy");
+                KitSegmented {
+                    options: [Kit.t("Accent", "Énfasis"), Kit.t("Custom", "Personalizado")];
+                    current: root.d.today-custom ? 1 : 0;
+                    picked(i) => {
+                        Quick.act("today", 0, i, "");
+                    }
+                }
+                if root.d.today-custom: KitSwatch {
+                    value: root.d.today-color;
+                    edited(c) => {
+                        Quick.color("hover.todayColor", c);
+                    }
+                }
+            }
+            KitRow {
+                icon: KitGlyph.moon;
+                label: Kit.t("Dim weekends", "Atenuar fines de semana");
+                KitSwitch {
+                    checked: root.d.dim-weekends;
+                    toggled(on) => {
+                        Quick.flag("hover.dimWeekends", on);
+                    }
+                }
+            }
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("Time zones", "Zonas horarias");
+        for z[i] in root.d.zones: KitRow {
+            icon: KitGlyph.globe;
+            label: Kit.t("Zone ", "Zona ") + (i + 1);
+            VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    KitSelect {
+                        options: root.zones;
+                        current: z.tz;
+                        picked(t) => {
+                            Quick.act("zone-tz", i, t, "");
+                        }
+                    }
+                    KitButton {
+                        variant: KitVariant.ghost;
+                        text: Kit.t("Remove", "Quitar");
+                        clicked => {
+                            Quick.act("zone-remove", i, 0, "");
+                        }
+                    }
+                }
+                KitTextField {
+                    value: z.label;
+                    placeholder: z.city;
+                    edited(s) => {
+                        Quick.act("zone-label", i, 0, s);
+                    }
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.add;
+            label: Kit.t("Add a time zone", "Añadir una zona horaria");
+            hint: Kit.t("Up to 5, each with its own label", "Hasta 5, cada una con su etiqueta");
+            warn: root.d.zones.length >= 5;
+            KitButton {
+                text: Kit.t("Add", "Añadir");
+                enabled: root.d.zones.length < 5;
+                clicked => {
+                    Quick.act("zone-add", 0, 0, "");
+                }
+            }
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("Extras", "Extras");
+        KitRow {
+            icon: KitGlyph.columns;
+            label: Kit.t("Week of the year", "Semana del año");
+            KitSwitch {
+                checked: root.d.week-number;
+                toggled(on) => {
+                    Quick.flag("hover.weekNumber", on);
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.day;
+            label: Kit.t("Day of the year", "Día del año");
+            KitSwitch {
+                checked: root.d.day-of-year;
+                toggled(on) => {
+                    Quick.flag("hover.dayOfYear", on);
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.progress;
+            label: Kit.t("Day progress", "Progreso del día");
+            hint: Kit.t("A bar with how much of today has passed", "Una barra con lo que ha pasado de hoy");
+            KitSwitch {
+                checked: root.d.progress;
+                toggled(on) => {
+                    Quick.flag("hover.progress", on);
+                }
+            }
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("Look", "Aspecto");
+        KitRow {
+            icon: KitGlyph.resize;
+            label: Kit.t("Size", "Tamaño");
+            KitSlider {
+                value: root.d.pop-scale;
+                minimum: 0.8;
+                maximum: 1.4;
+                step: 0.05;
+                factor: 100;
+                unit: "%";
+                moved(v) => {
+                    Quick.number("hover.scale", v, false);
+                }
+                released(v) => {
+                    Quick.number("hover.scale", v, true);
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,28 @@
+[package]
+name = "zlagdock-core"
+version = "6.6.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/MrPcGamerYT/ZLagDock"
+description = "Z LAG Dock's UI-independent backend: windows, taskbar, tray, media, sound, system, settings..."
+
+[lib]
+name = "zlagdock_core"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Accessibility", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell_PropertiesSystem", "Win32_Storage_EnhancedStorage", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Variant", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_Security_Credentials", "Win32_System_SystemInformation", "Win32_System_Power", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_System_Shutdown", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Security_Authentication_Identity", "Win32_Graphics_Imaging", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_Devices_FunctionDiscovery", "Win32_System_Performance", "Win32_Storage_FileSystem", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite", "Wdk_Graphics_Direct3D", "Win32_Devices_Display", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Properties", "Win32_System_IO", "Win32_UI_Input_XboxController", "Win32_System_Wmi", "Win32_System_Ole", "Win32_System_SystemServices", "Win32_System_Search", "Win32_System_TaskScheduler", "Media_Control", "Foundation", "Foundation_Collections", "Storage_Streams", "Devices_Radios", "Devices_Bluetooth", "Devices_Enumeration", "Devices_Power", "Gaming", "Gaming_Input", "UI_Notifications", "UI_Notifications_Management", "Win32_UI_Notifications", "Win32_Storage_Packaging_Appx", "ApplicationModel", "Data_Xml_Dom", "System", "System_Power", "Networking_Connectivity", "Win32_Globalization", "Win32_System_Time"] }
+windows-core = "0.62.2" # #[implement] expands to `::windows_core`
+windows-collections = "0.3.2" # stock IIterable (DeviceInformation's additional properties)
+png = "0.18.1"
+base64 = "0.23.1"
+memchr = "2" # already in the tree (via other crates): the SIMD substring search
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+
+# zlagdock-dock's tests turn it on (its dev-dependencies): they never touch the user's settings.
+[features]
+tests = []
+
+[lints]
+workspace = true

@@ -1,0 +1,3 @@
+{
+  "look": { "type": "enum", "default": "pill", "values": ["pill", "icon"] }
+}

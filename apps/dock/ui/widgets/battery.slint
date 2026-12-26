@@ -1,0 +1,402 @@
+// The battery icon's panel. The icon itself, on the bar, is
+// the tray's (sysicon.slint). Rust (widgets/battery.rs) reads the battery and lays the panel out;
+// this only draws, with Windows 11's flyout look (fluent.slint). The panel's power mode buttons
+// send `action("mode", 0..2)`, its footer's link `action("settings", 0)` (the footer is out of the
+// columns: under them, as wide as the panel), the programs' scrollbar `action("scroll", 0..1)` (the
+// pointer's place on its lane; the wheel is Rust's).
+// look: the icon's colour (sysicons.rs `level`): 0 plain, 1 green, 2 amber, 3 red.
+// bolt: plugged in (charging or full: Windows draws the same bolt).
+//   pop:  s = [percentage, status, mode title, mode 0, mode 1, mode 2, programs title,
+//              "nothing much", link, then per row: label, value; then per program: name, value]
+//         n = [0 status y, 1 bar y, 2 level 0..1, 3 look, 4 bolt 0/1, 5 rows y, 6 rows, 7 mode y,
+//              8 mode (0..2), 9 programs y, 10 programs, 11 link y, 12 program rows (always laid
+//              out), 13 measuring (no sample yet) 0/1, 14 icon cell (atlas px), 15-26 each
+//              section's x and w (status, bar, rows, mode, programs, link), 27 programs in view,
+//              28 scroll, 29 max scroll, 30 scrollbar lane w, then per program: its bar 0..1, has
+//              an icon 0/1]   (a y of -1: not shown)
+//         img = the programs' icons, one cell each, stacked vertically.
+//   Each section sits at its x / y as wide as its column (widgets/cols.rs: a panel too tall for one
+//   column has two); the programs show "in view" rows, the rest scroll.
+import { WData } from "card.slint";
+import { Fl, FlButton, FlFooter } from "../fluent.slint";
+
+// A program without an icon of its own (protected, or Windows itself): a generic app window.
+component AppGlyph inherits Rectangle {
+    width: 16px;
+    height: 16px;
+    Rectangle {
+        x: 1.5px;
+        y: 2.5px;
+        width: 13px;
+        height: 11px;
+        border-radius: 2px;
+        border-width: 1.2px;
+        border-color: Fl.text2;
+    }
+    Rectangle {
+        x: 2px;
+        y: 5.5px;
+        width: 12px;
+        height: 1.2px;
+        background: Fl.text2;
+    }
+}
+
+// A battery: outlined body with the level in it, the cap, a bolt while plugged in.
+component Glyph inherits Rectangle {
+    in property <float> level;
+    in property <color> ink;
+    in property <color> fill;
+    in property <bool> bolt;
+    property <length> cap: max(2px, root.height * 0.16);
+    property <length> line: max(1px, round(root.height * 0.1 / 1px) * 1px);
+    body := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width - root.cap - 1px;
+        height: root.height;
+        border-radius: root.height * 0.22;
+        border-width: root.line;
+        border-color: root.ink;
+        Rectangle {
+            x: root.line + 1px;
+            y: root.line + 1px;
+            height: parent.height - 2 * (root.line + 1px);
+            width: max(0px, (parent.width - 2 * (root.line + 1px)) * root.level);
+            border-radius: max(0px, parent.border-radius - root.line - 1px);
+            background: root.fill;
+        }
+    }
+    Rectangle {
+        x: root.width - root.cap;
+        y: root.height * 0.3;
+        width: root.cap;
+        height: root.height * 0.4;
+        border-radius: root.cap / 2;
+        background: root.ink;
+    }
+    if root.bolt: Path {
+        height: root.height * 0.86;
+        width: self.height * 8 / 14;
+        x: (body.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        viewbox-width: 8;
+        viewbox-height: 14;
+        commands: "M4.8 0 L0.5 8 L3.8 8 L3 14 L7.5 5.6 L4.3 5.6 L5.6 0 Z";
+        fill: #ffffff;
+        stroke: #000000a6;
+        stroke-width: 1px;
+    }
+}
+
+export component BatteryPop inherits Rectangle {
+    in property <WData> d;
+    in property <color> accent;
+    callback action(string, float);
+    property <int> look: d.n[3];
+    property <color> lc: look == 1 ? #6fe07f : look == 2 ? #ffc440 : look == 3 ? #ff5a5a : #ffffff;
+    property <int> rows: d.n[6];
+    property <int> mode: d.n[8];
+    property <int> apps: d.n[10];
+    property <int> slots: d.n[12];
+    property <bool> measuring: d.n[13] > 0.5;
+    property <float> ipx: d.n[14];
+    // Where the programs' strings start in `s`.
+    property <int> apps-s: 9 + root.rows * 2;
+    // Each section's column (x, width).
+    property <length> status-x: d.n[15] * 1px;
+    property <length> status-w: d.n[16] * 1px;
+    property <length> bar-x: d.n[17] * 1px;
+    property <length> bar-w: d.n[18] * 1px;
+    property <length> rows-x: d.n[19] * 1px;
+    property <length> rows-w: d.n[20] * 1px;
+    property <length> mode-x: d.n[21] * 1px;
+    property <length> mode-w: d.n[22] * 1px;
+    property <length> apps-x: d.n[23] * 1px;
+    property <length> apps-w: d.n[24] * 1px;
+    property <length> link-x: d.n[25] * 1px;
+    property <length> link-w: d.n[26] * 1px;
+    property <int> prows: d.n[27];
+    property <length> pscroll: d.n[28] * 1px;
+    property <length> pmax: d.n[29] * 1px;
+    property <length> lane: d.n[30] * 1px;
+    property <bool> pscrolls: pmax > 0;
+    // The programs' rows, the scrollbar's lane apart.
+    property <length> pw: apps-w - (pscrolls ? lane : 0px);
+    property <length> pview: prows * 22px;
+    property <length> thumb-h: Math.max(20px, pview * pview / Math.max(pview + pmax, 1px));
+    property <length> bw: (root.mode-w - 12px) / 3; // a power mode button
+
+    // Charge and state.
+    if root.d.n[0] >= 0: Rectangle {
+        x: root.status-x;
+        y: root.d.n[0] * 1px;
+        width: root.status-w;
+        height: 46px;
+        Glyph {
+            x: 0px;
+            y: 4px;
+            width: 40px;
+            height: 20px;
+            level: root.d.n[2];
+            ink: Fl.text;
+            fill: root.lc;
+            bolt: root.d.n[4] > 0.5;
+        }
+        Text {
+            x: 50px;
+            y: 0px;
+            height: 28px;
+            vertical-alignment: center;
+            text: root.d.s[0];
+            font-size: 22px;
+            font-weight: 600;
+            color: Fl.text;
+        }
+        Text {
+            x: 0px;
+            y: 30px;
+            width: root.status-w;
+            text: root.d.s[1];
+            font-size: 12px;
+            color: Fl.text2;
+            overflow: elide;
+        }
+    }
+
+    // Level bar.
+    if root.d.n[1] >= 0: Rectangle {
+        x: root.bar-x;
+        y: root.d.n[1] * 1px;
+        width: root.bar-w;
+        height: 6px;
+        border-radius: 3px;
+        background: Fl.fill-hover;
+        Rectangle {
+            x: 0px;
+            width: parent.width * root.d.n[2];
+            height: parent.height;
+            border-radius: 3px;
+            background: root.lc;
+        }
+    }
+
+    // Label / value rows.
+    for i in root.rows: Rectangle {
+        x: root.rows-x;
+        y: root.d.n[5] * 1px + i * 22px;
+        width: root.rows-w;
+        height: 22px;
+        Text {
+            x: 0px;
+            width: root.rows-w * 0.6;
+            height: 22px;
+            vertical-alignment: center;
+            text: root.d.s[9 + i * 2];
+            font-size: 12px;
+            color: Fl.text2;
+            overflow: elide;
+        }
+        Text {
+            x: root.rows-w * 0.4;
+            width: root.rows-w * 0.6;
+            height: 22px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            text: root.d.s[10 + i * 2];
+            font-size: 12px;
+            font-weight: 600;
+            color: Fl.text;
+            overflow: elide;
+        }
+    }
+
+    // Power mode.
+    if root.d.n[7] >= 0: Rectangle {
+        x: root.mode-x;
+        y: root.d.n[7] * 1px;
+        width: root.mode-w;
+        height: 52px;
+        Text {
+            x: 0px;
+            y: 0px;
+            height: 18px;
+            vertical-alignment: center;
+            text: root.d.s[2];
+            font-size: 12px;
+            color: Fl.text2;
+        }
+        // Windows' power modes as Quick settings' tiles: the one in use filled with the accent.
+        for k in 3: FlButton {
+            x: k * (root.bw + 6px);
+            y: 22px;
+            width: root.bw;
+            height: 30px;
+            text: root.d.s[3 + k];
+            font-size: 11px;
+            on: root.mode == k;
+            accent: root.accent;
+            clicked => {
+                root.action("mode", k);
+            }
+        }
+    }
+
+    // What uses the most CPU, `prows` in view (clipped; Rust scrolls it), the scrollbar in its lane.
+    // Every row is there from the start (the panel keeps its size): placeholders until the first
+    // sample, blank under a short list.
+    if root.d.n[9] >= 0: Rectangle {
+        x: root.apps-x;
+        y: root.d.n[9] * 1px;
+        width: root.apps-w;
+        height: 20px + root.pview;
+        Text {
+            x: 0px;
+            y: 0px;
+            height: 20px;
+            vertical-alignment: center;
+            text: root.d.s[6];
+            font-size: 12px;
+            color: Fl.text2;
+        }
+        Rectangle {
+            x: 0px;
+            y: 20px;
+            width: root.pw;
+            height: root.pview;
+            clip: true;
+            for i in root.slots: Rectangle {
+                x: 0px;
+                y: i * 22px - root.pscroll;
+                width: root.pw;
+                height: 22px;
+                if i < root.apps && root.d.n[32 + i * 2] > 0.5: Image {
+                    x: 0px;
+                    y: 3px;
+                    width: 16px;
+                    height: 16px;
+                    source: root.d.img;
+                    source-clip-x: 0;
+                    source-clip-y: Math.round(i * root.ipx);
+                    source-clip-width: Math.round(root.ipx);
+                    source-clip-height: Math.round(root.ipx);
+                }
+                if i < root.apps && root.d.n[32 + i * 2] <= 0.5: AppGlyph {
+                    x: 0px;
+                    y: 3px;
+                }
+                // A placeholder until the first sample: a dim square for the icon.
+                if i >= root.apps && root.measuring: Rectangle {
+                    x: 2px;
+                    y: 5px;
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 3px;
+                    background: Fl.fill-hover;
+                }
+                if i < root.apps: Text {
+                    x: 24px;
+                    width: root.pw - 124px;
+                    height: 22px;
+                    vertical-alignment: center;
+                    text: root.d.s[root.apps-s + i * 2];
+                    font-size: 12px;
+                    color: Fl.text;
+                    overflow: elide;
+                }
+                if i >= root.apps && root.measuring: Rectangle {
+                    x: 24px;
+                    y: 8px;
+                    width: (root.pw - 124px) * max(0.3, 0.72 - i * 0.07);
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Fl.fill;
+                }
+                if i == 0 && root.apps == 0 && !root.measuring: Text {
+                    x: 24px;
+                    width: root.pw - 24px;
+                    height: 22px;
+                    vertical-alignment: center;
+                    text: root.d.s[7];
+                    font-size: 12px;
+                    color: Fl.text3;
+                    overflow: elide;
+                }
+                if i < root.apps || root.measuring: Rectangle {
+                    x: root.pw - 92px;
+                    y: 9px;
+                    width: 50px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Fl.fill-hover;
+                    Rectangle {
+                        x: 0px;
+                        width: i < root.apps ? parent.width * root.d.n[31 + i * 2] : 0px;
+                        height: parent.height;
+                        border-radius: 2px;
+                        background: root.accent;
+                    }
+                }
+                if i < root.apps: Text {
+                    x: root.pw - 38px;
+                    width: 38px;
+                    height: 22px;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    text: root.d.s[root.apps-s + i * 2 + 1];
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Fl.text;
+                }
+            }
+        }
+        // The scrollbar: a thin thumb in its own lane at the right (never over the numbers);
+        // pressing or dragging on the lane scrolls there.
+        if root.pscrolls: Rectangle {
+            x: parent.width - root.lane;
+            y: 20px;
+            width: root.lane;
+            height: root.pview;
+            Rectangle {
+                x: (parent.width - self.width) / 2 + 2px;
+                y: (root.pview - root.thumb-h) * root.pscroll / Math.max(root.pmax, 1px);
+                width: plane-ta.has-hover || plane-ta.pressed ? 6px : 3px;
+                height: root.thumb-h;
+                border-radius: self.width / 2;
+                background: plane-ta.has-hover || plane-ta.pressed ? Fl.text2 : Fl.text3;
+                animate width { duration: 100ms; }
+            }
+        }
+    }
+    // The lane's hit area, outside any `if` (a re-created TouchArea would drop the drag).
+    plane-ta := TouchArea {
+        x: root.apps-x + root.apps-w - root.lane;
+        y: root.d.n[9] * 1px + 20px;
+        width: root.lane;
+        height: root.d.n[9] >= 0 && root.pscrolls ? root.pview : 0px;
+        enabled: root.d.n[9] >= 0 && root.pscrolls;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.action("scroll", (self.pressed-y - root.thumb-h / 2) / Math.max(root.pview - root.thumb-h, 1px));
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.action("scroll", (self.mouse-y - root.thumb-h / 2) / Math.max(root.pview - root.thumb-h, 1px));
+            }
+        }
+    }
+
+    // Windows' battery settings, in the footer band (from 2 px above the link section:
+    // widgets::FOOT_H), as wide as the panel.
+    if root.d.n[11] >= 0: FlFooter {
+        x: root.link-x;
+        y: root.d.n[11] * 1px - 2px;
+        width: root.link-w;
+        height: root.height - self.y;
+        text: root.d.s[8];
+        clicked => {
+            root.action("settings", 0);
+        }
+    }
+}

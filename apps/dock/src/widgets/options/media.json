@@ -1,0 +1,90 @@
+{
+  "format": { "type": "enum", "default": "compact", "values": ["compact", "cover"] },
+  "viz": {
+    "type": "object",
+    "fields": {
+      "on": { "type": "bool", "default": true },
+      "place": { "type": "enum", "default": "beside", "values": ["beside", "below", "replace", "behind", "none"] },
+      "style": { "type": "enum", "default": "wave", "values": ["bars", "classic", "wave", "line", "dots"] },
+      "color": { "type": "enum", "default": "accent", "values": ["accent", "cover", "text", "rainbow", "custom"] },
+      "custom": { "type": "string", "default": "#ff5fa2" },
+      "bands": { "type": "number", "default": 24, "min": 1, "max": 128 },
+      "gain": { "type": "number", "default": 1, "min": 0.5, "max": 2.5, "step": 0.05 },
+      "smooth": { "type": "number", "default": 0.5, "min": 0, "max": 1, "step": 0.05 },
+      "fps": { "type": "number", "default": 30, "min": 10, "max": 60, "int": true, "step": 5 },
+      "width": { "type": "number", "default": 90, "min": 30, "max": 300, "step": 5, "unit": "px" },
+      "height": { "type": "number", "default": 70, "min": 20, "max": 100, "step": 5, "unit": "%" },
+      "opacity": { "type": "number", "default": 100, "min": 10, "max": 100, "step": 5, "unit": "%" }
+    }
+  },
+  "maxWidth": { "type": "number", "default": 180, "min": 80, "max": 320, "step": 10, "unit": "px" },
+  "progress": { "type": "bool", "default": true },
+  "showApp": { "type": "bool", "default": false },
+  "idle": { "type": "enum", "default": "placeholder", "values": ["placeholder", "hide"] },
+  "showTitle": { "type": "bool", "default": true },
+  "showArtist": { "type": "bool", "default": true },
+  "showCover": { "type": "bool", "default": true },
+  "coverRadius": { "type": "any", "default": null },
+  "textOverflow": { "type": "enum", "default": "ellipsis", "values": ["ellipsis", "scroll"] },
+  "buttons": {
+    "type": "object",
+    "fields": {
+      "on": { "type": "bool", "default": false },
+      "prev": { "type": "bool", "default": true },
+      "play": { "type": "bool", "default": true },
+      "next": { "type": "bool", "default": true }
+    }
+  },
+  "click": { "type": "enum", "default": "none", "values": ["none", "playpause", "next", "previous"] },
+  "hover": {
+    "type": "object",
+    "fields": {
+      "layout": { "type": "enum", "default": "row", "values": ["row", "stack"] },
+      "width": { "type": "number", "default": 276, "min": 220, "max": 420, "step": 4, "unit": "px" },
+      "cover": { "type": "bool", "default": true },
+      "coverSize": { "type": "number", "default": 72, "min": 40, "max": 180, "step": 4, "unit": "px" },
+      "coverRadius": { "type": "number", "default": 10, "min": 0, "max": 90, "step": 1, "unit": "px" },
+      "title": { "type": "bool", "default": true },
+      "titleLines": { "type": "number", "default": 2, "min": 1, "max": 3, "int": true, "step": 1 },
+      "artist": { "type": "bool", "default": true },
+      "album": { "type": "bool", "default": true },
+      "app": { "type": "bool", "default": true },
+      "progress": { "type": "bool", "default": true },
+      "time": { "type": "bool", "default": true },
+      "buttons": {
+        "type": "object",
+        "fields": {
+          "prev": { "type": "bool", "default": true },
+          "play": { "type": "bool", "default": true },
+          "next": { "type": "bool", "default": true }
+        }
+      },
+      "btnSize": { "type": "number", "default": 20, "min": 14, "max": 36, "step": 1, "unit": "px" },
+      "backdrop": { "type": "bool", "default": true },
+      "backdropOpacity": { "type": "number", "default": 35, "min": 5, "max": 100, "step": 5, "unit": "%" },
+      "lyrics": { "type": "bool", "default": false },
+      "lyricsHeight": { "type": "number", "default": 168, "min": 120, "max": 360, "step": 8, "unit": "px" },
+      "lyricsSize": { "type": "number", "default": 16, "min": 12, "max": 24, "int": true, "step": 1, "unit": "px" },
+      "lyricsGlow": { "type": "number", "default": 30, "min": 0, "max": 100, "int": true, "step": 5, "unit": "%" },
+      "lyricsJump": { "type": "number", "default": 2, "min": 0, "max": 6, "step": 0.5, "unit": "px" },
+      "lyricsOffset": { "type": "number", "default": 0, "min": -3, "max": 3, "step": 0.1, "unit": "s" },
+      "detach": { "type": "bool", "default": true },
+      "viz": {
+        "type": "object",
+        "fields": {
+          "on": { "type": "bool", "default": true },
+          "place": { "type": "enum", "default": "middle", "values": ["middle", "bottom", "behind"] },
+          "style": { "type": "enum", "default": "wave", "values": ["bars", "classic", "wave", "line", "dots"] },
+          "color": { "type": "enum", "default": "accent", "values": ["accent", "cover", "text", "rainbow", "custom"] },
+          "custom": { "type": "string", "default": "#ff5fa2" },
+          "bands": { "type": "number", "default": 24, "min": 1, "max": 128 },
+          "gain": { "type": "number", "default": 1, "min": 0.5, "max": 2.5, "step": 0.05 },
+          "smooth": { "type": "number", "default": 0.5, "min": 0, "max": 1, "step": 0.05 },
+          "fps": { "type": "number", "default": 30, "min": 10, "max": 60, "int": true, "step": 5 },
+          "height": { "type": "number", "default": 28, "min": 1, "max": 400, "unit": "px" },
+          "opacity": { "type": "number", "default": 85, "min": 10, "max": 100, "step": 5, "unit": "%" }
+        }
+      }
+    }
+  }
+}

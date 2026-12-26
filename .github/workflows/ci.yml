@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      # The new-widget scaffold still finds every registry anchor (dry run: writes nothing).
+      - name: Check new-widget anchors
+        shell: pwsh
+        run: ./scripts/new-widget.ps1 cicheck -DryRun
+
+      - name: Test
+        run: cargo test -p zlagdock-core -p zlagdock-dock
+
+      - name: Build ZLagDock.exe
+        run: cargo build --release -p zlagdock-dock
+
+      - name: Build ZLagDockShim.dll
+        run: cargo build --release -p zlagdock-shim
+
+      - name: Version gate
+        shell: pwsh
+        run: |
+          $v = [string](Get-Item target/release/ZLagDock.exe).VersionInfo.FileVersion
+          Write-Host "ZLagDock.exe FileVersion=$v"
+          if (-not $v.StartsWith('6.6.0')) { throw "expected 6.6.0.x, got $v" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZLagDock-exe
+          path: |
+            target/release/ZLagDock.exe
+            target/release/zlagdock_shim.dll
+          if-no-files-found: error
+
+  # Performance budget: ZLagDock is a separate process, so explorer.exe must not grow
+  # (the old hosted-in-Explorer baseline allowed ~30-80 MB added); the dock itself stays
+  # small, and idle CPU is sampled with nothing moving. Numbers are logged as notices
+  # and in the step summary on every run.
+  memory:
+    needs: build-test
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ZLagDock-exe
+          path: bin
+      - name: Explorer + ZLagDock memory and idle CPU
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          function ProcMem([string]$Name) {
+            $p = Get-Process -Name $Name -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($p) { return [pscustomobject]@{ WS = [double]$p.WorkingSet64; Priv = [double]$p.PrivateMemorySize64 } }
+            return $null
+          }
+          $before = ProcMem explorer
+          $exe = (Resolve-Path bin/ZLagDock.exe).Path
+          $proc = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 10
+          $proc.Refresh()
+          $alive = -not $proc.HasExited
+          $cpuPct = -1.0; $zWS = 0.0; $zPriv = 0.0
+          if ($alive) {
+            $c1 = $proc.TotalProcessorTime
+            Start-Sleep -Seconds 5
+            $proc.Refresh()
+            $c2 = $proc.TotalProcessorTime
+            $cpuPct = [math]::Round((($c2 - $c1).TotalSeconds / 5) * 100 / [Environment]::ProcessorCount, 3)
+            $zWS = [double]$proc.WorkingSet64; $zPriv = [double]$proc.PrivateMemorySize64
+          }
+          $after = ProcMem explorer
+          $bWS = if ($before) { [math]::Round($before.WS / 1MB, 1) } else { -1 }
+          $aWS = if ($after) { [math]::Round($after.WS / 1MB, 1) } else { -1 }
+          $delta = if ($before -and $after) { [math]::Round(($after.WS - $before.WS) / 1MB, 1) } else { -999 }
+          $zWSMB = [math]::Round($zWS / 1MB, 1); $zPrivMB = [math]::Round($zPriv / 1MB, 1)
+          Write-Host "::notice title=Memory::explorerBeforeWSMB=$bWS explorerAfterWSMB=$aWS explorerDeltaMB=$delta zlagdockWSMB=$zWSMB zlagdockPrivateMB=$zPrivMB idleCpuPctAllCores=$cpuPct alive=$alive"
+          @(
+            "## Memory (performance budget)",
+            "",
+            "| | MB |",
+            "|---|---|",
+            "| explorer.exe working set before | $bWS |",
+            "| explorer.exe working set after | $aWS |",
+            "| explorer.exe delta | $delta |",
+            "| ZLagDock.exe working set | $zWSMB |",
+            "| ZLagDock.exe private | $zPrivMB |",
+            "",
+            "Idle CPU over 5 s, % of all cores: $cpuPct (alive: $alive)"
+          ) | Add-Content $env:GITHUB_STEP_SUMMARY
+          try { & $exe --restore-taskbar } catch { }
+          if ($alive) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+          if (-not $alive) { throw 'ZLagDock.exe exited during the 10 s startup window' }
+          if ($zWSMB -gt 250) { throw "ZLagDock.exe working set $zWSMB MB exceeds the 250 MB budget" }
+          if ($delta -gt 80) { throw "explorer.exe grew by $delta MB (budget 80 MB)" }

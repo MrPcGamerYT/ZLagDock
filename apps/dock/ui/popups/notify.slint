@@ -1,0 +1,846 @@
+// Z LAG Dock's notifications panel (popups/notify.rs): Windows 11's notification center and calendar
+// as two cards, in the context menu's look (menu.slint). The window spans the room from the bar to
+// the far edge of the monitor; the cards sit against the bar (`up`: the bar is at the bottom) and
+// the rest is transparent (clicks there pass through, and that closes it). Slint does the layout
+// and the input here: Rust fills the rows, drives the scroll and the month's slide, and hears the
+// callbacks.
+import { Icon, MenuColors } from "menu.slint";
+import { Panel } from "../panel.slint";
+import { Day, DayCell } from "../calendar.slint";
+
+// One row of the list: an app's heading (`head`) or one of its notifications.
+export struct NoteRow {
+    head: bool,
+    app: string,
+    img: image, // heading: the app's icon, 20 px (1:1)
+    title: string,
+    body: string,
+    time: string,
+    pic: image, // its picture, the card's width (1:1)
+    ratio: float, // the picture's height / width (0: none)
+    buttons: [string], // its buttons that Z LAG Dock can press
+    hint: string, // its quick reply box's placeholder, and its send button ("": no box)
+    send: string,
+    more: bool, // has more than its first lines (picture, buttons, long text): it can fold
+    folded: bool, // folded: one line of text, no picture or buttons
+    stack: int, // its app's other notifications, stacked under it (Windows 11's "+N"); 0: none
+    gone: bool, // dismissed: folds away until the list is read again
+}
+
+export component Glyph inherits Rectangle {
+    in property <string> d;
+    in property <color> tint;
+    in property <bool> show: true; // hidden (but there) unless this or the pointer is on it
+    in property <bool> on; // a switch that is on (Do not disturb)
+    in property <color> on-color;
+    out property <bool> hot: ta.has-hover;
+    callback clicked;
+    width: 28px;
+    height: 28px;
+    opacity: show || on || ta.has-hover ? 1 : 0;
+    animate opacity { duration: 120ms; }
+    border-radius: min(6px, Panel.radius);
+    background: on ? on-color : (ta.has-hover ? tint.with-alpha(0.12) : transparent);
+    animate background { duration: 120ms; }
+    Icon {
+        x: (parent.width - 16px) / 2;
+        y: (parent.height - 16px) / 2;
+        width: 16px;
+        height: 16px;
+        d: root.d;
+        tint: root.tint;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <MenuColors> c;
+    callback clicked;
+    height: 28px;
+    width: label.preferred-width + 20px;
+    border-radius: min(6px, Panel.radius);
+    background: ta.has-hover ? c.hover : c.line;
+    animate background { duration: 120ms; }
+    label := Text {
+        text: root.text;
+        color: c.fg;
+        font-size: 12px;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// A toast's quick reply, as Windows': its text box (the app's placeholder) and the send button
+// beside it. Enter or the button sends what's typed (nothing while it's empty). A press on the box
+// says so (`focused`): a window that doesn't have the keyboard (a banner) takes it then.
+export component ReplyBox inherits HorizontalLayout {
+    in property <MenuColors> c;
+    in property <string> hint;
+    in property <string> send;
+    callback sent(string);
+    callback focused();
+    spacing: 6px;
+    Rectangle {
+        min-height: 32px;
+        horizontal-stretch: 1;
+        border-radius: min(6px, Panel.radius);
+        background: c.fg.with-alpha(0.06);
+        border-width: 1px;
+        border-color: field.has-focus ? c.accent : c.line;
+        animate border-color { duration: 120ms; }
+        // The whole box focuses its field (the field is one line tall).
+        TouchArea {
+            mouse-cursor: text;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    field.focus();
+                }
+            }
+        }
+        if field.text == "": Text {
+            x: 10px;
+            width: parent.width - 20px;
+            text: root.hint;
+            color: c.dim;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        field := TextInput {
+            x: 10px;
+            y: (parent.height - self.height) / 2;
+            width: parent.width - 20px;
+            height: self.preferred-height;
+            single-line: true;
+            color: c.fg;
+            font-size: 12px;
+            selection-background-color: c.accent;
+            selection-foreground-color: #ffffff;
+            accepted => {
+                if self.text != "" {
+                    root.sent(self.text);
+                }
+            }
+            changed has-focus => {
+                if self.has-focus {
+                    root.focused();
+                }
+            }
+        }
+    }
+    Pill {
+        height: 32px;
+        c: root.c;
+        text: root.send;
+        clicked => {
+            if field.text != "" {
+                root.sent(field.text);
+            }
+        }
+    }
+}
+
+// A text link in the accent (Windows 10's "Manage notifications", "Clear all notifications").
+component Link inherits Text {
+    in property <MenuColors> c;
+    callback clicked;
+    color: ta.has-hover ? c.fg : c.accent;
+    animate color { duration: 83ms; }
+    font-size: 12px;
+    vertical-alignment: center;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One of Windows 10's quick actions (popups/notify.rs `ACTIONS`): its glyph in Segoe MDL2 Assets
+// (Windows 10's icon font), its name, the URI it opens, or `dnd`: it toggles Do not disturb and is
+// lit while that's on.
+export struct QuickAction {
+    glyph: string,
+    label: string,
+    uri: string,
+    dnd: bool,
+}
+
+// Windows 10's quick action: a flat tile, its glyph at the top left and its name at the bottom,
+// lit in the accent while on.
+component Action inherits Rectangle {
+    in property <string> glyph;
+    in property <string> text;
+    in property <bool> on;
+    in property <MenuColors> c;
+    callback clicked;
+    background: on ? c.accent.with-alpha(ta.has-hover ? 0.85 : 1) : c.fg.with-alpha(ta.has-hover ? 0.2 : 0.12);
+    animate background { duration: 83ms; }
+    Text {
+        x: 10px;
+        y: 9px;
+        text: root.glyph;
+        font-family: "Segoe MDL2 Assets";
+        font-size: 16px;
+        color: c.fg;
+    }
+    // Two lines at most, like Windows 10's ("Asistente de concentración").
+    Text {
+        x: 8px;
+        y: parent.height - 7px - self.height;
+        width: parent.width - 12px;
+        height: 30px;
+        text: root.text;
+        color: c.fg;
+        font-size: 11px;
+        wrap: word-wrap;
+        vertical-alignment: bottom;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Card inherits Rectangle {
+    in property <MenuColors> c;
+    in property <bool> flat; // the attached panel's: square, no border (the panel draws its edge) nor shadow
+    // Windows 8.1's flyout and toast: square, a 2 px frame (in `c.border`), no shadow.
+    in property <bool> win8;
+    in property <bool> bare; // part of a panel that's drawn behind it (src/platform/cast.rs)
+    border-radius: flat || win8 ? 0px : min(12px, Panel.radius);
+    background: bare ? transparent : c.bg;
+    border-width: flat ? 0px : win8 ? 2px : 1px;
+    border-color: c.border;
+    drop-shadow-blur: flat || win8 ? 0px : 12px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: #0000004d;
+}
+
+export component NotifyUi inherits Window {
+    background: transparent;
+    default-font-family: "Segoe UI";
+    in property <MenuColors> colors;
+    in property <bool> up: true; // the bar is at the bottom: the cards sit at the bottom
+    in property <bool> left; // on the screen's left side
+    in property <bool> from-edge; // comes in from the screen's side (else from the bar)
+    in property <bool> shown; // false on the first frame, then true: comes in; false again: goes out
+    in property <bool> live; // came in: sizes animate from now on (before, they take their size at once)
+    // Out of the bell's island (src/platform/cast.rs): where its cards start (the side by the bar), how wide they
+    // are and how tall they may get.
+    in property <bool> poured;
+    in property <length> box-x;
+    in property <length> box-y;
+    in property <length> box-w;
+    in property <length> box-h;
+    // How tall the cards are now.
+    out property <length> tall: stack.height;
+    in property <length> pad: 14px; // transparent margin for the shadow
+    // Against the screen's edge, the room's whole height, square (Windows 10's Action Center).
+    in property <bool> attached;
+
+    in property <string> heading;
+    in property <string> clear-label;
+    in property <string> empty; // shown when `rows` is empty
+    in property <bool> empty-link; // `empty` is clickable (no access: opens Windows' settings)
+    in property <string> foot; // under the list: what only Windows' panel does (clickable: opens it)
+    in property <[NoteRow]> rows;
+    in property <bool> dnd; // Do not disturb is on
+    in property <length> scroll; // the list's offset (Rust: wheel, clamped to `max-scroll`)
+    in property <string> mute-label; // "Turn off all notifications for " + the app
+    in property <string> settings-label;
+    in-out property <int> menu-row: -1; // the heading whose "…" menu is open
+    in-out property <length> menu-y;
+
+    in property <bool> calendar;
+    // Windows 7's clock flyout: only the calendar, white in a glass frame, its date and time link
+    // in a footer.
+    in property <bool> win7;
+    // Windows 8.1's clock flyout: the calendar alone too, flat: white, square, framed in the
+    // accent (2 px), its long date in the accent, today a framed square, its link in a grey band.
+    // (No analog clock: ponytail.)
+    in property <bool> win8;
+    // The calendar alone (Windows 7's and 8.1's): no notifications card, a footer link.
+    property <bool> solo: win7 || win8;
+    in property <string> datetime-label;
+    in-out property <bool> collapsed; // only the date line shows
+    in property <string> date-line;
+    in property <string> month-title;
+    in property <[string]> heads;
+    in property <[DayCell]> cells; // 70: ten weeks, the six shown plus two before and two after (they slide in)
+    in property <length> shift; // the weeks sliding by one row (Rust's tween): their offset
+
+    callback dismiss(int); // row index (a heading: its whole app), -1: everything
+    callback open(int); // row index, -1: the `empty` link, -2: the `foot` link
+    callback month(int); // two weeks back / on: -1 / +1
+    callback toggle-dnd();
+    callback press(int, int); // a notification's button: its row, the button
+    callback reply(int, string); // a notification's quick reply sent: its row, the text
+    callback typing(); // a reply box was pressed: the window makes sure it has the keyboard
+    callback fold(int); // a notification's chevron: its row
+    callback menu-pick(int); // 0: turn the app off, 1: notification settings (row: `menu-row`)
+    callback launch(string); // Windows 10's links and quick actions: a URI to open (the panel closes)
+    callback unstack(int); // a stacked notification's "+N": show all of its app's (its row)
+    in property <string> stack-label; // " notifications" after the number
+    // The calendar's top (window px, logical): the wheel over it moves its weeks (notify.rs).
+    out property <length> cal-top: calendar ? top-y + notes-a + gap : root.height;
+
+    // Windows 10's look (`attached`): "Manage notifications" on top, "Clear all notifications" and
+    // the quick actions (network, focus assist, project, all settings) at the bottom.
+    in property <string> manage-label;
+    in property <string> clear-all-label;
+    in property <[QuickAction]> actions; // the user's (`notifyActions`), in order
+    in-out property <bool> actions-open; // all of them shown ("Expand"), else the first row
+    in property <string> expand-label;
+    in property <string> collapse-label;
+    property <length> tile-h: 64px;
+    property <int> shown-actions: actions-open ? actions.length : min(4, actions.length);
+    property <int> action-rows: Math.ceil(shown-actions / 4);
+    property <length> tiles-h: action-rows == 0 ? 0px : action-rows * tile-h + (action-rows - 1) * 2px + 8px;
+    animate tiles-h { duration: 160ms; easing: ease-out; } // expanding slides the rows up
+    property <length> foot-h: attached ? 32px + tiles-h : 0px;
+
+    out property <length> max-scroll: max(0px, list.preferred-height - view.height);
+
+    property <MenuColors> c: colors;
+    property <length> w: poured ? box-w : root.width - 2 * pad;
+    property <length> gap: solo ? 0px : attached || poured ? 1px : 12px; // attached, poured: a line between the cards
+    // Where the cards start, once in.
+    property <length> top-y: poured ? (up ? box-y - tall : box-y) : up ? root.height - pad - tall : pad;
+    // Calendar card: date line 44, line, month row 40, weekday heads 28, 6 weeks of 40, padding.
+    property <length> cell: (w - 24px) / 7;
+    property <length> cal-full: 44px + 1px + 8px + 40px + 28px + 6 * 40px + 12px;
+    property <length> foot7: solo ? 41px : 0px; // Windows 7's and 8.1's footer
+    property <length> cal-h: !calendar ? 0px : (collapsed && !solo ? 44px : cal-full) + foot7;
+    // What the notifications may take: the window but the calendar as it is (folded, it gives them
+    // the room it frees).
+    property <length> room: (poured ? box-h : root.height - 2 * pad) - (calendar ? cal-h + gap : 0px);
+    property <length> list-h: rows.length == 0 ? 64px : list.preferred-height;
+    property <length> notes-h: solo ? 0px : attached ? room : min(room, 48px + list-h + 8px);
+    // Where the cards come from: the bar (a short way up / down) or the screen's side (all the way).
+    property <length> away-x: !from-edge || poured ? 0px : (left ? -1 : 1) * (w + pad + 16px);
+    property <length> away-y: from-edge || poured ? 0px : (up ? 24px : -24px);
+    // The cards' heights as drawn: they follow their targets with an animation once `live`, and
+    // everything else is placed from these, so the cards and the gap between them move together.
+    property <length> notes-a: notes-h;
+    animate notes-a { duration: live ? 160ms : 0ms; easing: ease-out; }
+    property <length> cal-a: cal-h;
+    animate cal-a { duration: live ? 160ms : 0ms; easing: ease-out; }
+    property <length> off-x: shown ? 0px : away-x;
+    animate off-x { duration: 260ms; easing: cubic-bezier(0.1, 0.9, 0.2, 1); }
+    property <length> off-y: shown ? 0px : away-y;
+    animate off-y { duration: 260ms; easing: cubic-bezier(0.1, 0.9, 0.2, 1); }
+
+    stack := Rectangle {
+        x: poured ? box-x : pad + off-x;
+        y: top-y + (poured ? 0px : off-y);
+        width: w;
+        height: notes-a + (calendar ? gap + cal-a : 0px);
+        background: attached ? c.border : transparent; // shows in the gap between the cards
+        opacity: poured || shown ? 1 : 0;
+        animate opacity { duration: poured ? 0ms : 200ms; easing: ease-out; }
+        if poured && calendar: Rectangle {
+            x: 16px;
+            y: notes-a;
+            width: parent.width - 32px;
+            height: 1px;
+            background: c.line;
+        }
+
+        // The notifications.
+        Card {
+            c: root.c;
+            flat: root.attached || root.poured;
+            bare: root.poured;
+            visible: !root.solo;
+            y: 0px;
+            width: parent.width;
+            height: notes-a;
+            clip: true;
+            if !attached: Text {
+                x: 16px;
+                y: 0px;
+                height: 48px;
+                text: root.heading;
+                color: c.fg;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            clear := Pill {
+                x: parent.width - self.width - 12px;
+                y: 10px;
+                c: root.c;
+                text: root.clear-label;
+                visible: rows.length > 0 && !attached;
+                clicked => { root.dismiss(-1); }
+            }
+            // Do not disturb: a bell with "z"s, lit while on.
+            if !attached: Glyph {
+                x: rows.length > 0 ? clear.x - self.width - 6px : parent.width - self.width - 12px;
+                y: 10px;
+                d: "M6 16.5V11a6 6 0 0 1 9-5.2M18 11v5.5l1.5 1.5h-15M10 20.5a2 2 0 0 0 4 0M16 3h4l-4 4h4";
+                tint: c.fg;
+                on: root.dnd;
+                on-color: c.hover;
+                clicked => { root.toggle-dnd(); }
+            }
+            if rows.length == 0: Text {
+                x: 16px;
+                y: 48px;
+                width: parent.width - 32px;
+                height: 48px;
+                text: root.empty;
+                color: empty-link && eta.has-hover ? c.accent : c.dim;
+                font-size: 12px;
+                wrap: word-wrap;
+                horizontal-alignment: root.empty-link ? TextHorizontalAlignment.left : TextHorizontalAlignment.center;
+                eta := TouchArea {
+                    enabled: root.empty-link;
+                    mouse-cursor: root.empty-link ? pointer : default;
+                    clicked => { root.open(-1); }
+                }
+            }
+            view := Rectangle {
+                x: 0px;
+                y: 48px;
+                width: parent.width;
+                height: parent.height - 48px - 4px - foot-h;
+                clip: true;
+                list := VerticalLayout {
+                    y: -root.scroll;
+                    animate y { duration: 180ms; easing: ease-out; }
+                    width: parent.width;
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-bottom: 4px;
+                    spacing: 4px;
+                    for r[i] in rows: row := Rectangle {
+                        height: r.gone ? 0px : (r.head ? 32px : body.preferred-height);
+                        opacity: r.gone ? 0 : 1;
+                        animate height, opacity { duration: root.live ? 180ms : 0ms; easing: ease-out; }
+                        clip: true;
+                        // A notification's card (behind its text); a heading has none.
+                        Rectangle {
+                            visible: !r.head;
+                            border-radius: min(8px, Panel.radius);
+                            background: ta.has-hover || close.hot ? c.hover : c.line;
+                            animate background { duration: 120ms; }
+                        }
+                        ta := TouchArea {
+                            mouse-cursor: r.head ? default : pointer;
+                            clicked => {
+                                if !r.head {
+                                    root.open(i);
+                                }
+                            }
+                        }
+                        if r.head: Image {
+                            x: 8px;
+                            y: 6px;
+                            width: 20px;
+                            height: 20px;
+                            source: r.img;
+                        }
+                        if r.head: Text {
+                            x: 36px;
+                            width: parent.width - 36px - 68px;
+                            text: r.app;
+                            color: c.fg;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        body := VerticalLayout {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width;
+                            visible: !r.head;
+                            padding: 10px;
+                            padding-left: 12px;
+                            spacing: 2px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: r.title;
+                                    color: c.fg;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                // Folds / unfolds it (Windows' chevron by the time).
+                                if r.more: Rectangle {
+                                    width: 20px;
+                                    height: 18px;
+                                    border-radius: min(4px, Panel.radius);
+                                    background: chev.has-hover ? c.fg.with-alpha(0.12) : transparent;
+                                    animate background { duration: 120ms; }
+                                    Icon {
+                                        x: 3px;
+                                        y: 2px;
+                                        width: 14px;
+                                        height: 14px;
+                                        d: r.folded ? "M6 9l6 6 6-6" : "M6 15l6-6 6 6";
+                                        tint: c.dim;
+                                    }
+                                    chev := TouchArea {
+                                        clicked => { root.fold(i); }
+                                    }
+                                }
+                                Text {
+                                    text: r.time;
+                                    color: c.dim;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 0;
+                                    // The close button takes its place under the pointer.
+                                    opacity: ta.has-hover || close.hot ? 0 : 1;
+                                    animate opacity { duration: 120ms; }
+                                }
+                            }
+                            Text {
+                                visible: r.body != "";
+                                height: r.body == "" ? 0px : min(self.preferred-height, r.folded ? 16px : 50px);
+                                text: r.body;
+                                color: c.dim;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                                overflow: elide;
+                            }
+                            if r.ratio > 0 && !r.folded: Rectangle {
+                                height: self.width * r.ratio;
+                                border-radius: min(6px, Panel.radius);
+                                clip: true;
+                                Image {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    source: r.pic;
+                                }
+                            }
+                            if r.buttons.length > 0 && !r.folded: HorizontalLayout {
+                                padding-top: 6px;
+                                spacing: 6px;
+                                alignment: start;
+                                for b[k] in r.buttons: Pill {
+                                    c: root.c;
+                                    text: b;
+                                    clicked => { root.press(i, k); }
+                                }
+                            }
+                            if r.send != "" && !r.folded: ReplyBox {
+                                padding-top: 6px;
+                                c: root.c;
+                                hint: r.hint;
+                                send: r.send;
+                                sent(t) => { root.reply(i, t); }
+                                focused => { root.typing(); }
+                            }
+                            // Its app's others, stacked: shows them all, as Windows 11's "+N".
+                            if r.stack > 0: HorizontalLayout {
+                                padding-top: 8px;
+                                alignment: start;
+                                Pill {
+                                    c: root.c;
+                                    text: "+" + r.stack + root.stack-label;
+                                    clicked => { root.unstack(i); }
+                                }
+                            }
+                        }
+                        // A heading's "…": its app's menu (turn it off, notification settings).
+                        dots := Glyph {
+                            x: parent.width - 64px;
+                            y: 2px;
+                            visible: r.head;
+                            show: ta.has-hover || close.hot || root.menu-row == i;
+                            d: "M5.4 12h1.2M11.4 12h1.2M17.4 12h1.2";
+                            tint: c.fg;
+                            clicked => {
+                                root.menu-row = root.menu-row == i ? -1 : i;
+                                root.menu-y = row.absolute-position.y + 32px;
+                            }
+                        }
+                        // Close: the notification, or a heading's whole app.
+                        close := Glyph {
+                            x: parent.width - 32px;
+                            y: 2px;
+                            show: ta.has-hover || dots.hot;
+                            d: "M6 6l12 12M18 6L6 18";
+                            tint: c.fg;
+                            clicked => { root.dismiss(i); }
+                        }
+                    }
+                    // What only Windows' own panel does.
+                    if rows.length > 0 && root.foot != "": Text {
+                        text: root.foot;
+                        color: fta.has-hover ? c.accent : c.dim;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                        animate color { duration: 120ms; }
+                        fta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open(-2); }
+                        }
+                    }
+                }
+                // A thin scroll thumb while the list overflows.
+                if root.max-scroll > 0: Rectangle {
+                    x: parent.width - 6px;
+                    width: 3px;
+                    height: max(24px, parent.height * parent.height / list.preferred-height);
+                    y: (parent.height - self.height) * root.scroll / root.max-scroll;
+                    animate y { duration: 180ms; easing: ease-out; }
+                    border-radius: 1.5px;
+                    background: c.dim.with-alpha(0.35);
+                }
+            }
+            // Windows 10: its links in the accent, and the quick actions.
+            if attached: Link {
+                x: parent.width - self.width - 16px;
+                y: 0px;
+                height: 48px;
+                text: root.manage-label;
+                c: root.c;
+                clicked => { root.launch("ms-settings:notifications"); }
+            }
+            if attached && rows.length > 0: Link {
+                x: parent.width - self.width - 16px;
+                y: parent.height - foot-h;
+                height: 32px;
+                text: root.clear-all-label;
+                c: root.c;
+                clicked => { root.dismiss(-1); }
+            }
+            if attached && actions.length > 4: Link {
+                x: 16px;
+                y: parent.height - foot-h;
+                height: 32px;
+                text: root.actions-open ? root.collapse-label : root.expand-label;
+                c: root.c;
+                clicked => { root.actions-open = !root.actions-open; }
+            }
+            // Four a row, from the bottom up to the links.
+            property <length> tile-w: (self.width - 16px - 3 * 2px) / 4;
+            for a[i] in actions: Action {
+                visible: attached && i < shown-actions;
+                x: 8px + Math.mod(i, 4) * (tile-w + 2px);
+                y: parent.height - tiles-h + Math.floor(i / 4) * (tile-h + 2px);
+                width: tile-w;
+                height: tile-h;
+                c: root.c;
+                glyph: a.glyph;
+                text: a.label;
+                on: a.dnd && root.dnd;
+                clicked => {
+                    if (a.dnd) {
+                        root.toggle-dnd();
+                    } else {
+                        root.launch(a.uri);
+                    }
+                }
+            }
+        }
+
+        // Windows 7: the glass frame around the calendar (as its tray panel's, tray.slint).
+        if win7 && calendar: Rectangle {
+            x: -6px;
+            y: notes-a + gap - 6px;
+            width: parent.width + 12px;
+            height: cal-a + 12px;
+            border-radius: 5px;
+            border-width: 1px;
+            border-color: #05121f;
+            background: @linear-gradient(180deg, #a9c3e0f2 0%, #6f9bc6f2 50%, #8fb2d6f2 100%);
+            drop-shadow-blur: 10px;
+            drop-shadow-color: #00000059;
+        }
+
+        // The calendar.
+        if calendar: Card {
+            c: root.c;
+            flat: root.attached || root.poured;
+            bare: root.poured;
+            win8: root.win8;
+            y: notes-a + gap;
+            width: parent.width;
+            height: cal-a;
+            clip: true;
+            Text {
+                x: 16px;
+                y: 0px;
+                height: 44px;
+                text: root.date-line;
+                color: win8 ? c.accent : c.fg;
+                font-size: win8 ? 16px : 13px;
+                vertical-alignment: center;
+            }
+            // The footer; 8.1's sits inside the frame (its 2 px).
+            if solo: Rectangle {
+                x: win8 ? 2px : 0px;
+                y: parent.height - foot7 - (win8 ? 2px : 0px);
+                width: parent.width - (win8 ? 4px : 0px);
+                height: foot7;
+                background: win8 ? #f0f0f0 : #f1f5fb;
+                Rectangle {
+                    y: 0px;
+                    height: 1px;
+                    background: win8 ? #d7d7d7 : #d6e0ec;
+                }
+                Text {
+                    text: root.datetime-label;
+                    color: dta.has-hover ? #3399ff : #0366cc;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    dta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.launch("ms-settings:dateandtime"); }
+                    }
+                }
+            }
+            if !solo: Glyph {
+                x: parent.width - 40px;
+                y: 8px;
+                d: root.collapsed ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6";
+                tint: c.fg;
+                clicked => { root.collapsed = !root.collapsed; }
+            }
+            Rectangle {
+                x: win8 ? 2px : 0px;
+                y: 44px;
+                width: parent.width - (win8 ? 4px : 0px);
+                height: 1px;
+                background: c.line;
+            }
+            Text {
+                x: 16px;
+                y: 53px;
+                height: 40px;
+                text: root.month-title;
+                color: c.fg;
+                font-size: 13px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            Glyph {
+                x: parent.width - 76px;
+                y: 59px;
+                d: "M6 15l6-6 6 6";
+                tint: c.fg;
+                clicked => { root.month(-1); }
+            }
+            Glyph {
+                x: parent.width - 42px;
+                y: 59px;
+                d: "M6 9l6 6 6-6";
+                tint: c.fg;
+                clicked => { root.month(1); }
+            }
+            for h[j] in heads: Text {
+                x: 12px + j * cell;
+                y: 93px;
+                width: cell;
+                height: 28px;
+                text: h;
+                color: c.dim;
+                font-size: 12px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                x: 12px;
+                y: 121px;
+                width: cell * 7;
+                height: 6 * 40px;
+                clip: true;
+                Rectangle {
+                    y: root.shift;
+                    for d[k] in root.cells: Rectangle {
+                        x: mod(k, 7) * cell;
+                        y: (floor(k / 7) - 2) * 40px;
+                        width: cell;
+                        height: 40px;
+                        Rectangle {
+                            x: (parent.width - 34px) / 2;
+                            y: 3px;
+                            width: 34px;
+                            height: 34px;
+                            border-radius: win8 ? 0px : 17px;
+                            background: d.now && !win8 ? c.accent : (cta.has-hover ? (win8 ? c.hover : c.line) : transparent);
+                            // 8.1: today is a square framed in the accent.
+                            border-width: win8 && d.now ? 2px : 0px;
+                            border-color: c.accent;
+                            animate background { duration: 120ms; }
+                        }
+                        Text {
+                            text: d.day;
+                            color: d.now && !win8 ? #ffffff : (d.inside ? c.fg : c.dim.with-alpha(0.35));
+                            animate color { duration: 200ms; }
+                            font-size: 13px;
+                            font-weight: d.now ? 600 : 400;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        cta := TouchArea { }
+                    }
+                }
+            }
+        }
+        // Attached: its one edge, on the screen's side away from the edge it's against.
+        if attached: Rectangle {
+            x: left ? parent.width - 1px : 0px;
+            width: 1px;
+            background: c.border;
+        }
+    }
+
+    // A heading's "…" menu, over everything; a click anywhere else closes it.
+    if menu-row >= 0: TouchArea {
+        clicked => { root.menu-row = -1; }
+    }
+    if menu-row >= 0: Card {
+        c: root.c;
+        x: (poured ? box-x : pad) + 8px;
+        y: min(root.menu-y, (poured ? top-y + tall : root.height - pad) - self.height);
+        width: w - 16px;
+        height: 4px + 2 * 36px + 4px;
+        for label[k] in [root.mute-label + rows[root.menu-row].app, root.settings-label]: Rectangle {
+            x: 4px;
+            y: 4px + k * 36px;
+            width: parent.width - 8px;
+            height: 36px;
+            border-radius: min(6px, Panel.radius);
+            background: mta.has-hover ? c.hover : transparent;
+            animate background { duration: 120ms; }
+            Icon {
+                x: 10px;
+                y: 10px;
+                width: 16px;
+                height: 16px;
+                d: k == 0 ? "M5.6 5.6l12.8 12.8M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z" : "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z";
+                tint: c.fg;
+            }
+            Text {
+                x: 36px;
+                width: parent.width - 44px;
+                text: label;
+                color: c.fg;
+                font-size: 12px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            mta := TouchArea {
+                clicked => {
+                    root.menu-pick(k);
+                    root.menu-row = -1;
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,140 @@
+//! Z LAG Dock's dock: Slint (software renderer) in per-pixel-alpha layered windows, one per monitor,
+//! on its own Win32 message loop, with zlagdock-core as the backend. See docs/architecture.md.
+//!
+//! Flags:
+//!   --dev-overlay        don't touch the shell: no taskbar hiding, no appbar strip, no tray,
+//!                        nothing restored on exit (run it next to the installed Z LAG Dock)
+//!   --restore-taskbar    give the taskbar (and Windows' notification banners) back (after a crash / kill) and exit
+//!   --restore-taskband   Explorer's taskbar gets the apps' badges and progress back (uninstall) and exit
+//!   --autostart          started by Windows: wait for Explorer first
+//!   --updated            started by the installer after an update asked from Settings: Settings
+//!                        opens again (on what's new, or General: intro.rs)
+//!   --logon              ...by the "at log on" task (crates/core/src/shell/autostart.rs): only
+//!                        with Start with Windows still on
+//!   --lift <px>          sit this many logical px away from the screen edge
+//!   --sweep-after <s> --sweep-secs <s>   synthetic hover, for measuring the magnifier
+//!   --frame-times        print, while something moves, what each frame took (stderr)
+//!   --quit-after <s>     exit by itself
+//!   --config-dir <path>  read and write settings.json / state.json there instead of
+//!                        %APPDATA%\ZLagDock (dev/widgets: one of every widget)
+//!   --settings [page [item]]   Settings instead of the bar (settings_app): a process of its own
+//!
+//! One shell-mode dock per session (named mutex): a second start opens Settings and exits (with
+//! --autostart it just exits). --dev-overlay instances skip the check, so they can run next to it.
+#![windows_subsystem = "windows"]
+
+mod app; // the loop: docks, events, frames
+mod apps; // app icons: the list, its tiles
+mod intro; // told once: the welcome, what's new, Debloat's savings
+mod crash; // what a panic leaves behind: crash.log
+mod awake; // keep awake: the session's request to stay on
+mod keyhook; // the Win key alone opens Z LAG Dock's Start menu
+mod lang; // UI language of the dock's own strings
+mod bar; // the dock window per monitor, magnifier, glass
+mod platform; // Slint on bare Win32: layered windows, input, wake-ups
+mod popups; // context menus, window previews
+mod settings_app; // Settings: `--settings`, its own process
+mod settings_proc; // the Settings process + the dock's own tray icon
+mod tray; // the notification area
+mod ui; // the .slint components
+mod widgets; // one module per widget type
+
+use zlagdock_core::shell::{autostart, debloat, taskbar};
+use std::sync::atomic::Ordering;
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+use windows::Win32::System::Ole::OleInitialize;
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let has = |f: &str| args.iter().any(|a| a == f);
+    let num = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)?.parse::<f32>().ok());
+    // Before anything reads or watches settings.
+    if let Some(d) = args.iter().position(|a| a == "--config-dir").and_then(|i| args.get(i + 1)) {
+        let d = std::path::PathBuf::from(d);
+        zlagdock_core::settings::set_dir(if d.is_absolute() { d } else { std::env::current_dir().unwrap_or_default().join(d) });
+    }
+    crash::log_panics();
+    if let Some(i) = args.iter().position(|a| a == "--settings") {
+        let mut rest = args[i + 1..].iter().filter(|a| !a.starts_with("--")).cloned();
+        settings_app::run(rest.next(), rest.next());
+        return;
+    }
+    // Uninstalling: Explorer's taskbar gets the apps' badges and progress back (taskband.rs).
+    if has("--restore-taskband") {
+        zlagdock_core::shell::taskband::give_back();
+        return;
+    }
+    if has("--restore-taskbar") {
+        taskbar::restore();
+        debloat::restore(); // Windows' Start, search... as they were
+        popups::banners::give_back(); // Windows' notification banners too
+        zlagdock_core::shell::tray::rebroadcast(); // apps that registered with a dead tray window re-register with Explorer's
+        return;
+    }
+    let shell = !has("--dev-overlay");
+    let exe = std::env::current_exe().unwrap_or_default();
+    // The task outlives a switch turned off elsewhere (Startup apps, the installer's box).
+    if has("--logon") && !autostart::logon_allowed(&exe) {
+        return;
+    }
+    // Held (leaked) until the process exits.
+    if shell && unsafe { CreateMutexW(None, false, windows::core::w!(r"Local\zlagdock-dock")).is_ok() && GetLastError() == ERROR_ALREADY_EXISTS } {
+        if !has("--autostart") {
+            settings_proc::open_settings(None);
+        }
+        return;
+    }
+    unsafe {
+        _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        _ = OleInitialize(None); // COM (apartment) plus what takes files dragged onto the bar
+    }
+    platform::init();
+    // A template held on the bar when Settings died (a crash, a power cut): the user's setup again.
+    zlagdock_core::presets::recover_peek();
+    if shell {
+        platform::SHELL.store(true, Ordering::Relaxed);
+        // Give the taskbar back even if we crash.
+        let default_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            zlagdock_core::shell::tray::stop();
+            taskbar::restore();
+            debloat::restore(); // Windows' Start, search... as they were
+            popups::banners::give_back();
+            default_hook(info);
+        }));
+        if has("--autostart") {
+            autostart::wait_for_shell();
+            std::thread::spawn(autostart::watch_shell);
+        }
+        // Taskbar first: auto-hide frees its strip, then the docks claim their own.
+        taskbar::hide();
+        // The fast start at sign-in (installs that only wrote the Run value). Once, later: not in
+        // the way of the first frames, at sign-in least of all.
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            autostart::ensure_task(&exe);
+        });
+    }
+    let app = app::App::new(app::Args {
+        shell,
+        lift: num("--lift").unwrap_or(0.0),
+        sweep_after: num("--sweep-after"),
+        sweep_secs: num("--sweep-secs").unwrap_or(5.0),
+        frame_times: has("--frame-times"),
+        quit_after: num("--quit-after"),
+    });
+    let icon = settings_proc::NotifyIcon::add(); // after App::new: in shell mode the tray is ours by then
+    if shell {
+        intro::start(has("--updated"));
+    }
+    app::run(app); // until WM_QUIT; drops the docks (and their appbars)
+    drop(icon); // before the tray goes back to Explorer
+    if shell {
+        zlagdock_core::shell::tray::stop();
+        taskbar::restore();
+        debloat::restore(); // Windows' Start, search... as they were
+        popups::banners::give_back();
+    }
+}

@@ -1,0 +1,300 @@
+// Z LAG Dock's notification banners (popups/banners.rs): what pops up as a notification arrives, in
+// place of Windows' banner, in the notifications panel's look (notify.slint). One window in a
+// screen corner holds it (one at a time; while one slides out the next waits). The rest of the
+// window is transparent (clicks there pass through). Rust adds and removes the banners and their timers.
+import { Icon, MenuColors } from "menu.slint";
+import { Card, Glyph, Pill, ReplyBox } from "notify.slint";
+
+export struct Banner {
+    app: string,
+    img: image, // the app's icon, 20 px (1:1)
+    title: string,
+    body: string,
+    pic: image, // its picture, the card's width (1:1)
+    ratio: float, // the picture's height / width (0: none)
+    buttons: [string], // its buttons that Z LAG Dock can press
+    hint: string, // its quick reply box's placeholder, and its send button ("": no box)
+    send: string,
+    shown: bool, // false on its first frame: it comes in; false again (`gone`): it goes
+    gone: bool,
+}
+
+// Windows 8.1's toast, 385 x 90 in a 2 px frame: the app's tile at the left (the inside of the
+// frame, 88 px), then its headline in bold and up to two lines under it, 20 px apart, 10 px from
+// the tile (21 px from the edge with no tile). No buttons: 8.1's toasts have none.
+component Toast8 inherits Rectangle {
+    in property <Banner> item;
+    in property <MenuColors> c;
+    property <bool> tile: item.img.width > 0;
+    property <length> tx: tile ? 100px : 21px;
+    if tile: Rectangle {
+        x: 2px;
+        y: 2px;
+        width: 88px;
+        height: parent.height - 4px;
+        background: #00000026;
+        Image {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 40px;
+            height: 40px;
+            source: item.img;
+        }
+    }
+    VerticalLayout {
+        x: tx;
+        y: 15px;
+        width: parent.width - tx - 36px;
+        height: 60px;
+        alignment: start;
+        Text {
+            height: 20px;
+            text: item.title;
+            color: c.fg;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            visible: item.body != "";
+            height: item.body == "" ? 0px : min(self.preferred-height, 40px);
+            text: item.body;
+            color: c.dim;
+            font-size: 14px;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+    }
+}
+
+export component BannersUi inherits Window {
+    background: transparent;
+    default-font-family: "Segoe UI";
+    in property <MenuColors> colors;
+    in property <bool> bottom: true; // a bottom corner: the stack hangs from the bottom
+    in property <bool> left; // a left corner: they come in from the left
+    in property <length> pad: 14px; // transparent margin for the shadow
+    in property <[Banner]> rows;
+    // Windows 7's balloon: white, the app's 32 px icon beside a blue title, a wrench and a × in
+    // its corner, a tail pointing down at the tray; it fades in and out.
+    in property <bool> win7;
+    // Windows 8.1's toast: a flat accent rectangle, 385 x 90, in the screen's top right (Toast8).
+    in property <bool> win8;
+
+    callback open(int); // a banner's body: its row
+    callback dismiss(int); // its ×
+    callback press(int, int); // one of its buttons: its row, the button
+    callback reply(int, string); // its quick reply sent: its row, the text
+    callback typing(); // its reply box was pressed: the window takes the keyboard
+    callback menu-pick(int); // its "…" menu: 0 turn the app off, 1 notification settings (row: `menu-row`)
+    in property <string> mute-label; // "Turn off all notifications for " + the app
+    in property <string> settings-label;
+    in-out property <int> menu-row: -1; // the banner whose "…" menu is open
+
+    out property <length> needed: stack.preferred-height + 2 * pad;
+
+    property <MenuColors> c: colors;
+    property <length> w: root.width - 2 * pad;
+
+    stack := VerticalLayout {
+        x: pad;
+        y: bottom ? root.height - pad - self.preferred-height : pad;
+        width: w;
+        spacing: 8px;
+        for b[i] in rows: Rectangle {
+            property <bool> in: b.shown && !b.gone;
+            height: win8 ? 90px : card.preferred-height + (win7 ? 13px : 0px);
+            card := Card {
+                c: root.c;
+                win8: root.win8;
+                // In and out from the screen's side: a slide along x only (Windows 7: a fade).
+                x: in || win7 ? 0px : (left ? -1 : 1) * (w + pad + 8px);
+                y: 0px;
+                opacity: !win7 || in ? 1 : 0;
+                animate opacity { duration: 200ms; easing: ease-out; }
+                animate x { duration: 280ms; easing: cubic-bezier(0.1, 0.9, 0.2, 1); }
+                width: parent.width;
+                height: win8 ? 90px : body.preferred-height;
+                clip: true;
+                ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.open(i); }
+                }
+                if win8: Toast8 {
+                    width: parent.width;
+                    height: parent.height;
+                    item: b;
+                    c: root.c;
+                }
+                body := VerticalLayout {
+                    visible: !win8;
+                    padding: 14px;
+                    padding-top: 10px;
+                    spacing: 2px;
+                    if !win7: HorizontalLayout {
+                        height: 28px;
+                        spacing: 8px;
+                        Image {
+                            y: 4px;
+                            width: 20px;
+                            height: 20px;
+                            source: b.img;
+                        }
+                        Text {
+                            text: b.app;
+                            color: c.fg;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        Rectangle { width: 28px; }
+                    }
+                    Rectangle { height: win7 ? 0px : 6px; }
+                    HorizontalLayout {
+                        spacing: win7 ? 10px : 0px;
+                        if win7: Image {
+                            width: 32px;
+                            height: 32px;
+                            source: b.img;
+                        }
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text {
+                                text: b.title;
+                                color: win7 ? #1e3d8f : c.fg;
+                                font-size: win7 ? 15px : 14px;
+                                font-weight: win7 ? 400 : 600;
+                                wrap: word-wrap;
+                                overflow: elide;
+                                height: min(self.preferred-height, 40px);
+                            }
+                            Text {
+                                visible: b.body != "";
+                                height: b.body == "" ? 0px : min(self.preferred-height, 54px);
+                                text: b.body;
+                                color: win7 ? #000000 : c.dim;
+                                font-size: win7 ? 12px : 13px;
+                                wrap: word-wrap;
+                                overflow: elide;
+                            }
+                        }
+                        // Clear of the wrench and the ×.
+                        if win7: Rectangle { width: 40px; }
+                    }
+                    if b.ratio > 0: Rectangle {
+                        height: self.width * min(b.ratio, 0.75);
+                        border-radius: 6px;
+                        clip: true;
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: b.pic;
+                            image-fit: cover;
+                        }
+                    }
+                    if b.buttons.length > 0 && !win8: HorizontalLayout {
+                        padding-top: 8px;
+                        spacing: 6px;
+                        // As wide as they share (Windows' buttons).
+                        for t[k] in b.buttons: Rectangle {
+                            height: 32px;
+                            horizontal-stretch: 1;
+                            Pill {
+                                width: parent.width;
+                                height: parent.height;
+                                c: root.c;
+                                text: t;
+                                clicked => { root.press(i, k); }
+                            }
+                        }
+                    }
+                    if b.send != "" && !win8: ReplyBox {
+                        padding-top: 8px;
+                        c: root.c;
+                        hint: b.hint;
+                        send: b.send;
+                        sent(t) => { root.reply(i, t); }
+                        focused => { root.typing(); }
+                    }
+                }
+                Glyph {
+                    visible: !win8;
+                    x: parent.width - 2 * self.width - 12px;
+                    y: 8px;
+                    // Windows 7's options button is a wrench.
+                    d: win7 ? "M14.5 6.5a4 4 0 0 0-5.2 5.2L4 17v3h3l5.3-5.3a4 4 0 0 0 5.2-5.2L15 12l-3-3z" : "M5.4 12h1.2M11.4 12h1.2M17.4 12h1.2";
+                    tint: c.fg;
+                    on: root.menu-row == i;
+                    on-color: c.hover;
+                    clicked => { root.menu-row = root.menu-row == i ? -1 : i; }
+                }
+                Glyph {
+                    // 8.1: the × only under the pointer, its glyph 10 px from the right, 11 from the top.
+                    show: !win8 || ta.has-hover;
+                    x: win8 ? parent.width - 32px : parent.width - self.width - 8px;
+                    y: win8 ? 5px : 8px;
+                    d: "M6 6l12 12M18 6L6 18";
+                    tint: c.fg;
+                    clicked => { root.dismiss(i); }
+                }
+            }
+            // Windows 7: the tail, down to the tray, over the balloon's bottom edge.
+            if win7: Path {
+                x: parent.width - 52px;
+                y: card.height - 1px;
+                width: 20px;
+                height: 14px;
+                viewbox-width: 20;
+                viewbox-height: 14;
+                commands: "M 0 0 L 4 14 L 20 0";
+                fill: c.bg;
+                stroke: c.border;
+                stroke-width: 1px;
+                opacity: card.opacity;
+            }
+        }
+    }
+
+    // A banner's "…" menu, beside it on the screen's side (above at a bottom corner).
+    if menu-row >= 0 && menu-row < rows.length: Card {
+        c: root.c;
+        x: pad + 8px;
+        y: bottom ? max(0px, stack.y - self.height - 6px) : stack.y + stack.preferred-height + 6px;
+        width: w - 16px;
+        height: 4px + 2 * 36px + 4px;
+        for label[k] in [root.mute-label + rows[root.menu-row].app, root.settings-label]: Rectangle {
+            x: 4px;
+            y: 4px + k * 36px;
+            width: parent.width - 8px;
+            height: 36px;
+            border-radius: 6px;
+            background: mta.has-hover ? c.hover : transparent;
+            animate background { duration: 120ms; }
+            Icon {
+                x: 10px;
+                y: 10px;
+                width: 16px;
+                height: 16px;
+                d: k == 0 ? "M5.6 5.6l12.8 12.8M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z" : "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM4 12h2M18 12h2M12 4v2M12 18v2M6.3 6.3l1.4 1.4M16.3 16.3l1.4 1.4M6.3 17.7l1.4-1.4M16.3 7.7l1.4-1.4";
+                tint: c.fg;
+            }
+            Text {
+                x: 36px;
+                width: parent.width - 44px;
+                text: label;
+                color: c.fg;
+                font-size: 12px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            mta := TouchArea {
+                clicked => {
+                    root.menu-pick(k);
+                    root.menu-row = -1;
+                }
+            }
+        }
+    }
+}

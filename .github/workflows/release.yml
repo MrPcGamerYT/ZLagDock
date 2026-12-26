@@ -1,91 +1,90 @@
 name: Build and release
+
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version textbox: this becomes the release tag AND the real software version stamped into ZLagDock.exe and ZLagDockSetup.exe (for example v6.0.1 or 1.0.1)'
+        description: 'Version textbox: this becomes the release tag AND the real software version stamped into ZLagDock.exe and the installer (for example v6.6.0)'
         required: true
         type: string
-        default: 'v6.0.1'
+        default: 'v6.6.0'
+
 permissions:
   contents: write
+
 jobs:
   release:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
-      - name: Resolve version (tag push, or the version textbox)
-        shell: powershell
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          VERSION_INPUT: ${{ inputs.version }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ($env:EVENT_NAME -eq 'push') { $raw = $env:GITHUB_REF_NAME } else { $raw = $env:VERSION_INPUT }
-          $raw = ([string]$raw).Trim()
-          if ($raw -notmatch '^v?\d+(\.\d+){0,3}(-[0-9A-Za-z][0-9A-Za-z.-]*)?(\+[0-9A-Za-z][0-9A-Za-z.-]*)?$') {
-            throw "Version '$raw' must look like 1.0, v6.0.1 or 1.0.1-beta.1"
-          }
-          $tag = if ($raw -match '^v') { $raw } else { "v$raw" }
-          $numeric = (($raw -replace '^v', '') -split '[-+]')[0]
-          $parts = @($numeric -split '\.' | ForEach-Object { [long]$_ })
-          foreach ($part in $parts) {
-            if ($part -gt 65535) { throw "Version part $part in '$raw' is too large (max 65535)." }
-          }
-          $releaseVersion = ($parts -join '.')
-          while ($parts.Count -lt 4) { $parts += 0 }
-          $assemblyVersion = ($parts -join '.')
-          Add-Content -Path $env:GITHUB_ENV -Value "RELEASE_TAG=$tag" -Encoding Ascii
-          Add-Content -Path $env:GITHUB_ENV -Value "RELEASE_VERSION=$releaseVersion" -Encoding Ascii
-          Add-Content -Path $env:GITHUB_ENV -Value "RELEASE_ASSEMBLY=$assemblyVersion" -Encoding Ascii
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding Ascii -Value @(
-            "## Z LAG Dock $tag",
-            "",
-            "| | |",
-            "|---|---|",
-            "| Release tag | ``$tag`` |",
-            "| Software version (stamped into the EXEs) | ``$assemblyVersion`` |"
-          )
-          Write-Host "::notice title=Version::Release $tag, software version $assemblyVersion"
-      - name: Build and package
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          try { ./build-setup.ps1 -Version $env:RELEASE_VERSION } catch {
-            $message = $_.Exception.Message -replace '\r?\n', '%0A'
-            Write-Host "::error title=build::$message"
-            exit 1
-          }
-          # The build gate: the textbox version must be the real version in both EXEs.
-          foreach ($exe in 'ZLagDock.exe', 'ZLagDockSetup.exe', 'ZLagDockHost.dll', 'ZLagDockLoader.exe') {
-            $stamped = [string](Get-Item $exe).VersionInfo.FileVersion
-            if ($stamped -ne $env:RELEASE_ASSEMBLY) {
-              throw "$exe reports version '$stamped' but this release is $($env:RELEASE_ASSEMBLY) - refusing to publish a mismatched build."
-            }
-            Write-Host "$exe version OK: $stamped"
-          }
-          Compress-Archive -Path ZLagDock.exe, ZLagDockHost.dll, ZLagDockLoader.exe, assets, install.ps1, build.ps1, dock_policy.ps1, src, setup, build-setup.ps1, LICENSE -DestinationPath ZLagDock.zip
-          $hash = (Get-FileHash ZLagDock.zip -Algorithm SHA256).Hash.ToLower()
-          Set-Content ZLagDock.zip.sha256 "$hash  ZLagDock.zip"
-          $setupHash = (Get-FileHash ZLagDockSetup.exe -Algorithm SHA256).Hash.ToLower()
-          Set-Content ZLagDockSetup.exe.sha256 "$setupHash  ZLagDockSetup.exe"
-      - uses: actions/upload-artifact@v4
         with:
-          name: ZLagDock
-          path: |
-            ZLagDock.zip*
-            ZLagDockSetup.exe*
+          fetch-depth: 0
+
+      - name: Resolve version (tag push, or the version textbox)
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_EVENT_NAME -eq 'push') { $raw = $env:GITHUB_REF_NAME } else { $raw = '${{ inputs.version }}' }
+          $raw = ([string]$raw).Trim()
+          if ($raw -notmatch '^v?\d+(\.\d+){0,2}$') { throw "Version '$raw' must look like v6.6.0" }
+          $num = $raw.TrimStart('v')
+          $tag = "v$num"
+          "RELEASE_VERSION=$num" | Add-Content $env:GITHUB_ENV
+          "RELEASE_TAG=$tag" | Add-Content $env:GITHUB_ENV
+          "ZLAGDOCK_BUILD_VERSION=$num" | Add-Content $env:GITHUB_ENV
+          Write-Host "::notice title=Version::Release $tag"
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test -p zlagdock-core -p zlagdock-dock
+
+      - name: Build ZLagDock.exe
+        run: cargo build --release -p zlagdock-dock
+
+      - name: Build ZLagDockShim.dll
+        run: cargo build --release -p zlagdock-shim
+
+      # The build gate: the released version must be the real version in the EXE.
+      - name: Version gate
+        shell: pwsh
+        run: |
+          $v = [string](Get-Item target/release/ZLagDock.exe).VersionInfo.FileVersion
+          Write-Host "ZLagDock.exe FileVersion=$v"
+          if (-not $v.StartsWith($env:RELEASE_VERSION)) { throw "ZLagDock.exe reports $v, expected $($env:RELEASE_VERSION).x - refusing to publish a mismatched build" }
+
+      - name: Build installer and zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $m = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $m)) { choco install nsis -y --no-progress; $m = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
+          New-Item -ItemType Directory -Force target/release/bundle/nsis | Out-Null
+          & $m -V3 "-DVERSION=$env:RELEASE_VERSION" installer/installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed with $LASTEXITCODE" }
+          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw 'installer was not produced' }
+          Copy-Item $setup.FullName ZLagDockSetup.exe
+          Copy-Item target/release/ZLagDock.exe .
+          Copy-Item target/release/zlagdock_shim.dll ZLagDockShim.dll
+          Compress-Archive -Path ZLagDock.exe, ZLagDockShim.dll, LICENSE, NOTICE.md -DestinationPath ZLagDock.zip
+          foreach ($f in 'ZLagDock.zip', 'ZLagDockSetup.exe') {
+            $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
+            Set-Content "$f.sha256" "$h  $f"
+          }
+          Get-ChildItem ZLagDockSetup.exe, ZLagDockSetup.exe.sha256, ZLagDock.zip, ZLagDock.zip.sha256, $setup.FullName | Select-Object Name, Length
+
       - name: Publish release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # RELEASE_TAG was exported by the Resolve version step via GITHUB_ENV.
+          SETUP=$(ls target/release/bundle/nsis/*-setup.exe | head -1)
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" ZLagDock.zip ZLagDock.zip.sha256 ZLagDockSetup.exe ZLagDockSetup.exe.sha256 --clobber
+            gh release upload "$RELEASE_TAG" ZLagDockSetup.exe ZLagDockSetup.exe.sha256 ZLagDock.zip ZLagDock.zip.sha256 "$SETUP" --clobber
             gh release edit "$RELEASE_TAG" --title "Z LAG Dock $RELEASE_TAG"
           else
-            gh release create "$RELEASE_TAG" ZLagDock.zip ZLagDock.zip.sha256 ZLagDockSetup.exe ZLagDockSetup.exe.sha256 --target "$GITHUB_SHA" --title "Z LAG Dock $RELEASE_TAG" --generate-notes
+            gh release create "$RELEASE_TAG" ZLagDockSetup.exe ZLagDockSetup.exe.sha256 ZLagDock.zip ZLagDock.zip.sha256 "$SETUP" --target "$GITHUB_SHA" --title "Z LAG Dock $RELEASE_TAG" --generate-notes
           fi

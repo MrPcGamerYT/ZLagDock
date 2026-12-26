@@ -1,0 +1,10 @@
+// The notifications bell (widgets/notifications.rs). On the bar it is the tray's drawing
+// (sysicon.slint), and it has no panel (its hover is its tooltip): this popover is never opened
+// (the widget's `pop` is None); it's here because every type has one (widgets/mod.slint).
+import { WData } from "card.slint";
+
+export component NotificationsPop inherits Rectangle {
+    in property <WData> d;
+    in property <color> accent;
+    callback action(string, float);
+}

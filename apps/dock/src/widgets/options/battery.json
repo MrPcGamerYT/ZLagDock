@@ -1,0 +1,22 @@
+{
+  "text": { "type": "enum", "default": "none", "values": ["none", "inside", "beside", "time"] },
+  "colors": { "type": "enum", "default": "auto", "values": ["auto", "level", "mono"] },
+  "warn": { "type": "number", "default": 50, "min": 10, "max": 60, "int": true, "step": 5, "unit": "%" },
+  "crit": { "type": "number", "default": 20, "min": 5, "max": 40, "int": true, "step": 5, "unit": "%" },
+  "hover": {
+    "type": "object",
+    "fields": {
+      "status": { "type": "bool", "default": true },
+      "bar": { "type": "bool", "default": true },
+      "time": { "type": "bool", "default": true },
+      "power": { "type": "bool", "default": true },
+      "saver": { "type": "bool", "default": false },
+      "uptime": { "type": "bool", "default": true },
+      "mode": { "type": "bool", "default": true },
+      "top": { "type": "bool", "default": false },
+      "topMax": { "type": "number", "default": 5, "min": 1, "max": 12, "int": true, "step": 1 },
+      "topRows": { "type": "number", "default": 5, "min": 2, "max": 8, "int": true, "step": 1 },
+      "link": { "type": "bool", "default": true }
+    }
+  }
+}

@@ -1,0 +1,136 @@
+{
+  "schema": 1,
+  "style": "glass",
+  "iconSize": 28,
+  "position": "bottom",
+  "floating": true,
+  "fullWidth": false,
+  "spread": false,
+  "align": "center",
+  "lang": "auto",
+  "bubbleOrder": [],
+  "widgets": [
+    {
+      "id": "command-dev",
+      "type": "command",
+      "place": "bubble",
+      "opts": {}
+    },
+    {
+      "id": "privacy-dev",
+      "type": "privacy",
+      "place": "bubble",
+      "opts": { "always": true }
+    },
+    {
+      "id": "awake-dev",
+      "type": "awake",
+      "place": "bubble",
+      "opts": {}
+    },
+    {
+      "id": "clipboard-dev",
+      "type": "clipboard",
+      "place": "bubble",
+      "opts": {}
+    },
+    {
+      "id": "ai-dev",
+      "type": "ai",
+      "place": "bubble",
+      "opts": {}
+    },
+    {
+      "id": "clock-dev",
+      "type": "clock",
+      "place": "bubble",
+      "opts": {}
+    },
+    {
+      "id": "media-dev",
+      "type": "media",
+      "place": "bubble",
+      "opts": {}
+    },
+    {
+      "id": "weather-dev",
+      "type": "weather",
+      "place": "bubble",
+      "opts": {
+        "place": {
+          "name": "Madrid",
+          "admin": "Comunidad de Madrid",
+          "country": "ES",
+          "lat": 40.4168,
+          "lon": -3.7038
+        }
+      }
+    },
+    {
+      "id": "system-dev",
+      "type": "system",
+      "place": "bubble",
+      "opts": {}
+    },
+    {
+      "id": "sound-dev",
+      "type": "sound",
+      "place": "bubble",
+      "opts": {}
+    },
+    {
+      "id": "display-dev",
+      "type": "display",
+      "place": "bubble",
+      "opts": {}
+    },
+    {
+      "id": "agenda-dev",
+      "type": "agenda",
+      "place": "bubble",
+      "opts": {}
+    },
+    {
+      "id": "battery-dev",
+      "type": "battery",
+      "place": "bubble",
+      "opts": {}
+    },
+    {
+      "id": "network-dev",
+      "type": "network",
+      "place": "bubble",
+      "opts": {}
+    },
+    {
+      "id": "bluetooth-dev",
+      "type": "bluetooth",
+      "place": "bubble",
+      "opts": {}
+    },
+    {
+      "id": "notifications-dev",
+      "type": "notifications",
+      "place": "bubble",
+      "opts": {}
+    },
+    {
+      "id": "peripherals-dev",
+      "type": "peripherals",
+      "place": "bubble",
+      "opts": {}
+    },
+    {
+      "id": "keyboard-dev",
+      "type": "keyboard",
+      "place": "bubble",
+      "opts": {}
+    },
+    {
+      "id": "desktop-dev",
+      "type": "desktop",
+      "place": "bubble",
+      "opts": {}
+    }
+  ]
+}

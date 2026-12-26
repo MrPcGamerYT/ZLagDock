@@ -1,0 +1,61 @@
+// How long a gauge takes to go this far.
+export global Glide {
+    pure public function long(way: length) -> duration {
+        way < 2px ? 0ms : min(700ms, way / 1px * 70ms)
+    }
+}
+
+// The progress ring of every widget. It tweens to its value (0-100). How big one is on the bar, Rust
+// says for all of them (widgets/mod.rs `ring_px`); how thick, `stroke` here.
+export component Ring inherits Rectangle {
+    in property <length> size;
+    in property <length> stroke: max(2.5px, root.size * 0.12);
+    in property <float> value;
+    in property <color> tint;
+    in property <color> track;
+    property <float> v: max(0, min(100, root.value));
+    // As long as its end has far to go: less than 2 px isn't seen to glide, and the bar would be drawn 22
+    // times for it (a CPU's 3 % to 4 % does it every two seconds, all day). It goes there at once.
+    property <duration> glide;
+    property <float> p;
+    animate p { duration: root.glide; easing: cubic-bezier(0.215, 0.61, 0.355, 1); }
+    init => { root.p = root.v; }
+    changed v => {
+        root.glide = Glide.long(abs(root.v - root.p) * root.size * 0.0314);
+        root.p = root.v;
+    }
+    property <color> tc: root.tint;
+    animate tc { duration: 400ms; }
+    property <angle> a: (root.p / 100 * 359.9) * 1deg;
+    property <float> r: (root.size - root.stroke) / 2px;
+    property <float> c: root.size / 2px;
+    width: root.size;
+    height: root.size;
+    Rectangle {
+        border-radius: root.size / 2;
+        border-width: root.stroke;
+        border-color: root.track;
+    }
+    if root.p > 0.2: Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: root.size / 1px;
+        viewbox-height: root.size / 1px;
+        stroke: root.tc;
+        stroke-width: root.stroke;
+        stroke-line-cap: root.p > 0.5 ? round : butt;
+        fill: transparent;
+        MoveTo {
+            x: root.c;
+            y: root.c - root.r;
+        }
+        ArcTo {
+            radius-x: root.r;
+            radius-y: root.r;
+            x: root.c + root.r * sin(root.a);
+            y: root.c - root.r * cos(root.a);
+            large-arc: root.p > 50;
+            sweep: true;
+        }
+    }
+}

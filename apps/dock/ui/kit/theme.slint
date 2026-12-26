@@ -1,0 +1,61 @@
+// Z LAG Dock's UI kit: the look of Settings (its colours, type, motion and controls), drawn natively by
+// the dock. Settings (ui/settings) and the quick widget editor (ui/quick) are built from it, so a
+// control changed here changes in both.
+//
+// Rust sets the inputs on each window that uses the kit (popups/quick/kit.rs `apply`): the accent
+// and the text on it (`on_accent` there), the language and Windows' "Animation effects".
+
+export global Kit {
+    // The accent (settings `accent`) and the text drawn on it: dark on a light accent, white on a
+    // dark one (popups/quick/kit.rs `on_accent`).
+    in property <color> accent: #7c6cff;
+    in property <color> on-accent: #ffffff;
+    // Spanish texts (settings `lang`), else English, or the language `lang` when there's one
+    // besides English and Spanish: `tr` gives an English text in it (src/lang.rs).
+    in property <bool> es: true;
+    in property <string> lang;
+    pure callback tr(string, string) -> string;
+    pure callback tr-list(string, [string]) -> [string];
+    // Windows' own icon font: this one or, on Windows 10, "Segoe MDL2 Assets" (KitGlyph).
+    in property <string> icon-font: "Segoe Fluent Icons";
+    // Windows' "Animation effects" off (SPI_GETCLIENTAREAANIMATION): nothing animates.
+    in property <bool> still: false;
+
+    // The palette.
+    out property <color> bg: #121319;
+    out property <color> surface: #ffffff0b; // rgb(255 255 255 / 0.045)
+    out property <color> line: #ffffff13; // 0.075
+    out property <color> text: #f2f3f6;
+    out property <color> text2: #f2f3f69e; // 0.62
+    out property <color> text3: #f2f3f685; // 0.52: 4.5:1 on `bg`, the least that reads well
+    out property <color> warn: #f0b44c;
+    // Controls: a field's fill at rest and under the pointer, its border; the sunken tracks
+    // (segmented, text fields); the floating lists' and popovers' background.
+    out property <color> fill: #ffffff0f; // 0.06
+    out property <color> fill-hover: #ffffff1a; // 0.1
+    out property <color> stroke: #ffffff1a; // 0.1
+    out property <color> sunken: #00000040; // rgb(0 0 0 / 0.25)
+    out property <color> popup: #1b1d29fa; // rgb(27 29 41 / 0.98)
+    // The wallpaper under every preview and thumbnail: grey, so what's on it (the user's style,
+    // their colours, a widget) is the only thing with colour.
+    out property <brush> wall: @linear-gradient(160deg, #4b4668 0%, #232635 100%);
+
+    // Type: body 13 px, controls 12.5 px, hints 12 px, group titles 12 px semibold.
+    out property <length> body: 13px;
+    out property <length> control: 12.5px;
+    out property <length> small: 12px;
+
+    // The text in the current language: English, Spanish.
+    public pure function t(en: string, sp: string) -> string {
+        es ? sp : lang == "" ? en : tr(lang, en)
+    }
+    // The same for a list: English items, Spanish items.
+    public pure function tl(en: [string], sp: [string]) -> [string] {
+        es ? sp : lang == "" ? en : tr-list(lang, en)
+    }
+
+    // A duration, or none while animations are off.
+    public pure function ms(d: duration) -> duration {
+        still ? 0ms : d
+    }
+}

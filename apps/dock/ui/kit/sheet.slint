@@ -1,0 +1,84 @@
+// Settings' sheets (What's new, the welcome): a dialog over the whole window, which the window
+// shows by name (`KitSheets.open`); Escape, a click on the veil and its own buttons close it.
+import { Kit } from "theme.slint";
+
+// Which sheet is over the window ("": none), by its name.
+export global KitSheets {
+    in-out property <string> open;
+}
+
+// The dialog: a dark veil behind it (a click on it closes), the card rising 10 px and fading in
+// (no scale: the software renderer draws no transforms); `widest` wide (40 px less than a narrower window), as tall as what it holds up to
+// the window's height less 48 px. Put the content inside, top to bottom (a header, a Flickable that
+// takes what's left with `vertical-stretch: 1`, a footer).
+export component KitSheet inherits Rectangle {
+    in property <length> widest: 560px;
+    // As tall as the window less 80 px whatever it holds (the welcome's steps).
+    in property <bool> full;
+    callback close();
+    property <float> k;
+    init => {
+        self.k = 1;
+    }
+    animate k { duration: Kit.ms(240ms); easing: cubic-bezier(0.33, 1, 0.68, 1); }
+    // The keyboard comes to it and Tab goes round inside, never to the page under it.
+    top := FocusScope {
+        width: 1px;
+        height: 1px;
+        init => {
+            self.focus();
+        }
+        key-pressed(e) => {
+            if e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift) {
+                return accept;
+            }
+            reject
+        }
+    }
+    TouchArea {
+        clicked => {
+            root.close();
+        }
+        Rectangle {
+            background: #0000008c;
+            opacity: root.k;
+        }
+    }
+    Rectangle {
+        property <length> w: min(root.widest, root.width - 40px);
+        property <length> h: root.full ? root.height - 80px : min(box.preferred-height + 2px, root.height - 48px);
+        x: (root.width - self.w) / 2;
+        y: (root.height - self.h) / 2 + (1 - root.k) * 10px;
+        width: self.w;
+        height: self.h;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Kit.line;
+        background: Kit.bg;
+        drop-shadow-blur: 64px;
+        drop-shadow-offset-y: 24px;
+        drop-shadow-color: #0000008c;
+        opacity: root.k;
+        // Clicks on the card stay on it (not the veil's).
+        TouchArea { }
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            border-radius: 11px;
+            clip: true;
+            box := VerticalLayout {
+                @children
+            }
+        }
+    }
+    FocusScope {
+        width: 1px;
+        height: 1px;
+        focus-on-click: false;
+        focus-gained => {
+            top.focus();
+        }
+    }
+}

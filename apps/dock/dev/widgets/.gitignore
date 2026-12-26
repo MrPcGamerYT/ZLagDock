@@ -1,0 +1,4 @@
+# The dock writes state.json and temp files here (--config-dir): keep only the fixture.
+*
+!.gitignore
+!settings.json

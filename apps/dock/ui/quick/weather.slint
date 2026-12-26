@@ -1,0 +1,399 @@
+// The weather's pages of the quick widget editor (popups/quick/weather.rs fills `WeatherData`):
+// its Widget and Panel tabs (sheet.slint).
+//
+// Enums are indexes into options.json's `values` (Rust maps them through the schema). Every change
+// goes to Rust through `Quick` (editor.slint); the city search is the weather's own
+// (`Quick.act("search" | "place")`).
+import { Kit, KitGroup, KitRow, KitGlyph, KitMore, KitNote, KitNoteAt, KitSwitch, KitSegmented, KitSlider, KitTextField } from "../kit/kit.slint";
+import { Quick } from "shared.slint";
+
+// A place the city search found: its name, then its region and country.
+export struct WeatherPlace {
+    name: string,
+    region: string,
+}
+
+export struct WeatherData {
+    // The place picked ("Madrid, Comunidad de Madrid, España"; "" none); a search's results are
+    // listed (`places` may be empty: "No results").
+    place: string,
+    found: bool,
+    // The card (the Widget tab).
+    units: int,
+    decimals: int,
+    icon: bool,
+    icon-style: int,
+    temp: bool,
+    feels: bool,
+    text: bool,
+    hi-lo: bool,
+    city: bool,
+    // The panel (the Panel tab, `opts.hover`).
+    pop-city: bool,
+    pop-units: int,
+    pop-icon-style: int,
+    updated: bool,
+    pop-decimals: int,
+    current: bool,
+    pop-icon: bool,
+    cond: bool,
+    pop-feels: bool,
+    pop-hi-lo: bool,
+    hourly: bool,
+    hours: float,
+    hour-icons: bool,
+}
+
+// One of the search's results: the name in bold, then where.
+component WeatherResult inherits Rectangle {
+    in property <string> name;
+    in property <string> region;
+    callback picked();
+    height: max(30px, line.preferred-height + 14px);
+    border-radius: 7px;
+    background: ta.has-hover ? #ffffff12 : transparent;
+    animate background { duration: Kit.ms(120ms); easing: ease-out; }
+    ta := TouchArea {
+        clicked => {
+            root.picked();
+        }
+    }
+    line := HorizontalLayout {
+        x: 8px;
+        width: parent.width - 16px;
+        spacing: 4px;
+        Text {
+            vertical-alignment: center;
+            text: root.name;
+            font-size: Kit.control;
+            font-weight: 700;
+            color: Kit.text;
+        }
+        Text {
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            text: root.region;
+            font-size: Kit.control;
+            color: Kit.text.with-alpha(0.55);
+            overflow: elide;
+        }
+    }
+}
+
+// The Widget tab: where it is, what the card shows, its units.
+export component WeatherWidget inherits VerticalLayout {
+    in property <WeatherData> d;
+    in property <[WeatherPlace]> places;
+    spacing: 4px;
+
+    KitGroup {
+        title: Kit.t("Location", "Ubicación");
+        KitRow {
+            icon: KitGlyph.pin;
+            label: Kit.t("City", "Ciudad");
+            hint: root.d.place;
+            search := KitTextField {
+                placeholder: Kit.t("Search a city…", "Busca una ciudad…");
+                clearable: true;
+                edited(t) => {
+                    Quick.act("search", 0, 0, t);
+                }
+            }
+        }
+        if root.d.found: VerticalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 4px;
+            padding-bottom: 8px;
+            for p[i] in root.places: WeatherResult {
+                name: p.name;
+                region: p.region;
+                picked => {
+                    search.set-text("");
+                    Quick.act("place", i, 0, "");
+                }
+            }
+            if root.places.length == 0: HorizontalLayout {
+                padding-left: 8px;
+                padding-top: 7px;
+                padding-bottom: 7px;
+                Text {
+                    text: Kit.t("No results", "Sin resultados");
+                    font-size: Kit.control;
+                    color: Kit.text.with-alpha(0.55);
+                }
+            }
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("Content", "Contenido");
+        KitRow {
+            icon: KitGlyph.app;
+            label: Kit.t("Icon", "Icono");
+            KitSwitch {
+                checked: root.d.icon;
+                toggled(on) => {
+                    Quick.flag("icon", on);
+                }
+            }
+        }
+        if root.d.icon: KitRow {
+            icon: KitGlyph.brush;
+            label: Kit.t("Icon style", "Estilo del icono");
+            KitSegmented {
+                options: [Kit.t("Color", "Color"), Kit.t("Mono", "Mono")];
+                current: root.d.icon-style;
+                picked(i) => {
+                    Quick.choice("iconStyle", i);
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.thermometer;
+            label: Kit.t("Temperature", "Temperatura");
+            KitSwitch {
+                checked: root.d.temp;
+                toggled(on) => {
+                    Quick.flag("temp", on);
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.thermometer;
+            label: Kit.t("Feels like", "Sensación térmica");
+            KitSwitch {
+                checked: root.d.feels;
+                toggled(on) => {
+                    Quick.flag("feels", on);
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.text;
+            label: Kit.t("Condition text", "Texto del estado");
+            KitSwitch {
+                checked: root.d.text;
+                toggled(on) => {
+                    Quick.flag("text", on);
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.up-down;
+            label: Kit.t("High / low", "Máx / mín");
+            KitSwitch {
+                checked: root.d.hi-lo;
+                toggled(on) => {
+                    Quick.flag("hiLo", on);
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.pin;
+            label: Kit.t("City name", "Nombre de la ciudad");
+            KitSwitch {
+                checked: root.d.city;
+                toggled(on) => {
+                    Quick.flag("city", on);
+                }
+            }
+        }
+    }
+
+    KitGroup {
+        KitRow {
+            icon: KitGlyph.ruler;
+            label: Kit.t("Units", "Unidades");
+            KitSegmented {
+                options: ["°C", "°F"];
+                current: root.d.units;
+                picked(i) => {
+                    Quick.choice("units", i);
+                }
+            }
+        }
+        KitMore {
+            KitRow {
+                icon: KitGlyph.number;
+                label: Kit.t("Decimals", "Decimales");
+                KitSegmented {
+                    options: ["0", "1"];
+                    current: root.d.decimals;
+                    picked(i) => {
+                        Quick.number("decimals", i, true);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The Panel tab: what applies to all of the panel, then its blocks top to bottom. A block's
+// own options show only while it's on.
+export component WeatherPanel inherits VerticalLayout {
+    in property <WeatherData> d;
+    spacing: 4px;
+
+    KitGroup {
+        title: Kit.t("General", "General");
+        KitRow {
+            icon: KitGlyph.pin;
+            label: Kit.t("City name", "Nombre de la ciudad");
+            KitSwitch {
+                checked: root.d.pop-city;
+                toggled(on) => {
+                    Quick.flag("hover.city", on);
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.ruler;
+            label: Kit.t("Units", "Unidades");
+            KitSegmented {
+                options: ["°C", "°F"];
+                current: root.d.pop-units;
+                picked(i) => {
+                    Quick.choice("hover.units", i);
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.brush;
+            label: Kit.t("Icon style", "Estilo del icono");
+            KitSegmented {
+                options: [Kit.t("Color", "Color"), Kit.t("Mono", "Mono")];
+                current: root.d.pop-icon-style;
+                picked(i) => {
+                    Quick.choice("hover.iconStyle", i);
+                }
+            }
+        }
+        KitRow {
+            icon: KitGlyph.history;
+            label: Kit.t("Last updated", "Última actualización");
+            KitSwitch {
+                checked: root.d.updated;
+                toggled(on) => {
+                    Quick.flag("hover.updated", on);
+                }
+            }
+        }
+        KitMore {
+            KitRow {
+                icon: KitGlyph.number;
+                label: Kit.t("Decimals", "Decimales");
+                KitSegmented {
+                    options: ["0", "1"];
+                    current: root.d.pop-decimals;
+                    picked(i) => {
+                        Quick.number("hover.decimals", i, true);
+                    }
+                }
+            }
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("Now", "Ahora");
+        KitRow {
+            icon: KitGlyph.sun;
+            label: Kit.t("Current conditions", "Condiciones actuales");
+            hint: Kit.t("The big icon, temperature and the lines next to it", "El icono grande, la temperatura y las líneas a su lado");
+            KitSwitch {
+                checked: root.d.current;
+                toggled(on) => {
+                    Quick.flag("hover.current", on);
+                }
+            }
+        }
+        if root.d.current: KitRow {
+            icon: KitGlyph.app;
+            label: Kit.t("Icon", "Icono");
+            KitSwitch {
+                checked: root.d.pop-icon;
+                toggled(on) => {
+                    Quick.flag("hover.icon", on);
+                }
+            }
+        }
+        if root.d.current: KitRow {
+            icon: KitGlyph.cloud;
+            label: Kit.t("Condition", "Estado");
+            KitSwitch {
+                checked: root.d.cond;
+                toggled(on) => {
+                    Quick.flag("hover.cond", on);
+                }
+            }
+        }
+        if root.d.current: KitRow {
+            icon: KitGlyph.thermometer;
+            label: Kit.t("Feels like", "Sensación térmica");
+            KitSwitch {
+                checked: root.d.pop-feels;
+                toggled(on) => {
+                    Quick.flag("hover.feels", on);
+                }
+            }
+        }
+        if root.d.current: KitRow {
+            icon: KitGlyph.up-down;
+            label: Kit.t("High / low", "Máx / mín");
+            KitSwitch {
+                checked: root.d.pop-hi-lo;
+                toggled(on) => {
+                    Quick.flag("hover.hiLo", on);
+                }
+            }
+        }
+    }
+
+    KitGroup {
+        title: Kit.t("Next hours", "Próximas horas");
+        KitRow {
+            icon: KitGlyph.clock;
+            label: Kit.t("Hourly forecast", "Pronóstico por horas");
+            KitSwitch {
+                checked: root.d.hourly;
+                toggled(on) => {
+                    Quick.flag("hover.hourly", on);
+                }
+            }
+        }
+        if root.d.hourly: KitRow {
+            icon: KitGlyph.timer;
+            label: Kit.t("Hours", "Horas");
+            KitSlider {
+                value: root.d.hours;
+                minimum: 1;
+                maximum: 12;
+                step: 1;
+                moved(v) => {
+                    Quick.number("hover.hours", v, false);
+                }
+                released(v) => {
+                    Quick.number("hover.hours", v, true);
+                }
+            }
+        }
+        if root.d.hourly: KitRow {
+            icon: KitGlyph.app;
+            label: Kit.t("Icons", "Iconos");
+            KitSwitch {
+                checked: root.d.hour-icons;
+                toggled(on) => {
+                    Quick.flag("hover.hourIcons", on);
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        padding-top: 10px;
+        KitNote {
+            at: KitNoteAt.free;
+            text: Kit.t("Humidity, wind, rain chance, sunrise / sunset and a daily forecast need more data from the weather service and are not available yet.", "La humedad, el viento, la probabilidad de lluvia, el amanecer / atardecer y el pronóstico diario necesitan más datos del servicio y aún no están disponibles.");
+        }
+    }
+}

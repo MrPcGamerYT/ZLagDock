@@ -1,0 +1,14 @@
+{
+  "text": { "type": "enum", "default": "none", "values": ["none", "name"] },
+  "hover": {
+    "type": "object",
+    "fields": {
+      "status": { "type": "bool", "default": true },
+      "ip": { "type": "bool", "default": true },
+      "speed": { "type": "bool", "default": true },
+      "wifi": { "type": "bool", "default": true },
+      "networks": { "type": "bool", "default": true },
+      "link": { "type": "bool", "default": true }
+    }
+  }
+}
