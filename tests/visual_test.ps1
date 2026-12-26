@@ -499,6 +499,7 @@ $exp = Get-Process explorer | Select-Object -First 1
 $noExe = @(Get-Process ZLagDock -ErrorAction SilentlyContinue).Count -eq 0
 Record 'hosted-no-exe-process' $noExe ("ZLagDock processes: {0}" -f @(Get-Process ZLagDock -ErrorAction SilentlyContinue).Count)
 $hbar = if ($exp) { Get-Bar $exp.Id } else { $null }
+if ($hbar -and $hbar.H -gt 220) { $hbar = $null } # a wide explorer window is not the bar
 Record 'hosted-dock-in-explorer' ([bool]$hbar) ("explorer pid={0}; dock bar={1}" -f $exp.Id, $(if ($hbar) { "$($hbar.L),$($hbar.T)-$($hbar.R),$($hbar.B)" } else { 'none' }))
 $mod = $false; $modName = ''
 $tl = ''
