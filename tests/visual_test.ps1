@@ -172,12 +172,14 @@ public static class ZT {
         var list = new System.Collections.Generic.List<string>();
         IntPtr fg = GetForegroundWindow();
         EnumWindows(delegate(IntPtr w, IntPtr l) {
-            if (!IsWindowVisible(w)) return true;
-            R r; if (!GetWindowRect(w, out r)) return true;
-            var cls = new System.Text.StringBuilder(128); GetClassName(w, cls, 128);
-            var ttl = new System.Text.StringBuilder(128); GetWindowText(w, ttl, 128);
-            string s = (w == fg ? "*" : "") + w.ToInt64() + " " + cls + " '" + ttl + "' " + (r.Ri - r.L) + "x" + (r.B - r.T) + "@" + r.L + "," + r.T + (IsZoomed(w) ? " Z" : "") + ((GetWindowLong(w, -20) & 8) != 0 ? " T" : "");
-            list.Add(s);
+            try {
+                if (!IsWindowVisible(w)) return true;
+                R r; if (!GetWindowRect(w, out r)) return true;
+                var cls = new System.Text.StringBuilder(128); GetClassName(w, cls, 128);
+                var ttl = new System.Text.StringBuilder(128); GetWindowText(w, ttl, 128);
+                string s = (w == fg ? "*" : "") + w.ToInt64() + " " + cls + " '" + ttl + "' " + (r.Ri - r.L) + "x" + (r.B - r.T) + "@" + r.L + "," + r.T + (IsZoomed(w) ? " Z" : "") + ((GetWindowLong(w, -20) & 8) != 0 ? " T" : "");
+                list.Add(s);
+            } catch { }
             return list.Count < 40;
         }, IntPtr.Zero);
         return list.ToArray();
@@ -274,18 +276,25 @@ for ($i = 0; $i -lt 90 -and -not $bar; $i++) {
 }
 Start-Sleep -Seconds 2
 if (-not $bar) {
-    $dock.Refresh()
-    $wins = ([ZT]::AllOf($dock.Id) -join '; ')
+    $wins = try { ([ZT]::AllOf($dock.Id) -join '; ') } catch { 'AllOf threw: ' + $_.Exception.Message }
+    $proc = try {
+        $dock.Refresh()
+        "session={0}/{1} exited={2} responding={3} mainHwnd={4} title=[{5}] threads={6} exit={7}" -f $dock.SessionId, (Get-Process -Id $PID).SessionId, $dock.HasExited, $dock.Responding, $dock.MainWindowHandle, $dock.MainWindowTitle, $dock.Threads.Count, $(try { $dock.ExitCode } catch { 'running' })
+    } catch { 'proc diag threw: ' + $_.Exception.Message }
+    Record 'diag-proc' $false $proc
     $exit = try { $dock.ExitCode } catch { 'running' }
     $clog = Join-Path $settingsDir 'crash.log'
     $crash = if (Test-Path $clog) { ((Get-Content $clog -Tail 3) -join ' | ') -replace '\s+', ' ' } else { 'no crash.log' }
     Record 'dock-bar-found' $false ("pid={0} exit={1} windows=[{2}] crash={3}" -f $dock.Id, $exit, $wins, $crash)
+    $dirlist = ((Get-ChildItem $settingsDir -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ',')
+    Record 'diag-dir' $false ("settings dir: " + $dirlist)
     $sfile = Join-Path $settingsDir 'settings.json'
     if (Test-Path $sfile) {
         $raw = (Get-Content $sfile -Raw) -replace '\s+', ' '
         Record 'diag-settings' $false $raw.Substring(0, [Math]::Min(300, $raw.Length))
     } else { Record 'diag-settings' $false 'no settings.json' }
-    Record 'diag-top' $false (([ZT]::TopDump()) -join ' ; ')
+    $top = try { ([ZT]::TopDump()) -join ' ; ' } catch { 'TopDump threw: ' + $_.Exception.Message }
+    Record 'diag-top' $false $top
     [ZT]::Move(512, 760); Start-Sleep -Seconds 2
     Record 'diag-hover-bottom' ([bool](Get-Bar $dock.Id)) 'cursor in bottom strip for 2s'
     [ZT]::Move(60, 60); Start-Sleep -Seconds 2
