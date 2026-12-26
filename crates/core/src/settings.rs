@@ -1573,7 +1573,8 @@ mod tests {
     #[test]
     fn before_start_survives_settings_round_trip() {
         let s = parse(Some(r#"{"schema":2,"widgets":[{"id":"a","type":"clock","place":"beforeStart"},{"id":"b","type":"media","place":"dock"}]}"#));
-        assert_eq!(s.widgets.iter().map(|w| w.place).collect::<Vec<_>>(), [Place::BeforeStart, Place::Dock]);
+        assert_eq!(s.widgets.iter().take(2).map(|w| w.place).collect::<Vec<_>>(), [Place::BeforeStart, Place::Dock]);
+        assert_eq!(s.widgets.len(), 6); // theirs, plus the status icons taken out (schema 8)
         let saved = serde_json::to_value(&s).unwrap();
         assert_eq!(saved["widgets"][0]["place"], "beforeStart");
         assert_eq!(parse(Some(&saved.to_string())), s);

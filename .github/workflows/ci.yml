@@ -29,7 +29,7 @@ jobs:
           $lines = $out -split "`n"
           $shown = 0
           for ($i = 0; $i -lt $lines.Count -and $shown -lt 40; $i++) {
-            if ($lines[$i] -match '^error(\[|:)' -or $lines[$i] -match 'test result FAILED' -or $lines[$i] -match '^    \S+::\S+$') {
+            if ($lines[$i] -match '^error(\[|:)' -or $lines[$i] -match 'test result FAILED' -or $lines[$i] -match '^\s+\S+::\S+\s*$') {
               $ctx = ($lines[$i..([Math]::Min($i + 2, $lines.Count - 1))] -join ' | ')
               Write-Host "::error::$ctx"
               $shown++
