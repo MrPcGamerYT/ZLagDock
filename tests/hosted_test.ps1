@@ -278,6 +278,14 @@ try {
         $subs = ($et.Triggers | ForEach-Object { $_.Subscription }) -join ' '
         $eventTaskThere = ($null -ne $et) -and ($subs -match 'explorer')
     } catch { }
+    if (-not $eventTaskThere) {
+        # Some builds do not surface Subscription on the trigger
+        # object; the task's own XML is ground truth.
+        try {
+            $rawXml = (& schtasks /query /tn 'Z-LAG Dock (explorer-restart)' /xml 2>$null) -join "`n"
+            $eventTaskThere = ($rawXml -match 'explorer\.exe')
+        } catch { }
+    }
     $ssoVal = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}' -ErrorAction SilentlyContinue
     $ssoThere = ($null -ne $ssoVal) -and ($null -ne $ssoVal.AutoStart)
     $clsidInproc = [string](Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Classes\CLSID\{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}\InprocServer32' -Name '(Default)' -ErrorAction SilentlyContinue)

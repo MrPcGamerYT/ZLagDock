@@ -270,18 +270,19 @@ if ($toolArguments) {
   </Actions>
 </Task>
 "@
-                # Guarded registration, hard-capped: the XML goes
-                # through a job with a 25 s timeout so a wedged Task
-                # Scheduler service can never hang the install itself
-                # (this exact call is the prime suspect for install
-                # stalls seen in CI after the task was added).
-                $regJob = Start-Job -ScriptBlock {
-                    param($x)
-                    try { [void](Register-ScheduledTask -Xml $x -Force -ErrorAction Stop) } catch { }
-                } -ArgumentList $eventTaskXml
-                if (Wait-Job $regJob -Timeout 25) { [void](Receive-Job $regJob -ErrorAction SilentlyContinue) }
-                Stop-Job $regJob -ErrorAction SilentlyContinue
-                Remove-Job $regJob -Force -ErrorAction SilentlyContinue
+                # Hard-capped registration via schtasks /xml (a
+                # separate code path from the Register-ScheduledTask
+                # cmdlet, which stalled on CI runners after this task
+                # was added): wait at most 25 s, then kill the child --
+                # a wedged Task Scheduler service can never hang the
+                # install itself.
+                $tmpXml = Join-Path $env:TEMP 'zlag-event-task.xml'
+                try {
+                    [IO.File]::WriteAllText($tmpXml, $eventTaskXml, [Text.Encoding]::Unicode)
+                    $regProc = Start-Process schtasks -ArgumentList '/create', '/tn', '"Z-LAG Dock (explorer-restart)"', '/xml', ('"' + $tmpXml + '"'), '/f' -PassThru -NoNewWindow -ErrorAction Stop
+                    if (-not $regProc.WaitForExit(25000)) { try { $regProc.Kill() } catch { } }
+                } catch { }
+                Remove-Item -LiteralPath $tmpXml -Force -ErrorAction SilentlyContinue
             } catch { }
         }
 
