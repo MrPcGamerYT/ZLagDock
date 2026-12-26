@@ -70,7 +70,7 @@ pub static TEMPLATES: LazyLock<Vec<Template>> = LazyLock::new(|| {
         &json!({ "magnify": false, "iconSize": 24, "radius": 0, "startSeparator": false }),
     ]));
     // Z LAG Dock's: centred, floating (a pill) or attached.
-    let Z LAG Dock = |floating: bool| json!({ "position": "bottom", "align": "center", "floating": floating, "fullWidth": !floating });
+    let dock_layout = |floating: bool| json!({ "position": "bottom", "align": "center", "floating": floating, "fullWidth": !floating });
     // The clock as two lines: the time over the short numeric date.
     let stacked = |align: &str, scale: f64| {
         json!({ "show": "both", "dateStyle": "numeric", "weekday": false, "layout": "stack", "align": align, "weight": "normal", "scale": scale })
@@ -136,7 +136,7 @@ pub static TEMPLATES: LazyLock<Vec<Template>> = LazyLock::new(|| {
             json!({ "align": "center", "floating": false, "fullWidth": true }),
             merge(&[
                 &modern,
-                &Z LAG Dock(false),
+                &dock_layout(false),
                 &solo,
                 &json!({ "magnify": false, "iconSize": 20, "radius": 4, "startIcon": "orb", "startSeparator": true, "startMenu": "classic" }),
             ]),
@@ -148,7 +148,7 @@ pub static TEMPLATES: LazyLock<Vec<Template>> = LazyLock::new(|| {
             json!({ "align": "center", "floating": true, "fullWidth": false, "startSeparator": true, "expandWidgets": false }),
             merge(&[
                 &modern,
-                &Z LAG Dock(true),
+                &dock_layout(true),
                 &solo,
                 &json!({ "magnify": true, "iconSize": 28, "radius": 22, "startIcon": "grid", "startSeparator": true, "startMenu": "windows" }),
             ]),
@@ -160,7 +160,7 @@ pub static TEMPLATES: LazyLock<Vec<Template>> = LazyLock::new(|| {
             json!({ "align": "center", "floating": true, "fullWidth": false, "startSeparator": false, "expandWidgets": false }),
             merge(&[
                 &modern,
-                &Z LAG Dock(true),
+                &dock_layout(true),
                 &solo,
                 &json!({ "magnify": false, "iconSize": 22, "radius": 14, "startIcon": "dots", "startSeparator": false, "startMenu": "windows" }),
             ]),
@@ -172,7 +172,7 @@ pub static TEMPLATES: LazyLock<Vec<Template>> = LazyLock::new(|| {
             json!({ "floating": true, "fullWidth": false, "expandWidgets": true }),
             merge(&[
                 &modern,
-                &Z LAG Dock(true),
+                &dock_layout(true),
                 &solo,
                 &json!({ "magnify": false, "iconSize": 28, "radius": 22, "startIcon": "grid", "startSeparator": true, "startMenu": "windows",
                          "splitStart": true, "splitTray": true, "expandWidgets": true }),
@@ -186,7 +186,7 @@ pub static TEMPLATES: LazyLock<Vec<Template>> = LazyLock::new(|| {
             json!({ "align": "center", "floating": false, "fullWidth": true }),
             merge(&[
                 &modern,
-                &Z LAG Dock(false),
+                &dock_layout(false),
                 &solo,
                 &json!({ "magnify": false, "iconSize": 24, "radius": 0, "startIcon": "grid", "startSeparator": true, "startMenu": "grid" }),
             ]),
