@@ -9,29 +9,47 @@
 //! The CLSID here, in `crates/core/src/shell/autostart.rs`, `installer/installer.nsi` and
 //! `install.ps1` must agree. This crate is panic-free by construction (the release profile
 //! is panic = abort, and an abort inside Explorer would take the shell with it).
+//!
+//! The COM objects are hand-rolled vtables (IUnknown, and IClassFactory over it): an object
+//! answers IUnknown identity only, which is all a shell service object needs.
 
 use std::ffi::c_void;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Once;
 use std::time::Duration;
 
-use windows::core::{implement, Interface, Ref, GUID, HRESULT, HSTRING, IUnknown};
 use windows::Win32::Foundation::{CloseHandle, HINSTANCE, HMODULE, BOOL};
-use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl};
+use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ,
 };
-use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Threading::{
     CreateProcessW, CreateToolhelp32Snapshot, GetExitCodeProcess, Process32FirstW, Process32NextW, PROCESS_INFORMATION, PROCESSENTRY32W,
     STARTUPINFOW, TH32CS_SNAPPROCESS, WAIT_OBJECT_0, WaitForSingleObject,
 };
+use windows::core::{GUID, HRESULT, HSTRING};
 
-/// The ShellServiceObject CLSID (see the module doc).
-const CLSID: GUID = GUID::from_u128(0x7c3a9e52_4d6b_4f1a_9e8d_2b5c6a7d8e9f);
-const IID_IUNKNOWN: GUID = GUID::from_u128(0x00000000_0000_0000_c000_000000000046);
-const IID_ICLASSFACTORY: GUID = GUID::from_u128(0x00000001_0000_0000_c000_000000000046);
+/// {7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F} (see the module doc).
+const CLSID: GUID = GUID {
+    data1: 0x7c3a9e52,
+    data2: 0x4d6b,
+    data3: 0x4f1a,
+    data4: [0x9e, 0x8d, 0x2b, 0x5c, 0x6a, 0x7d, 0x8e, 0x9f],
+};
+/// IUnknown {00000000-0000-0000-C000-000000000046}; IClassFactory {00000001-0000-0000-C000-000000000046}.
+const IID_IUNKNOWN: GUID = GUID {
+    data1: 0,
+    data2: 0,
+    data3: 0,
+    data4: [0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0x46],
+};
+const IID_ICLASSFACTORY: GUID = GUID {
+    data1: 1,
+    data2: 0,
+    data3: 0,
+    data4: [0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0x46],
+};
 
 const S_OK_HR: HRESULT = HRESULT(0);
 const S_FALSE_HR: HRESULT = HRESULT(1);
@@ -50,7 +68,7 @@ const DOCK_EXE: &str = "ZLagDock.exe";
 static MODULE: AtomicUsize = AtomicUsize::new(0);
 
 #[no_mangle]
-pub unsafe extern "system" fn DllMain(hinst: HINSTANCE, reason: u32, _reserved: *const c_void) -> BOOL {
+pub unsafe extern "system" fn DllMain(hinst: HINSTANCE, reason: u32, _reserved: *mut c_void) -> BOOL {
     if reason == 1 {
         // DLL_PROCESS_ATTACH
         MODULE.store(hinst.0 as usize, Ordering::Relaxed);
@@ -71,13 +89,12 @@ pub unsafe extern "system" fn DllGetClassObject(clsid: *const GUID, iid: *const 
     if unsafe { *clsid } != CLSID {
         return CLASS_NOT_AVAILABLE_HR;
     }
-    let factory: IClassFactory = Factory.into();
-    if unsafe { *iid } == IID_IUNKNOWN || unsafe { *iid } == IID_ICLASSFACTORY {
-        unsafe { *ppv = factory.into_raw() };
-        S_OK_HR
-    } else {
-        E_NOINTERFACE_HR
+    if unsafe { *iid } != IID_IUNKNOWN && unsafe { *iid } != IID_ICLASSFACTORY {
+        return E_NOINTERFACE_HR;
     }
+    let factory = Box::into_raw(Box::new(Factory { vtable: &FACTORY_VTABLE, refs: AtomicU32::new(1) }));
+    unsafe { *ppv = factory as *mut c_void };
+    S_OK_HR
 }
 
 #[no_mangle]
@@ -100,37 +117,127 @@ pub unsafe extern "system" fn DllUnregisterServer() -> HRESULT {
     S_OK_HR
 }
 
+/* ---------------- the COM objects (hand-rolled) ---------------- */
+
+type QueryInterfaceFn = unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
+type AddRefFn = unsafe extern "system" fn(*mut c_void) -> u32;
+type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
+type CreateInstanceFn = unsafe extern "system" fn(*mut c_void, *mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
+type LockServerFn = unsafe extern "system" fn(*mut c_void, BOOL) -> HRESULT;
+
+#[repr(C)]
+struct UnknownVTable {
+    query_interface: QueryInterfaceFn,
+    add_ref: AddRefFn,
+    release: ReleaseFn,
+}
+
+#[repr(C)]
+struct FactoryVTable {
+    unknown: UnknownVTable,
+    create_instance: CreateInstanceFn,
+    lock_server: LockServerFn,
+}
+
 /// The object Explorer keeps: creating it is the trigger, so it starts the watcher.
-#[implement(IUnknown)]
-struct ShimObject;
+struct ShimObject {
+    vtable: &'static UnknownVTable,
+    refs: AtomicU32,
+}
 
-impl IUnknown_Impl for ShimObject_Impl {}
+struct Factory {
+    vtable: &'static FactoryVTable,
+    refs: AtomicU32,
+}
 
-#[implement(IClassFactory)]
-struct Factory;
+static SHIM_VTABLE: UnknownVTable = UnknownVTable { query_interface: shim_qi, add_ref: shim_add_ref, release: shim_release };
+static FACTORY_VTABLE: FactoryVTable = FactoryVTable {
+    unknown: UnknownVTable { query_interface: factory_qi, add_ref: factory_add_ref, release: factory_release },
+    create_instance: factory_create_instance,
+    lock_server: factory_lock_server,
+};
 
-impl IClassFactory_Impl for Factory_Impl {
-    fn CreateInstance(&self, _outer: Ref<'_, IUnknown>, riid: *const GUID, ppv: *mut *mut c_void) -> HRESULT {
-        if ppv.is_null() {
-            return E_POINTER_HR;
-        }
-        unsafe { *ppv = std::ptr::null_mut() };
-        if riid.is_null() {
-            return E_INVALIDARG_HR;
-        }
-        start_watcher();
-        let obj: IUnknown = ShimObject.into();
-        if unsafe { *riid } == IID_IUNKNOWN {
-            unsafe { *ppv = obj.into_raw() };
-            S_OK_HR
-        } else {
-            E_NOINTERFACE_HR
-        }
+unsafe extern "system" fn shim_qi(this: *mut c_void, iid: *const GUID, ppv: *mut *mut c_void) -> HRESULT {
+    if ppv.is_null() {
+        return E_POINTER_HR;
     }
-
-    fn LockServer(&self, _lock: BOOL) -> HRESULT {
+    unsafe { *ppv = std::ptr::null_mut() };
+    if iid.is_null() {
+        return E_INVALIDARG_HR;
+    }
+    if unsafe { *iid } == IID_IUNKNOWN {
+        shim_add_ref(this);
+        unsafe { *ppv = this };
         S_OK_HR
+    } else {
+        E_NOINTERFACE_HR
     }
+}
+
+unsafe extern "system" fn shim_add_ref(this: *mut c_void) -> u32 {
+    let obj = unsafe { &*(this as *const ShimObject) };
+    obj.refs.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+unsafe extern "system" fn shim_release(this: *mut c_void) -> u32 {
+    let obj = unsafe { &*(this as *const ShimObject) };
+    let left = obj.refs.fetch_sub(1, Ordering::Relaxed) - 1;
+    if left == 0 {
+        drop(unsafe { Box::from_raw(this as *mut ShimObject) });
+    }
+    left
+}
+
+unsafe extern "system" fn factory_qi(this: *mut c_void, iid: *const GUID, ppv: *mut *mut c_void) -> HRESULT {
+    if ppv.is_null() {
+        return E_POINTER_HR;
+    }
+    unsafe { *ppv = std::ptr::null_mut() };
+    if iid.is_null() {
+        return E_INVALIDARG_HR;
+    }
+    if unsafe { *iid } == IID_IUNKNOWN || unsafe { *iid } == IID_ICLASSFACTORY {
+        factory_add_ref(this);
+        unsafe { *ppv = this };
+        S_OK_HR
+    } else {
+        E_NOINTERFACE_HR
+    }
+}
+
+unsafe extern "system" fn factory_add_ref(this: *mut c_void) -> u32 {
+    let obj = unsafe { &*(this as *const Factory) };
+    obj.refs.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+unsafe extern "system" fn factory_release(this: *mut c_void) -> u32 {
+    let obj = unsafe { &*(this as *const Factory) };
+    let left = obj.refs.fetch_sub(1, Ordering::Relaxed) - 1;
+    if left == 0 {
+        drop(unsafe { Box::from_raw(this as *mut Factory) });
+    }
+    left
+}
+
+unsafe extern "system" fn factory_create_instance(_this: *mut c_void, _outer: *mut c_void, riid: *const GUID, ppv: *mut *mut c_void) -> HRESULT {
+    if ppv.is_null() {
+        return E_POINTER_HR;
+    }
+    unsafe { *ppv = std::ptr::null_mut() };
+    if riid.is_null() {
+        return E_INVALIDARG_HR;
+    }
+    start_watcher();
+    if unsafe { *riid } != IID_IUNKNOWN {
+        return E_NOINTERFACE_HR;
+    }
+    let obj = Box::into_raw(Box::new(ShimObject { vtable: &SHIM_VTABLE, refs: AtomicU32::new(1) }));
+    unsafe { *ppv = obj as *mut c_void };
+    S_OK_HR
+}
+
+unsafe extern "system" fn factory_lock_server(_this: *mut c_void, _lock: BOOL) -> HRESULT {
+    S_OK_HR
 }
 
 /* ---------------- registration (HKCU, per user) ---------------- */
@@ -155,8 +262,8 @@ fn own_path() -> Option<String> {
 }
 
 fn clsid_braced() -> String {
-    // GUID's Display already includes the braces a registry CLSID key wants.
-    format!("{CLSID}")
+    // The registry form, braces included, as written by autostart.rs and the installer.
+    "{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}".to_string()
 }
 
 fn register() -> bool {
@@ -183,8 +290,8 @@ fn start_watcher() {
     });
 }
 
-/// The switch, as the dock's autostart reads it: the Run value points at ZLagDock.exe and
-/// Windows' Startup apps hasn't turned it off.
+/// The switch, as the dock's autostart reads it: the Run value is there and Windows' Startup
+/// apps hasn't turned it off.
 fn autostart_on() -> bool {
     let (key, name) = (HSTRING::from(RUN), HSTRING::from(DOCK_NAME));
     let mut bytes = 0u32;
@@ -262,7 +369,7 @@ fn spawn_dock(exe: &std::path::Path) -> Option<windows::Win32::Foundation::HANDL
     }
 }
 
-/// Wait until `handle` exits, checking the switch on the way. `None`: the switch went off.
+/// Wait until `handle` exits, checking the switch on the way. None: the switch went off.
 fn wait_exit(handle: windows::Win32::Foundation::HANDLE) -> Option<u32> {
     loop {
         if unsafe { WaitForSingleObject(handle, 0) } == WAIT_OBJECT_0 {
@@ -285,9 +392,9 @@ fn watch() {
             return;
         }
         if dock_running() {
-            // Already up (the logon task or a manual start beat the shell to it). If it was
-            // started by hand and its owner closes it, that is a choice: stay down until the
-            // next Explorer start. Only a dock WE spawned is watched for crashes (below).
+            // Already up (the logon task or a manual start beat the shell to it): stay out of
+            // the way. Only a dock WE spawned is watched for crashes (below); a hand-started
+            // one its owner closes is a choice, respected until the next Explorer start.
             std::thread::sleep(Duration::from_secs(3));
             if !dock_running() {
                 return;
