@@ -29,13 +29,20 @@ jobs:
       - name: Build ZLagDockShim.dll
         run: cargo build --release -p zlagdock-shim
 
-      # TEMP diagnostic (remove once green): test and compiler failures as annotations.
+      # TEMP diagnostic (remove once green): dump the test log tail + compiler errors as annotations.
       - name: failures (temp diag)
         if: failure()
         shell: bash
         run: |
-          cargo test -p zlagdock-core -p zlagdock-dock 2>&1 | grep -E "FAILED|failures:|^error" | sed 's/\x1b\[[0-9;]*m//g' | head -60 | while IFS= read -r line; do echo "::error title=diag::$line"; done
-          cargo check --workspace --all-targets --message-format short 2>&1 | grep -E "error(\[|:)" | sed 's/\x1b\[[0-9;]*m//g' | head -40 | while IFS= read -r line; do echo "::error title=diag::$line"; done; true
+          set +e
+          cargo test -p zlagdock-core -p zlagdock-dock > diag-test.log 2>&1
+          echo "cargo-test-exit=$?"
+          grep -E "FAILED|failures:|^error|panicked" diag-test.log | head -60 | while IFS= read -r line; do echo "::error title=diag::$line"; done
+          tail -40 diag-test.log | sed 's/\x1b\[[0-9;]*m//g' | while IFS= read -r line; do echo "::error title=tail::$line"; done
+          cargo check --workspace --all-targets --message-format short > diag-check.log 2>&1
+          grep -E "error(\[|:)" diag-check.log | sed 's/\x1b\[[0-9;]*m//g' | head -40 | while IFS= read -r line; do echo "::error title=diag::$line"; done
+          echo DIAG-DONE
+          exit 0
 
       - name: Version gate
         shell: pwsh

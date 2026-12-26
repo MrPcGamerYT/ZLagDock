@@ -16,5 +16,5 @@ fn main() {
     let rc = format!("#pragma code_page(65001)\n1 ICON \"{icon}\"\n");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("ZLagDockShim.rc");
     fs::write(&out, rc).unwrap();
-    embed_resource::compile(&out, embed_resource::NONE).unwrap();
+    embed_resource::compile(&out, embed_resource::NONE).manifest_optional().unwrap(); // a DLL needs no manifest
 }
