@@ -71,9 +71,9 @@ static WAKE: Mutex<isize> = Mutex::new(0);
 
 /// Do what `o` asks from now on (startup, settings changed).
 pub fn set(o: Opts) {
-    *WANT.lock().unwrap() = Some(o);
+    *WANT.lock().unwrap_or_else(|e| e.into_inner()) = Some(o);
     bing(o.bing);
-    let mut wake = WAKE.lock().unwrap();
+    let mut wake = WAKE.lock().unwrap_or_else(|e| e.into_inner());
     if *wake == 0 {
         let Ok(e) = (unsafe { CreateEventW(None, false, false, None) }) else { return };
         *wake = e.0 as isize;
@@ -85,7 +85,7 @@ pub fn set(o: Opts) {
 /// Everything back as Windows had it (quitting, a crash, `--restore-taskbar`). Quick: a few
 /// calls per process and the registry.
 pub fn restore() {
-    let mut want = WANT.lock().unwrap(); // held: the thread can't lighten one again meanwhile
+    let mut want = WANT.lock().unwrap_or_else(|e| e.into_inner()); // held: the thread can't lighten one again meanwhile
     *want = None;
     for (i, g) in GROUPS.iter().enumerate() {
         for pid in pids(g) {
@@ -107,7 +107,7 @@ fn watch() {
     unsafe { _ = CoInitializeEx(None, COINIT_MULTITHREADED) };
     let mut was = [false; 5];
     loop {
-        let want_now = WANT.lock().unwrap();
+        let want_now = WANT.lock().unwrap_or_else(|e| e.into_inner());
         let Some(o) = *want_now else { return };
         let want = wants(&o);
         let mut roots = Vec::new();
@@ -130,7 +130,7 @@ fn watch() {
         }
         was = want;
         drop(want_now);
-        let mut handles = vec![HANDLE(*WAKE.lock().unwrap() as _)];
+        let mut handles = vec![HANDLE(*WAKE.lock().unwrap_or_else(|e| e.into_inner()) as _)];
         handles.extend(roots.iter().take(63).filter_map(|&pid| unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid).ok() }));
         let mut idle = Vec::new();
         let r = loop {
@@ -153,7 +153,7 @@ fn watch() {
 /// showing nothing at the last look; still so at this one, they sleep (never one waking up to show
 /// something). How long until the next look, ms: soon while one is on its way.
 fn doze(want: &[bool; 5], idle: &mut Vec<u32>) -> u32 {
-    let held = WANT.lock().unwrap(); // `restore` waits: nothing falls asleep after it
+    let held = WANT.lock().unwrap_or_else(|e| e.into_inner()); // `restore` waits: nothing falls asleep after it
     if held.is_none() {
         return INFINITE; // quitting; `set` wakes it
     }

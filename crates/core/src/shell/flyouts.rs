@@ -55,7 +55,7 @@ fn of(class: &str, exe: &str) -> Option<Flyout> {
 /// A mouse button went down on a Z LAG Dock window: close the flyout in front.
 pub fn press() {
     let open = in_front();
-    *PRESSED.lock().unwrap() = open.map(|f| (f, Instant::now()));
+    *PRESSED.lock().unwrap_or_else(|e| e.into_inner()) = open.map(|f| (f, Instant::now()));
     if open.is_some() {
         key(VK_ESCAPE.0, false);
         key(VK_ESCAPE.0, true);
@@ -64,7 +64,7 @@ pub fn press() {
 
 /// The flyout the press of the click being handled closed.
 pub fn pressed() -> Option<Flyout> {
-    PRESSED.lock().unwrap().filter(|(_, at)| at.elapsed() < CLICK).map(|(f, _)| f)
+    PRESSED.lock().unwrap_or_else(|e| e.into_inner()).filter(|(_, at)| at.elapsed() < CLICK).map(|(f, _)| f)
 }
 
 /// Win+`ch` (a synthetic press, as the Escape in [`press`]): what opens the panel when no link

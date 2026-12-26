@@ -24,7 +24,7 @@ impl Tray {
                 self.move_press(ev.screen);
                 // Not while a button is held (a press, a drag): nothing pops up meanwhile.
                 if self.press.is_none() {
-                    let id = m.filter(|&m| m < np).and_then(|m| self.pinned.get(m)).map(|&i| self.items[i].id.clone());
+                    let id = m.filter(|&m| m < np).and_then(|m| self.pinned.get(m)).and_then(|&i| self.items.get(i)).map(|it| it.id.clone());
                     self.hover_icon(id, &d.tray_ctx());
                 }
             }
@@ -39,7 +39,7 @@ impl Tray {
                 self.forget_tip();
                 self.dismiss_menu();
                 if let Some(m) = m {
-                    let id = self.pinned.get(m).map(|&i| self.items[i].id.clone()).unwrap_or_default();
+                    let id = self.pinned.get(m).and_then(|&i| self.items.get(i)).map(|it| it.id.clone()).unwrap_or_default();
                     self.press = Some(Press { id, src: Src::Bar, ctx: d.tray_ctx(), start: ev.screen, moved: false });
                     d.set_tray_grab(true);
                 }
@@ -55,18 +55,23 @@ impl Tray {
             }
             TrayWhat::Up(Button::Right) => {
                 if let Some(&i) = m.filter(|&m| m < np).and_then(|m| self.pinned.get(m)) {
-                    let id = self.items[i].id.clone();
+                    let Some(it) = self.items.get(i) else { return None };
+                    let id = it.id.clone();
                     return self.right_click(&id, &d.tray_ctx());
                 }
             }
             TrayWhat::Up(Button::Middle) => {
                 if let Some(&i) = m.and_then(|m| self.pinned.get(m)) {
-                    self.middle_click(&self.items[i].id.clone(), &d.tray_ctx());
+                    if let Some(it) = self.items.get(i) {
+                        self.middle_click(&it.id, &d.tray_ctx());
+                    }
                 }
             }
             TrayWhat::Wheel(d) => {
                 if let Some(&i) = m.and_then(|m| self.pinned.get(m)) {
-                    self.wheel(&self.items[i].id, d);
+                    if let Some(it) = self.items.get(i) {
+                        self.wheel(&it.id, d);
+                    }
                 }
             }
         }
@@ -269,7 +274,7 @@ impl Tray {
             let next = self
                 .row
                 .iter()
-                .filter_map(|s| self.pinned.get(s.m).map(|&i| (s, &self.items[i].id)))
+                .filter_map(|s| self.pinned.get(s.m).and_then(|&i| self.items.get(i)).map(|it| (s, &it.id)))
                 .find(|(s, x)| **x != id && s.x + s.a / 2.0 >= pr.ctx.along(p))
                 .and_then(|(_, x)| rest.iter().position(|r| r == x));
             rest.insert(next.unwrap_or(rest.len()), id);
@@ -353,7 +358,14 @@ impl Tray {
                 }
                 // From the hidden icons, which close: its own click, or what it does by default.
                 let c = self.sys.get(s.name()).cloned().unwrap_or_default();
-                self.run_click(s, if c.click == "panel" { "flyout" } else { &c.click }, &c.command);
+                let eff = match self.sys.get(s.name()) {
+                    Some(_) => zlagdock_core::settings::resolve_click(s.name(), &c.click),
+                    None => zlagdock_core::settings::resolve_click(s.name(), "auto"),
+                };
+                // Its panel is this one: don't reopen Windows' over it when ours is the way.
+                if &*eff != "panel" {
+                    self.run_click(s, &eff, &c.command);
+                }
                 return self.close();
             }
             self.system_click(s);
@@ -394,11 +406,20 @@ impl Tray {
             return set_mic_muted(!self.mic_muted);
         }
         let c = self.sys.get(s.name()).cloned().unwrap_or_default();
-        self.run_click(s, &c.click, &c.command);
+        let eff = match self.sys.get(s.name()) {
+            Some(_) => zlagdock_core::settings::resolve_click(s.name(), &c.click),
+            None => zlagdock_core::settings::resolve_click(s.name(), "auto"),
+        };
+        self.run_click(s, &eff, &c.command);
     }
 
     /// Click `click` (a `SysIcon::click`) on Windows' icon `s`; `command` for "custom".
     pub(super) fn run_click(&mut self, s: System, click: &str, command: &str) {
+        // "auto": what works on this Windows (core resolves it): Quick Settings where its links
+        // are registered (24H2+), this icon's own panel below that, where they only error out.
+        if click == "auto" {
+            return self.run_click(s, &zlagdock_core::settings::resolve_click(s.name(), click), command);
+        }
         let open = |u: &str| zlagdock_core::shell::apps::launch(u.into());
         // This click's press closed Windows' Quick Settings (flyouts::press): don't open it again.
         let qs_closed = flyouts::pressed() == Some(Flyout::QuickSettings);

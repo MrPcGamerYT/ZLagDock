@@ -291,6 +291,11 @@ pub struct Dock {
     grace: Option<Instant>,
     /// It hides by itself (`autoHide`), and comes over fullscreen apps too (`autoHideFull`).
     auto: (bool, bool),
+    /// Smart hiding (`hideMode` "smart"): up and on top until a maximized app takes this monitor.
+    smart: bool,
+    /// That maximized app, last polled; `maxcov_at` when to poll again.
+    maxcov: bool,
+    maxcov_at: Instant,
     tuck: Tuck,
     /// Where the pointer calls it back, while it's away.
     line: Option<EdgeLine>,
@@ -547,6 +552,9 @@ impl Dock {
             full: false,
             grace: None,
             auto: (false, false),
+            smart: false,
+            maxcov: false,
+            maxcov_at: Instant::now(),
             tuck: Tuck::default(),
             line: None,
             moving: true,
@@ -667,7 +675,8 @@ impl Dock {
     pub fn configure(&mut self, s: &Settings) {
         self.arr_cancel(); // a drag in progress ends: what came is laid out
         self.locked = s.lock_bar;
-        self.auto = (s.auto_hide, s.auto_hide_full);
+        self.smart = s.hide_kind() == "smart";
+        self.auto = (s.hide_kind() == "auto", s.auto_hide_full);
         self.line = None; // made again where the bar is now
         let k = self.mon.scale;
         let r = self.mon.rect;
@@ -1409,6 +1418,10 @@ impl Dock {
         ui.set_bar_w(self.bar_w);
         ui.set_hit_x(self.group.0);
         ui.set_hit_w(self.group.1 - self.group.0);
+        // The pill itself always takes the click, even faded past the alpha hit test: a press
+        // on the dock's background is the dock's, never the app behind it.
+        let solid = self.placed.iter().map(|p| self.screen_rect(p.x, self.bar_y, p.x + p.w, self.bar_y + self.bar_h)).reduce(|a, b| RECT { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) });
+        self.layer.solid(solid);
         // Rest centres relative to the row centre (what the magnifier works in); a split Start sits in its bubble.
         let start_cx = start_x + self.tile / 2.0;
         // Scrolled apps move by the scroll; Start (row 0) stays.
@@ -1951,6 +1964,23 @@ impl Dock {
     /// Hiding by itself: one frame of going or coming back. `busy`: something of the bar's is open.
     /// When to look again (None: with the next event).
     pub fn tuck(&mut self, busy: bool, now: Instant, dt: f32) -> Option<Duration> {
+        if self.smart {
+            // Smart: up and on top until a maximized app has this monitor (or a fullscreen one:
+            // `covered`), then away until that app lets go; the pointer on the bar brings it back.
+            if now >= self.maxcov_at {
+                self.maxcov_at = now + Duration::from_millis(200);
+                self.maxcov = zlagdock_core::shell::apps::maximized_in_front(self.layer.hwnd.0 as isize);
+            }
+            let deep = ((self.bar_h + 2.0 * self.gap) * self.mon.scale).round() as i32;
+            let r = taskbar::strip_of(self.mon.rect, self.pos, deep);
+            let mut p = POINT::default();
+            unsafe { _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) };
+            let on_bar = self.pointer.is_some() || ((r.left..r.right).contains(&p.x) && (r.top..r.bottom).contains(&p.y));
+            self.line = None;
+            self.layer.shift(POINT::default(), 255);
+            self.set_hidden((self.maxcov || self.covered()) && !on_bar);
+            return Some(Duration::from_millis(200));
+        }
         if self.covered() || !self.auto.0 {
             self.tuck = if self.auto.0 { Tuck::GONE } else { Tuck::default() };
             self.line = None;

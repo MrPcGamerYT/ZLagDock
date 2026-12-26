@@ -242,7 +242,7 @@ static HELD: Mutex<BTreeMap<String, (u8, bool)>> = Mutex::new(BTreeMap::new());
 /// 100 % whatever the charge), and 0x1000 says 0. It keeps the level it had before, as approximate.
 /// The first reading off the charger isn't bounded by that one.
 fn held(key: &str, pct: Option<u8>, charging: bool) -> Option<(Bat, bool)> {
-    let mut all = HELD.lock().unwrap();
+    let mut all = HELD.lock().unwrap_or_else(|e| e.into_inner());
     let last = all.get(key).copied();
     let p = match last {
         Some((p, _)) if charging => p,
@@ -256,7 +256,7 @@ fn held(key: &str, pct: Option<u8>, charging: bool) -> Option<(Bat, bool)> {
 
 /// The device `key` says its charge is complete.
 fn full(key: &str) -> (Bat, bool) {
-    HELD.lock().unwrap().insert(key.into(), (100, true));
+    HELD.lock().unwrap_or_else(|e| e.into_inner()).insert(key.into(), (100, true));
     ((100, true, false), false)
 }
 

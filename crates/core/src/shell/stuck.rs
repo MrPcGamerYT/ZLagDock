@@ -54,7 +54,7 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Windows whose Explorer button has a badge, with its description.
 pub(crate) fn badges() -> Vec<(isize, String)> {
-    BADGES.lock().unwrap().clone()
+    BADGES.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// The number in a badge's description ("4 notifications" → "4", "99+ ..." → "99+"); "" for none.
@@ -106,7 +106,7 @@ unsafe fn run() {
         loop {
             let found = if super::taskband::running() { read(&u, &mut ids, &mut lists) } else { Vec::new() };
             let changed = {
-                let mut b = BADGES.lock().unwrap();
+                let mut b = BADGES.lock().unwrap_or_else(|e| e.into_inner());
                 let changed = *b != found;
                 *b = found;
                 changed

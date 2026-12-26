@@ -95,7 +95,8 @@ pub fn hosted_entry(module: usize) -> i32 {
     let ev = restart_event();
     loop {
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| entry(vec!["ZLagDock".into(), "--autostart".into()], true)));
-        if run.is_err() {
+        let crashed = run.is_err();
+        if crashed {
             // The panic hook restores the shell as it unwinds; belt and braces if it died doing so.
             zlagdock_core::shell::tray::stop();
             taskbar::restore();
@@ -104,7 +105,10 @@ pub fn hosted_entry(module: usize) -> i32 {
         }
         unsafe {
             _ = ResetEvent(ev);
-            _ = WaitForSingleObject(ev, INFINITE);
+            // A crash is not a quit: bring the dock back on its own in a moment (the wait is
+            // also the backoff, so a dock that dies at once doesn't spin inside Explorer),
+            // instead of staying down until something asks again. A clean exit waits for the ask.
+            _ = WaitForSingleObject(ev, if crashed { 2000 } else { INFINITE });
         }
     }
 }

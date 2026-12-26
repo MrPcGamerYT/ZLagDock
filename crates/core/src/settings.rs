@@ -143,6 +143,29 @@ pub const WIDGET_TYPES: &[&str] = &["ai", "clock", "media", "weather", "system",
 /// `traySystem.<name>` is `SysIcon::default()`.
 pub const TRAY_ICONS: &[(&str, &str)] = &[("volume", "sound"), ("network", "network"), ("power", "battery"), ("bluetooth", "bluetooth"), ("notifications", "notifications"), ("keyboard", "keyboard"), ("awake", "awake")];
 
+/// The tray icons whose Windows panel is Quick Settings over a page of its own.
+const QS_ICONS: [&str; 4] = ["volume", "network", "bluetooth", "power"];
+
+/// Click `name` has until the user picks one: "auto" for the Quick Settings icons (see
+/// [`resolve_click`]), "flyout" (Windows' panel) for the rest.
+pub fn default_click(name: &str) -> &'static str {
+    if QS_ICONS.contains(&name) { "auto" } else { "flyout" }
+}
+
+/// A saved click as it acts: "auto" detects this Windows — Quick Settings where its panel
+/// links are registered (Windows 11 24H2, build 26100+), our own panel below that, where the
+/// links only bring up an error dialog. A click always works, stock-style where stock works.
+pub fn resolve_click<'a>(name: &str, click: &'a str) -> std::borrow::Cow<'a, str> {
+    if click != "auto" {
+        return std::borrow::Cow::Borrowed(click);
+    }
+    if QS_ICONS.contains(&name) && crate::shell::flyouts::os_build() < 26100 {
+        std::borrow::Cow::Borrowed("panel")
+    } else {
+        std::borrow::Cow::Borrowed("flyout")
+    }
+}
+
 /// The tray icons that were widgets of their own before schema 2 (`take_out_widgets`).
 const SCHEMA2_ICONS: [&str; 3] = ["volume", "network", "power"];
 
@@ -502,8 +525,12 @@ pub struct Settings {
     pub expand_widgets: bool,
     /// The bar's widgets and bubbles stay put: dragging one moves nothing.
     pub lock_bar: bool,
-    /// The bar hides by itself until the pointer gets to its edge, and comes over fullscreen apps too.
+    /// The bar hides by itself until the pointer gets to its edge ("auto" hide mode), and comes over fullscreen apps too.
     pub auto_hide: bool,
+    /// How the bar hides: "smart" (up and on top until a maximized app takes this monitor),
+    /// "auto" (the classic tuck until the pointer reaches its edge), "never" (always on top).
+    /// Empty (a file from before the field) reads as "smart".
+    pub hide_mode: String,
     pub auto_hide_full: bool,
     /// Win+1 to Win+0 press the bar's buttons; off, they are Windows'.
     pub win_numbers: bool,
@@ -624,7 +651,8 @@ impl Default for Settings {
             widget_panels_on_click: false,
             expand_widgets: false,
             lock_bar: false,
-            auto_hide: true,
+            auto_hide: false,
+            hide_mode: "smart".into(),
             auto_hide_full: true,
             win_numbers: true,
             bubble_order: Vec::new(),
@@ -641,7 +669,7 @@ impl Default for Settings {
 /// (`folder_close_on_launch` was on by default for its first hours). 4: the Keep awake widget is its
 /// tray icon taken out onto the bar (`awake_icon`). 5: the clock's panel starts with the time, the
 /// date and the week too (`fuller_clock`), and the AI usage panel says what's left.
-pub const SCHEMA: u32 = 6;
+pub const SCHEMA: u32 = 7;
 
 impl Settings {
     /// Previews (nightly builds) are offered as updates, not only stable releases.
@@ -652,6 +680,14 @@ impl Settings {
     /// Tray icon `name` ([`TRAY_ICONS`]) taken out onto the bar: its widget instance (None: it's in
     /// the tray, or can't leave it). One next to the tray (`Place::Tray`) isn't out: that's where
     /// the icon already is (`parse` puts it back, `back_in_tray`).
+    /// How the bar hides (see `hide_mode`): "smart", "auto" or "never".
+    pub fn hide_kind(&self) -> &str {
+        match self.hide_mode.as_str() {
+            "auto" | "never" => &self.hide_mode,
+            _ => "smart",
+        }
+    }
+
     pub fn taken_out(&self, name: &str) -> Option<&WidgetInstance> {
         let kind = kind_of(name)?;
         self.widgets.iter().find(|w| w.kind == kind && w.place != Place::Tray)
@@ -823,18 +859,22 @@ pub fn parse(text: Option<&str>) -> Settings {
             }
         }
     }
+    if !(schema >= 7.0) {
+        // How the bar hides, from the old switches: off was "never"; on was the tuck, which is
+        // now the opt-in "auto" (the new default is "smart": up and on top until a maximized app).
+        s.hide_mode = if s.auto_hide { "smart".into() } else { "never".into() };
+        // The Quick Settings icons' saved default click ("flyout") becomes "auto": stock Quick
+        // Settings where this Windows takes it, our panel where it doesn't.
+        for name in QS_ICONS {
+            if let Some(icon) = s.tray_system.get_mut(name) {
+                if icon.click == "flyout" {
+                    icon.click = "auto".into();
+                }
+            }
+        }
+    }
     back_in_tray(&mut s);
     one_per_icon(&mut s);
-    // Icons never saved get the click that works on this Windows: Quick Settings' panel links
-    // are registered only from Windows 11 24H2 (26100); below that (23H2) they answer with a
-    // dialog or nothing, so our panel is the default there.
-    let build = crate::shell::flyouts::os_build();
-    for &(name, _) in TRAY_ICONS.iter() {
-        s.tray_system.entry(name.to_string()).or_insert_with(|| SysIcon {
-            click: if build >= 26100 || !matches!(name, "volume" | "network" | "bluetooth" | "power") { "flyout".into() } else { "panel".into() },
-            ..Default::default()
-        });
-    }
     s.schema = s.schema.max(SCHEMA);
     // Older settings had only a style name: start its glass from that preset.
     if saved.get("glass").is_none_or(Value::is_null) {
@@ -1095,13 +1135,13 @@ static UNREAD: AtomicBool = AtomicBool::new(false);
 
 /// The current settings (read from disk on the first call). Cheap: clone of an Arc.
 pub fn get() -> Arc<Settings> {
-    if let Some(s) = CURRENT.read().unwrap().clone() {
+    if let Some(s) = CURRENT.read().unwrap_or_else(|e| e.into_inner()).clone() {
         return s;
     }
     let text = read_saved(&path());
     UNREAD.store(text.is_err(), Ordering::Release);
     let s = Arc::new(parse(text.ok().flatten().as_deref()));
-    CURRENT.write().unwrap().get_or_insert(s).clone()
+    CURRENT.write().unwrap_or_else(|e| e.into_inner()).get_or_insert(s).clone()
 }
 
 /// Follow settings.json: on every real change, update `get()` and emit `Event::Settings`.
@@ -1144,7 +1184,7 @@ pub fn watch() {
                             thread::sleep(left);
                         }
                     }
-                    *CURRENT.write().unwrap() = Some(s.clone());
+                    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(s.clone());
                     emit(Event::Settings(s));
                     last_emit = Some(std::time::Instant::now());
                 }
@@ -1363,14 +1403,14 @@ pub fn update(f: impl FnOnce(&mut Settings)) -> io::Result<()> {
         // may replace all of them: Settings' `flush`).
         let s = Arc::new(parse(read_saved(&path())?.as_deref()));
         UNREAD.store(false, Ordering::Release);
-        *CURRENT.write().unwrap() = Some(s.clone());
+        *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(s.clone());
         emit(Event::Settings(s));
         return Err(io::Error::other("it couldn't be read before: read again, nothing changed"));
     }
     f(&mut s);
     save(&s)?;
     let s = Arc::new(s);
-    *CURRENT.write().unwrap() = Some(s.clone());
+    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(s.clone());
     emit(Event::Settings(s));
     Ok(())
 }

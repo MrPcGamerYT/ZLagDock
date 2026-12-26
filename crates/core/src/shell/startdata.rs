@@ -78,7 +78,7 @@ pub fn count_launch(key: &str) {
     let key = key.to_string();
     std::thread::spawn(move || {
         static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _one = ONE.lock().unwrap(); // two quick launches: both counted
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner()); // two quick launches: both counted
         let mut m = own_launches();
         let e = m.entry(key).or_insert((0, 0));
         (e.0, e.1) = (e.0 + 1, filetime(std::time::SystemTime::now()));
@@ -101,7 +101,7 @@ pub fn save_search_picks(p: crate::shell::appsearch::Picks) {
     static LAST: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
     let seq = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
-        let mut last = LAST.lock().unwrap();
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
         if seq < *last {
             return;
         }
@@ -679,7 +679,7 @@ pub fn user_picture(size: u32) -> Option<(u32, u32, Vec<u8>)> {
         Some(format!(r"{}\Microsoft\User Account Pictures\user.png", std::env::var("ProgramData").ok()?))
     })?;
     let time = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-    let mut last = LAST.lock().unwrap();
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((p, t, s, pic)) = last.as_ref() {
         if *p == path && *t == time && *s == size {
             return pic.clone();

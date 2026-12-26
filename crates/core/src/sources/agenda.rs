@@ -760,7 +760,7 @@ fn ics(from: i64, to: i64) -> Result<Vec<Meeting>, String> {
 }
 
 fn fetch_text(url: &str) -> Result<String, String> {
-    if let Some((at, t)) = ICS_CACHE.lock().unwrap().get_or_insert_default().get(url)
+    if let Some((at, t)) = ICS_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().get(url)
         && at.elapsed() < ICS_TTL
     {
         return Ok(t.clone());
@@ -775,7 +775,7 @@ fn fetch_text(url: &str) -> Result<String, String> {
         .body_mut()
         .read_to_string()
         .map_err(|_| "ics_net".to_string())?;
-    ICS_CACHE.lock().unwrap().get_or_insert_default().insert(url.to_string(), (Instant::now(), text.clone()));
+    ICS_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(url.to_string(), (Instant::now(), text.clone()));
     Ok(text)
 }
 
@@ -943,7 +943,7 @@ fn new_outlook(from: i64, to: i64) -> Option<Result<Vec<Meeting>, String>> {
     if newest.elapsed().is_ok_and(|age| age > OLK_STALE) && !new_outlook_running() {
         return None;
     }
-    let mut cache = OLK_CACHE.lock().unwrap();
+    let mut cache = OLK_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let hit = cache.as_ref().filter(|(s, _)| *s == st).map(|(_, m)| m.clone());
     let all = match hit {
         Some(m) => m,
@@ -1125,12 +1125,12 @@ fn keep_tokens(client: &str, tenant: &str, v: &Value) -> Result<String, String> 
         secret_set(GRAPH_SECRET.into(), Some(json!({ "client": client.trim(), "tenant": tenant.trim(), "refresh": refresh }).to_string()))?;
     }
     let life = v["expires_in"].as_u64().unwrap_or(3600).saturating_sub(120);
-    *ACCESS.lock().unwrap() = Some((client.trim().to_string(), access.clone(), Instant::now() + Duration::from_secs(life)));
+    *ACCESS.lock().unwrap_or_else(|e| e.into_inner()) = Some((client.trim().to_string(), access.clone(), Instant::now() + Duration::from_secs(life)));
     Ok(access)
 }
 
 fn graph_access(client: &str, tenant: &str) -> Result<String, String> {
-    if let Some((c, t, until)) = ACCESS.lock().unwrap().as_ref()
+    if let Some((c, t, until)) = ACCESS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
         && c == client.trim()
         && Instant::now() < *until
     {
@@ -1170,7 +1170,7 @@ fn graph(from: i64, to: i64, client: &str, tenant: &str) -> Result<Vec<Meeting>,
         .call()
         .map_err(|e| match e {
             ureq::Error::StatusCode(401) => {
-                *ACCESS.lock().unwrap() = None;
+                *ACCESS.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 "graph_signin".to_string()
             }
             ureq::Error::StatusCode(c) => format!("graph_http:{c}"),

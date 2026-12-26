@@ -313,7 +313,7 @@ impl Live {
     fn cancel(&self, upto: u64) {
         self.gone.fetch_max(upto, Ordering::SeqCst);
         // Under the lock: the worker can't close the handle meanwhile.
-        let job = self.job.lock().unwrap();
+        let job = self.job.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(h) = *job {
             unsafe { _ = TerminateJobObject(HANDLE(h as *mut _), 1) };
         }
@@ -423,7 +423,7 @@ fn run(job: &Job, live: &Live, comspec: &str, ps: &str) -> (String, String, End)
     }
     let jh = job_h.filter(|&j| unsafe { AssignProcessToJobObject(j, ph) }.is_ok());
     if let Some(j) = jh {
-        *live.job.lock().unwrap() = Some(j.0 as isize);
+        *live.job.lock().unwrap_or_else(|e| e.into_inner()) = Some(j.0 as isize);
     }
     let out = Reader::start(child.stdout.take());
     let err = Reader::start(child.stderr.take());
@@ -443,7 +443,7 @@ fn run(job: &Job, live: &Live, comspec: &str, ps: &str) -> (String, String, End)
         None => {}
     }
     let code = child.wait().ok().and_then(|s| s.code());
-    *live.job.lock().unwrap() = None;
+    *live.job.lock().unwrap_or_else(|e| e.into_inner()) = None;
     if let Some(j) = job_h {
         unsafe { _ = CloseHandle(j) };
     }
@@ -471,7 +471,7 @@ impl Reader {
             std::thread::spawn(move || {
                 let mut chunk = [0u8; 4096];
                 while let Ok(n @ 1..) = p.read(&mut chunk) {
-                    let mut b = b.lock().unwrap();
+                    let mut b = b.lock().unwrap_or_else(|e| e.into_inner());
                     let room = CAP.saturating_sub(b.len());
                     b.extend_from_slice(&chunk[..n.min(room)]);
                 }
@@ -485,7 +485,7 @@ impl Reader {
     /// it isn't waited for past a moment.
     fn finish(self) -> Vec<u8> {
         _ = self.done.recv_timeout(Duration::from_millis(300));
-        std::mem::take(&mut *self.buf.lock().unwrap())
+        std::mem::take(&mut *self.buf.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }
 

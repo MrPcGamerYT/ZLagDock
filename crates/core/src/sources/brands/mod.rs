@@ -350,7 +350,7 @@ fn wait(a: &Asked, every: u64, switch: bool, now: Instant) -> bool {
 
 /// Forgets the devices unplugged: plugged in again, they are asked at once.
 pub(super) fn keep(present: &[String]) {
-    ASKED.lock().unwrap().retain(|k, _| present.contains(k));
+    ASKED.lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| present.contains(k));
 }
 
 /// The battery of `d`, or of the devices behind it. None: nothing of its (no family of these, no
@@ -369,7 +369,7 @@ pub(super) fn read(d: &Dev, switch: bool) -> Option<Read> {
     }
     let now = Instant::now();
     let one = |bat| Read { hits: vec![Hit { slot: 0, name: None, kind: None, bat }], shared: false };
-    if let Some(a) = ASKED.lock().unwrap().get(&d.usb)
+    if let Some(a) = ASKED.lock().unwrap_or_else(|e| e.into_inner()).get(&d.usb)
         && wait(a, every.unwrap_or(0), switch && switched(d), now)
     {
         // Off when it was asked: still off.
@@ -379,7 +379,7 @@ pub(super) fn read(d: &Dev, switch: bool) -> Option<Read> {
         Some(f) => f(d).map(|hits| Read { hits, shared: true }),
         None => fams(d, switch).find_map(|(f, c)| (f.ask)(&Io::open(c)?, d)).map(one),
     };
-    let mut asked = ASKED.lock().unwrap();
+    let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
     let a = asked.entry(d.usb.clone()).or_insert(Asked { at: now, silent: 0, ever: false, on: false });
     a.at = now;
     a.on = r.as_ref().is_some_and(|r| r.hits.iter().any(|h| h.bat.is_some()));

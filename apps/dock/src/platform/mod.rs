@@ -228,7 +228,7 @@ fn wake() {
 pub struct BusSink;
 impl Sink for BusSink {
     fn emit(&self, event: Event) {
-        EVENTS.lock().unwrap().push(event);
+        EVENTS.lock().unwrap_or_else(|e| e.into_inner()).push(event);
         wake();
     }
 }
@@ -239,7 +239,7 @@ impl EventLoopProxy for Proxy {
         self.invoke_from_event_loop(Box::new(|| unsafe { PostQuitMessage(0) }))
     }
     fn invoke_from_event_loop(&self, f: Call) -> Result<(), slint::EventLoopError> {
-        CALLS.lock().unwrap().push(f);
+        CALLS.lock().unwrap_or_else(|e| e.into_inner()).push(f);
         wake();
         Ok(())
     }
@@ -248,11 +248,11 @@ impl EventLoopProxy for Proxy {
 /// Run what other threads queued: `slint::invoke_from_event_loop` closures, then bus events.
 pub fn drain(mut on_event: impl FnMut(Event)) {
     POSTED.store(false, Ordering::Release);
-    let calls = std::mem::take(&mut *CALLS.lock().unwrap());
+    let calls = std::mem::take(&mut *CALLS.lock().unwrap_or_else(|e| e.into_inner()));
     for c in calls {
         c();
     }
-    let events = std::mem::take(&mut *EVENTS.lock().unwrap());
+    let events = std::mem::take(&mut *EVENTS.lock().unwrap_or_else(|e| e.into_inner()));
     // Latest-wins coalescing: a settings slider drag queues dozens of full applies (and the
     // visualizer queues levels at frame rate); handling every one leaves this thread chewing
     // backlog long after the drag ends, which reads as a hang. Only the last of each matters.
@@ -319,6 +319,9 @@ thread_local! {
     static HOVERED: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
     /// Where on screen a layered window leaves the pointer to Z LAG Dock's window behind it.
     static HOLES: RefCell<Vec<(isize, RECT)>> = const { RefCell::new(Vec::new()) };
+    /// Where a layered window keeps the pointer even where it draws (nearly) nothing: the
+    /// dock's own pill, whose glass can fade past the hit test's alpha cut.
+    static SOLIDS: RefCell<Vec<(isize, RECT)>> = const { RefCell::new(Vec::new()) };
     /// Each layered window's current pixels (hwnd, bits, w, h), for the hit test: a see-through
     /// pixel of the dock (its pill's padding, a panel's corners) lets the click through to the
     /// window behind, so only what's drawn is clicked.
@@ -458,11 +461,17 @@ unsafe extern "system" fn layered_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_DESTROY => {
             zlagdock_core::shell::apps::unmark_own(h.0 as isize);
             ALPHAS.with_borrow_mut(|v| v.retain(|e| e.0 != h.0 as isize));
+            SOLIDS.with_borrow_mut(|v| v.retain(|e| e.0 != h.0 as isize));
         }
         WM_NCHITTEST => {
             let (x, y) = ((lp.0 & 0xffff) as i16 as i32, ((lp.0 >> 16) & 0xffff) as i16 as i32);
             if HOLES.with_borrow(|v| v.iter().any(|(w, r)| *w == h.0 as isize && x >= r.left && x < r.right && y >= r.top && y < r.bottom)) {
                 return LRESULT(HTTRANSPARENT as isize);
+            }
+            // A marked solid (the dock's pill): the click is this window's even where its
+            // glass has faded past the alpha cut below; the app behind never sees it.
+            if SOLIDS.with_borrow(|v| v.iter().any(|(w, r)| *w == h.0 as isize && x >= r.left && x < r.right && y >= r.top && y < r.bottom)) {
+                return LRESULT(HTCLIENT as isize);
             }
             // A pixel drawn (nearly) not at all — the dock's padding, a panel's corners: the
             // click belongs to whatever is behind, only what's drawn is clicked.
@@ -1273,6 +1282,15 @@ impl Layered {
         HOLES.with_borrow_mut(|v| {
             v.retain(|x| x.0 != h);
             v.extend(r.map(|r| (h, r)));
+        });
+    }
+
+    /// Keep the pointer for `r` (screen px) even where this window draws almost nothing.
+    pub fn solid(&self, r: Option<RECT>) {
+        let h = self.hwnd.0 as isize;
+        SOLIDS.with_borrow_mut(|v| {
+            v.retain(|x| x.0 != h);
+            v.extend(r.filter(|r| r.right > r.left && r.bottom > r.top).map(|r| (h, r)));
         });
     }
 

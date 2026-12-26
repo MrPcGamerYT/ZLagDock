@@ -15,27 +15,27 @@ impl<T: Clone> Watchers<T> {
     }
     /// Adds (or updates) a watcher. True: the producer isn't running, the caller starts it.
     pub fn add(&self, label: &str, id: u32, want: T) -> bool {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.0.retain(|w| !(w.0 == label && w.1 == id));
         g.0.push((label.into(), id, want));
         !std::mem::replace(&mut g.1, true)
     }
     pub fn remove(&self, label: &str, id: u32) {
-        self.inner.lock().unwrap().0.retain(|w| !(w.0 == label && w.1 == id));
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).0.retain(|w| !(w.0 == label && w.1 == id));
     }
     /// A page (re)loads: its old subscriptions are gone with it.
     pub fn forget(&self, label: &str) {
-        self.inner.lock().unwrap().0.retain(|w| w.0 != label);
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).0.retain(|w| w.0 != label);
     }
     /// The current watchers, minus those whose subscriber is gone.
     pub fn list(&self) -> Vec<(String, u32, T)> {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.0.retain(|w| crate::bus::alive(&w.0));
         g.0.clone()
     }
     /// For the producer: true (and marked stopped, so the next `add` restarts it) if nobody's left.
     pub fn done(&self) -> bool {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if g.0.is_empty() {
             g.1 = false;
         }

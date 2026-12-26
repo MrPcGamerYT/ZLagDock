@@ -90,7 +90,7 @@ static SHELLHOOK: AtomicU32 = AtomicU32::new(0);
 /// Every window with something to show: what reached us, and badges apps left on Explorer's
 /// taskband (stuck.rs) where ours has none.
 pub fn buttons() -> Vec<(isize, Button)> {
-    let mut map = BUTTONS.lock().unwrap().clone();
+    let mut map = BUTTONS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     for (h, help) in super::stuck::badges() {
         let b = map.entry(h).or_default();
         let label = super::stuck::number(&help);
@@ -148,7 +148,7 @@ enum Change {
 
 fn change(hwnd: isize, c: Change, icon: isize) {
     {
-        let mut map = BUTTONS.lock().unwrap();
+        let mut map = BUTTONS.lock().unwrap_or_else(|e| e.into_inner());
         // A window with nothing to clear isn't news (every activation and closed window comes here).
         if matches!(c, Change::Gone | Change::Flash(false)) && !map.contains_key(&hwnd) {
             return;
@@ -276,7 +276,7 @@ pub(crate) fn stop(tray: HWND) {
         // Only its own thread can destroy it; hung, it just stays unused.
         _ = SendMessageTimeoutW(h, WM_CLOSE, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 2000, None);
     }
-    BUTTONS.lock().unwrap().clear();
+    BUTTONS.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// "TaskbarButtonCreated" to every app window: apps (re)create their ITaskbarList with whoever

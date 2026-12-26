@@ -164,10 +164,10 @@ pub fn list() -> Option<Vec<Note>> {
         let info = n.AppInfo().ok();
         let app = info.as_ref().and_then(|a| a.DisplayInfo().ok()?.DisplayName().ok()).map(|s| s.to_string()).unwrap_or_default();
         let aumid = info.as_ref().and_then(|a| a.AppUserModelId().ok()).map(|s| s.to_string()).unwrap_or_default();
-        let cached = LOGOS.lock().unwrap().iter().find(|l| l.0 == aumid).map(|l| l.1.clone());
+        let cached = LOGOS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|l| l.0 == aumid).map(|l| l.1.clone());
         let logo = cached.unwrap_or_else(|| {
             let l = info.as_ref().and_then(logo).or_else(|| registered_logo(&aumid)).map(std::sync::Arc::new);
-            LOGOS.lock().unwrap().push((aumid.clone(), l.clone()));
+            LOGOS.lock().unwrap_or_else(|e| e.into_inner()).push((aumid.clone(), l.clone()));
             l
         });
         let lines = (|| {
@@ -410,7 +410,7 @@ pub fn changes() -> u64 {
 /// tell (then [`changes`] never moves).
 pub fn subscribe(cb: fn()) -> bool {
     static ON: Mutex<Option<bool>> = Mutex::new(None);
-    let mut on = ON.lock().unwrap();
+    let mut on = ON.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ok) = *on {
         return ok;
     }

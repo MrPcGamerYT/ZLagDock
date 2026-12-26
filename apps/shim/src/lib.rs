@@ -17,7 +17,7 @@
 //! answers IUnknown identity only, which is all a shell service object needs.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Once;
 
 use windows::Win32::Foundation::{CloseHandle, HINSTANCE};
@@ -297,20 +297,24 @@ fn unregister() {
 /// object again, or after a restart of the shell service, must not double it). The thread runs
 /// `hosted_entry` for good: dock up, and on quit/crash dormant until `--autostart` re-asks.
 fn start_host() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        if !autostart_on() {
-            return; // "Start with Windows" is off (Run value gone or disabled in Startup apps)
-        }
-        let module = MODULE.load(Ordering::Relaxed);
-        std::thread::Builder::new()
-            .name("zlagdock-host".into())
-            .stack_size(8 << 20)
-            .spawn(move || {
-                zlagdock_dock::hosted_entry(module);
-            })
-            .ok();
-    });
+    // Spawned once, but the wait for "Start with Windows" is the thread's: Explorer can create
+    // this object before the Run value lands (or read it disabled at that instant), and a
+    // one-shot check then meant no host for the whole session — the exe docked alone instead.
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let module = MODULE.load(Ordering::Relaxed);
+    std::thread::Builder::new()
+        .name("zlagdock-host".into())
+        .stack_size(8 << 20)
+        .spawn(move || {
+            while !autostart_on() {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }
+            zlagdock_dock::hosted_entry(module);
+        })
+        .ok();
 }
 
 /// The switch, as the dock's autostart reads it: the Run value is there and Windows' Startup

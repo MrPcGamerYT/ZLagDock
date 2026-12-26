@@ -93,7 +93,7 @@ pub fn switched() -> Option<std::time::SystemTime> {
 /// What was known of accounts `a` and `b` goes with them (not why one had no numbers: that may
 /// have been its place).
 fn trade(a: &str, b: &str) {
-    let mut cache = CACHE.lock().unwrap();
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(c) = cache.as_mut() else { return };
     let was = [(b, c.remove(a)), (a, c.remove(b))];
     for (id, (at, p)) in was.into_iter().filter_map(|(id, e)| Some((id, e.filter(|e| e.1.error.is_none())?))) {
@@ -570,8 +570,8 @@ mod tests {
     #[test]
     fn what_was_known_goes_with_each() {
         let known = |id: &str, who: &str, error| Provider { source: id.into(), name: id.into(), account: Some(who.into()), meters: vec![], error };
-        let put = |p: Provider| _ = CACHE.lock().unwrap().get_or_insert_default().insert(p.source.clone(), (Instant::now(), p));
-        let get = |id: &str| CACHE.lock().unwrap().as_ref().unwrap().get(id).map(|e| (e.1.source.clone(), e.1.name.clone(), e.1.account.clone().unwrap()));
+        let put = |p: Provider| _ = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(p.source.clone(), (Instant::now(), p));
+        let get = |id: &str| CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().unwrap().get(id).map(|e| (e.1.source.clone(), e.1.name.clone(), e.1.account.clone().unwrap()));
         put(known("codex_local", "jane@example.com", None));
         put(known("codex_local#2", "john@example.com", None));
         trade("codex_local", "codex_local#2");

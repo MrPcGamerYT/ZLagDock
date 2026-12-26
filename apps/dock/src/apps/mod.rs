@@ -695,7 +695,7 @@ impl Apps {
             return false;
         }
         let mut shown = false;
-        for (app, buf, room) in std::mem::take(&mut *DONE.lock().unwrap()) {
+        for (app, buf, room) in std::mem::take(&mut *DONE.lock().unwrap_or_else(|e| e.into_inner())) {
             if let Some(m) = self.meta.get_mut(app.as_str()) {
                 // A first one that came ahead isn't anywhere yet: nothing to draw again.
                 shown |= m.ask != Ask::Ahead || m.img.size().width > 0;
@@ -1219,14 +1219,14 @@ fn new_folder_id() -> String {
 fn listed_name(app: &str) -> Option<String> {
     static NAMES: Mutex<Option<Vec<(String, String)>>> = Mutex::new(None);
     static ASKED: AtomicBool = AtomicBool::new(false);
-    if let Some(all) = NAMES.lock().unwrap().as_ref() {
+    if let Some(all) = NAMES.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         return all.iter().find(|(k, _)| same(k, app)).map(|(_, n)| n.clone());
     }
     if !ASKED.swap(true, Ordering::AcqRel) {
         std::thread::spawn(|| {
             unsafe { _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
             let all = zlagdock_core::shell::applook::start_apps();
-            *NAMES.lock().unwrap() = Some(all);
+            *NAMES.lock().unwrap_or_else(|e| e.into_inner()) = Some(all);
             emit(Event::Windows); // the tiles read them on the next rebuild
         });
     }
@@ -1328,7 +1328,7 @@ fn request(app: &str, px: i32, look: Option<&AppLook>, accent: &str, now: bool) 
                     let img = icon(&app, px, look.as_ref(), &accent);
                     // A styled icon with effects comes bigger than asked (core applook `ROOM`).
                     let room = img.as_ref().filter(|_| look.is_some()).map_or(1.0, |b| b.width() as f32 / px.max(1) as f32);
-                    DONE.lock().unwrap().push((app, img, room));
+                    DONE.lock().unwrap_or_else(|e| e.into_inner()).push((app, img, room));
                     READY.store(true, Ordering::Release);
                     _ = slint::invoke_from_event_loop(|| {}); // wakes the UI thread: app.rs `run` calls take_icons
                 }

@@ -395,7 +395,7 @@ pub fn canonical_app(app: &str) -> String {
     }
     static CACHE: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
     let id = {
-        let mut c = CACHE.lock().unwrap();
+        let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         c.get_or_insert_with(HashMap::new).entry(lower).or_insert_with(|| packaged_aumid(app)).clone()
     };
     id.map_or_else(|| app.to_string(), |id| format!("shell:AppsFolder\\{id}"))
@@ -699,7 +699,7 @@ const STARTING_FOR: Duration = Duration::from_secs(10);
 fn start(app: &str, call: impl FnOnce() -> bool + Send + 'static) {
     let app = app.to_string();
     {
-        let mut all = STARTING.lock().unwrap();
+        let mut all = STARTING.lock().unwrap_or_else(|e| e.into_inner());
         if all.iter().any(|s| s.done.is_none() && s.app.eq_ignore_ascii_case(&app)) {
             return;
         }
@@ -709,7 +709,7 @@ fn start(app: &str, call: impl FnOnce() -> bool + Send + 'static) {
     emit(Event::Windows);
     thread::spawn(move || {
         let ok = call();
-        STARTING.lock().unwrap().retain_mut(|s| {
+        STARTING.lock().unwrap_or_else(|e| e.into_inner()).retain_mut(|s| {
             let it = s.app == app;
             if it {
                 s.done = Some(Instant::now());
@@ -722,13 +722,13 @@ fn start(app: &str, call: impl FnOnce() -> bool + Send + 'static) {
 
 /// `app` was asked to start and nothing has opened yet: its tile says so.
 pub fn starting(app: &str) -> bool {
-    STARTING.lock().unwrap().iter().any(|s| s.app.eq_ignore_ascii_case(app))
+    STARTING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|s| s.app.eq_ignore_ascii_case(app))
 }
 
 /// Forget the apps that have started (`opened`: a window did just now. Any: a folder's is Explorer's)
 /// or never will; how long until the next one is given up on.
 pub fn started(opened: bool) -> Option<Duration> {
-    let mut all = STARTING.lock().unwrap();
+    let mut all = STARTING.lock().unwrap_or_else(|e| e.into_inner());
     all.retain_mut(|s| {
         s.seen |= opened;
         s.done.is_none_or(|t| !s.seen && t.elapsed() < STARTING_FOR)
@@ -1027,12 +1027,12 @@ pub fn start_menu() {
     }
     // Pressing on the dock already closed an open Start (mouse down); the click (mouse up)
     // must not reopen it. Same toggle feel as the real Start button.
-    let just_closed = START_CLOSED_AT.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_millis(500));
+    let just_closed = START_CLOSED_AT.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < Duration::from_millis(500));
     if just_closed && !START_OPEN.load(Ordering::SeqCst) {
         return;
     }
     // Asked for: this one may come up while Z LAG Dock's replaces it (`watch_start`).
-    *START_ASKED.lock().unwrap() = Some(Instant::now());
+    *START_ASKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
     // On the clicked dock's monitor (the Win key opens it on the primary while taskbars are hidden).
     if let Ok((launcher, monitor)) = immersive_here() {
         let shown = unsafe {
@@ -1193,10 +1193,10 @@ pub fn watch_start() {
         let open = is_start_host(h);
         let was = START_OPEN.swap(open, Ordering::SeqCst);
         if was && !open {
-            *START_CLOSED_AT.lock().unwrap() = Some(Instant::now());
+            *START_CLOSED_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         }
         // Not one that was asked for, nor Start back from its own search.
-        let asked = START_ASKED.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(5));
+        let asked = START_ASKED.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < Duration::from_secs(5));
         if open && !was && !asked && REPLACES.load(Ordering::Relaxed) {
             shut_stray_start();
         }
@@ -1228,7 +1228,7 @@ static ICONS: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
 
 /// 64 px icon of an exe/lnk/AppsFolder item as a PNG data URL. Cached for the session.
 pub fn app_icon(app: String) -> Option<String> {
-    let mut cache = ICONS.lock().unwrap();
+    let mut cache = ICONS.lock().unwrap_or_else(|e| e.into_inner());
     let cache = cache.get_or_insert_with(HashMap::new);
     cache.entry(app.clone()).or_insert_with(|| icon_png(&app)).clone()
 }
@@ -1239,7 +1239,7 @@ static SRC_ICONS: Mutex<Option<HashMap<String, SrcIcon>>> = Mutex::new(None);
 /// 64 px RGBA icon of a media session's source (its AUMID: `shell:AppsFolder\<id>`, else an exe
 /// path / a file name on PATH). Cached per id. Blocks (shell): not on a UI thread.
 pub fn source_icon(aumid: &str) -> SrcIcon {
-    if let Some(c) = SRC_ICONS.lock().unwrap().get_or_insert_with(HashMap::new).get(aumid) {
+    if let Some(c) = SRC_ICONS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(aumid) {
         return c.clone();
     }
     unsafe { _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
@@ -1248,7 +1248,7 @@ pub fn source_icon(aumid: &str) -> SrcIcon {
         .or_else(|| icon_rgba(aumid, 64))
         .or_else(|| icon_rgba(&on_path()?, 64))
         .map(std::sync::Arc::new);
-    SRC_ICONS.lock().unwrap().get_or_insert_with(HashMap::new).insert(aumid.to_string(), icon.clone());
+    SRC_ICONS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(aumid.to_string(), icon.clone());
     icon
 }
 
@@ -1372,7 +1372,7 @@ pub fn module() -> windows::Win32::Foundation::HINSTANCE {
 
 /// One of our windows was created (the dock's window procedures call this on WM_CREATE).
 pub fn mark_own(h: isize) {
-    let mut v = OWN.lock().unwrap();
+    let mut v = OWN.lock().unwrap_or_else(|e| e.into_inner());
     if !v.contains(&h) {
         v.push(h);
     }
@@ -1380,7 +1380,7 @@ pub fn mark_own(h: isize) {
 
 /// One of our windows is gone (WM_DESTROY): its handle may come back as somebody else's.
 pub fn unmark_own(h: isize) {
-    OWN.lock().unwrap().retain(|&x| x != h);
+    OWN.lock().unwrap_or_else(|e| e.into_inner()).retain(|&x| x != h);
 }
 
 /// Window `h` is one of Z LAG Dock's: registered at creation, or (own process) by pid.
@@ -1388,7 +1388,7 @@ pub fn is_own(h: HWND) -> bool {
     if h.0.is_null() {
         return false;
     }
-    if OWN.lock().unwrap().contains(&(h.0 as isize)) {
+    if OWN.lock().unwrap_or_else(|e| e.into_inner()).contains(&(h.0 as isize)) {
         return true;
     }
     if HOSTED.load(Ordering::Relaxed) {
@@ -1411,7 +1411,7 @@ static URGENT: AtomicBool = AtomicBool::new(false);
 /// Re-check the docks now (window hooks call it; so can the frontend, e.g. on the appbar's
 /// ABN_FULLSCREENAPP notification).
 pub fn wake() {
-    *DIRTY.lock().unwrap() = true;
+    *DIRTY.lock().unwrap_or_else(|e| e.into_inner()) = true;
     WAKE.notify_one();
 }
 
@@ -1421,17 +1421,17 @@ pub fn wake() {
 /// (LOCATIONCHANGE fires on every mouse move, too costly to hook): appbar docks get
 /// ABN_FULLSCREENAPP for it and call `wake()`.
 pub fn watch_fullscreen(dock: isize) {
-    DOCKS.lock().unwrap().push((dock, false));
+    DOCKS.lock().unwrap_or_else(|e| e.into_inner()).push((dock, false));
     static START: Once = Once::new();
     START.call_once(|| { thread::spawn(|| {
         loop {
-            let mut dirty = WAKE.wait_while(DIRTY.lock().unwrap(), |d| !*d).unwrap();
+            let mut dirty = WAKE.wait_while(DIRTY.lock().unwrap_or_else(|e| e.into_inner()), |d| !*d).unwrap();
             let changed = std::mem::take(&mut *dirty);
             drop(dirty);
             // The shell took the focus on a hidden dock's monitor (Win pressed in a game, a click on
             // the bar's edge): it shows now. That's the user asking for it, nothing to wait out.
             URGENT.store(false, Ordering::Release);
-            for (dock, hidden) in DOCKS.lock().unwrap().iter_mut().filter(|(d, hidden)| *hidden && unsafe { shell_focus(HWND(*d as _)) }) {
+            for (dock, hidden) in DOCKS.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().filter(|(d, hidden)| *hidden && unsafe { shell_focus(HWND(*d as _)) }) {
                 *hidden = false;
                 emit(Event::Fullscreen { dock: *dock, full: false });
             }
@@ -1439,10 +1439,10 @@ pub fn watch_fullscreen(dock: isize) {
             // A dock hides or shows only if it still should a moment later: a game opening or
             // closing passes through windows that cover the monitor for an instant (its own on the
             // way out, a launcher, a resolution change), each of which flashed the bar.
-            let flips: Vec<isize> = DOCKS.lock().unwrap().iter().filter(|(d, hidden)| unsafe { fullscreen_in_front(HWND(*d as _)) } != *hidden).map(|d| d.0).collect();
+            let flips: Vec<isize> = DOCKS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(d, hidden)| unsafe { fullscreen_in_front(HWND(*d as _)) } != *hidden).map(|d| d.0).collect();
             if !flips.is_empty() {
                 thread::sleep(Duration::from_millis(250));
-                for (dock, hidden) in DOCKS.lock().unwrap().iter_mut().filter(|(d, _)| flips.contains(d)) {
+                for (dock, hidden) in DOCKS.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().filter(|(d, _)| flips.contains(d)) {
                     let full = unsafe { fullscreen_in_front(HWND(*dock as _)) };
                     if full != *hidden {
                         *hidden = full;
@@ -1456,7 +1456,7 @@ pub fn watch_fullscreen(dock: isize) {
             // Coalesce bursts: opening a window fires a dozen events, some apps retitle constantly
             // (a game's title with its fps). A change of foreground cuts it short.
             if changed {
-                drop(WAKE.wait_timeout_while(DIRTY.lock().unwrap(), Duration::from_millis(200), |_| !URGENT.load(Ordering::Acquire)));
+                drop(WAKE.wait_timeout_while(DIRTY.lock().unwrap_or_else(|e| e.into_inner()), Duration::from_millis(200), |_| !URGENT.load(Ordering::Acquire)));
             }
         }
     }); });
@@ -1464,7 +1464,7 @@ pub fn watch_fullscreen(dock: isize) {
 
 /// A dock window is going away (monitor unplugged, docks rebuilt).
 pub fn unwatch_fullscreen(dock: isize) {
-    DOCKS.lock().unwrap().retain(|d| d.0 != dock);
+    DOCKS.lock().unwrap_or_else(|e| e.into_inner()).retain(|d| d.0 != dock);
 }
 
 /// Windows' Alt+Tab switcher, Task View (Win+Tab), or Snap Assist overlay.
@@ -1609,6 +1609,25 @@ fn covers(h: HWND, m: RECT) -> bool {
     }
 }
 
+/// A maximized, framed app window has the focus on the dock's monitor: smart hiding's cue
+/// (the dock's `hideMode` "smart"): the bar gives way to it and comes back when it lets go.
+pub fn maximized_in_front(dock: isize) -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_invalid() || is_own(fg) || !is_app_window(fg) || IsIconic(fg).as_bool() || !IsZoomed(fg).as_bool() {
+            return false;
+        }
+        if matches!(class(fg).as_str(), "Progman" | "WorkerW") {
+            return false;
+        }
+        let style = GetWindowLongPtrW(fg, GWL_STYLE) as u32;
+        if style & WS_CAPTION.0 != WS_CAPTION.0 && style & WS_THICKFRAME.0 == 0 {
+            return false;
+        }
+        MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) == MonitorFromWindow(HWND(dock as *mut std::ffi::c_void), MONITOR_DEFAULTTONEAREST)
+    }
+}
+
 /// Last window `fit_maximized` moved, when and how many times in a row: an app that keeps
 /// growing back over the bar is left alone instead of fought forever.
 static FITTED: Mutex<Option<(isize, Instant, u32)>> = Mutex::new(None);
@@ -1653,7 +1672,7 @@ unsafe fn fit_maximized(dock: HWND, h: HWND, m: RECT, work: RECT, r: RECT) {
             }
         }
     }
-    let mut last = FITTED.lock().unwrap();
+    let mut last = FITTED.lock().unwrap_or_else(|e| e.into_inner());
     let n = match *last {
         Some((w, at, n)) if w == h.0 as isize && at.elapsed() < Duration::from_secs(2) => n + 1,
         _ => 1,

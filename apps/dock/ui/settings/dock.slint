@@ -359,13 +359,15 @@ export component DockPage inherits VerticalLayout {
         }
         KitRow {
             icon: KitGlyph.hidden;
-            label: Kit.t("Automatically hide the bar", "Ocultar automáticamente la barra");
-            hint: Kit.t("It comes back when you take the pointer to its edge of the screen", "Vuelve al llevar el puntero a su borde de la pantalla");
-            CfgSwitch {
-                key: "autoHide";
+            label: Kit.t("Hide the bar", "Ocultar la barra");
+            hint: Kit.t("Smart: stays on top until a maximized app covers the screen · Automatically: hides until the pointer reaches its edge · Always on top: never hides", "Inteligente: permanece encima hasta que una app maximizada cubre la pantalla · Automáticamente: se oculta hasta que el puntero llega a su borde · Siempre encima: nunca se oculta");
+            CfgSegmented {
+                key: "hideMode";
+                values: ["smart", "auto", "never"];
+                options: [Kit.t("Smart", "Inteligente"), Kit.t("Automatically", "Automáticamente"), Kit.t("Always on top", "Siempre encima")];
             }
         }
-        if Cfg.b("autoHide"): KitRow {
+        if Cfg.s("hideMode") == "auto": KitRow {
             icon: KitGlyph.display;
             label: Kit.t("Also over full screen apps", "También sobre las apps a pantalla completa");
             hint: Kit.t("Videos, the browser with F11 and games", "Vídeos, el navegador con F11 y juegos");

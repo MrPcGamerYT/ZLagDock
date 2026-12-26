@@ -177,7 +177,7 @@ fn log(msg: u32, nid: &NotifyIconData32) {
 fn update(msg: u32, nid: &NotifyIconData32) -> (bool, bool) {
     let guid = (nid.flags & NIF_GUID != 0 && nid.guid != GUID::zeroed()).then_some(nid.guid);
     let (hwnd, uid) = (handle(nid.hwnd), nid.uid);
-    let mut icons = ICONS.lock().unwrap();
+    let mut icons = ICONS.lock().unwrap_or_else(|e| e.into_inner());
     let with_picture = nid.flags & NIF_ICON != 0 && nid.hicon != 0;
     let same = |i: &Icon| match guid {
         Some(g) => i.guid == Some(g),
@@ -455,7 +455,7 @@ pub fn start() {
     if h == 0 {
         return;
     }
-    *OURS.lock().unwrap() = h;
+    *OURS.lock().unwrap_or_else(|e| e.into_inner()) = h;
     crate::shell::taskband::start(HWND(h as _));
     rebroadcast();
 }
@@ -540,7 +540,7 @@ pub fn raise() -> Option<HWND> {
 /// "Shell_TrayWnd" it finds, and through our forwarder Explorer mishandles appbar size/edge
 /// changes (the reserved strip stops updating). Holding OURS pauses `raise`.
 pub fn bypass<T>(f: impl FnOnce() -> T) -> T {
-    let ours = OURS.lock().unwrap();
+    let ours = OURS.lock().unwrap_or_else(|e| e.into_inner());
     if *ours == 0 {
         return f();
     }
@@ -557,7 +557,7 @@ pub fn bypass<T>(f: impl FnOnce() -> T) -> T {
 
 /// Hand the tray back to Explorer: drop our window and have apps re-register with it.
 pub fn stop() {
-    let h = std::mem::take(&mut *OURS.lock().unwrap());
+    let h = std::mem::take(&mut *OURS.lock().unwrap_or_else(|e| e.into_inner()));
     if h != 0 {
         let h = HWND(h as _);
         crate::shell::taskband::stop(h); // before the window goes (its property with it)
@@ -636,7 +636,7 @@ fn restore() {
     let fresh = std::fs::metadata(&p).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e < KEPT_FOR));
     let kept: Vec<Kept> = fresh.then(|| std::fs::read(&p).ok()).flatten().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
     _ = std::fs::remove_file(&p);
-    let mut icons = ICONS.lock().unwrap();
+    let mut icons = ICONS.lock().unwrap_or_else(|e| e.into_inner());
     for k in kept {
         if k.pid == 0 || pid_of(k.hwnd) != k.pid || app_of(k.hwnd) != k.app || k.px.len() != k.w as usize * k.h as usize * 4 {
             continue;
@@ -687,7 +687,7 @@ pub struct RawItem {
 }
 
 pub fn tray_raw() -> Vec<RawItem> {
-    let mut icons = ICONS.lock().unwrap();
+    let mut icons = ICONS.lock().unwrap_or_else(|e| e.into_inner());
     visible(&mut icons).filter_map(|i| Some(RawItem { key: i.key(), id: i.id(), tip: i.tip.clone(), icon: i.rgba.clone()? })).collect()
 }
 
@@ -707,7 +707,7 @@ pub fn tray_click(key: &str, button: Click, at: Option<RECT>) {
     unsafe { _ = GetCursorPos(&mut pt) };
     // Copied out, the lock let go: the app may ask for the rect (our window, on the main thread) meanwhile.
     let (hwnd, version, uid, callback) = {
-        let mut icons = ICONS.lock().unwrap();
+        let mut icons = ICONS.lock().unwrap_or_else(|e| e.into_inner());
         let Some(i) = icons.iter_mut().find(|i| i.key() == key) else { return };
         i.rect = Some(at.unwrap_or(RECT { left: pt.x - 12, top: pt.y - 12, right: pt.x + 12, bottom: pt.y + 12 }));
         (HWND(i.hwnd as _), i.version, i.uid, i.callback)
@@ -773,7 +773,7 @@ pub enum Hover {
 
 /// Whether the app shows something of its own over icon `key` in place of our tooltip (`Hover::Rest`).
 pub fn own_tip(key: &str) -> bool {
-    ICONS.lock().unwrap().iter().any(|i| i.key() == key && i.version >= 4 && !i.showtip && i.callback != 0)
+    ICONS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|i| i.key() == key && i.version >= 4 && !i.showtip && i.callback != 0)
 }
 
 /// Tell the app that owns icon `key` about the pointer, as Explorer does: some write their tooltip only
@@ -782,7 +782,7 @@ pub fn own_tip(key: &str) -> bool {
 pub fn tray_hover(key: &str, what: Hover, at: Option<RECT>) -> bool {
     let mut pt = POINT::default();
     unsafe { _ = GetCursorPos(&mut pt) };
-    let mut icons = ICONS.lock().unwrap();
+    let mut icons = ICONS.lock().unwrap_or_else(|e| e.into_inner());
     let Some(i) = icons.iter_mut().find(|i| i.key() == key) else { return false };
     let msg = match what {
         Hover::Over => WM_MOUSEMOVE,
@@ -802,7 +802,7 @@ pub fn tray_hover(key: &str, what: Hover, at: Option<RECT>) -> bool {
 /// Give our Shell_TrayWnd a believable rect for a click at `pt`: a strip across that monitor
 /// as tall as a taskbar, around the pointer, and its TrayNotifyWnd as the icon under it.
 fn place_near(pt: POINT) {
-    let (h, c) = (*OURS.lock().unwrap(), NOTIFY.load(Ordering::Relaxed));
+    let (h, c) = (*OURS.lock().unwrap_or_else(|e| e.into_inner()), NOTIFY.load(Ordering::Relaxed));
     if h == 0 {
         return;
     }
@@ -895,7 +895,7 @@ mod tests {
         nid.flags |= NIF_SHOWTIP;
         update(NIM_MODIFY, &nid);
         assert!(!tray_hover(&key, Hover::Rest, None) && heard().is_empty());
-        ICONS.lock().unwrap().retain(|i| i.uid != 79_001);
+        ICONS.lock().unwrap_or_else(|e| e.into_inner()).retain(|i| i.uid != 79_001);
         unsafe { _ = DestroyWindow(h) };
     }
 
@@ -915,26 +915,26 @@ mod tests {
             update(NIM_ADD, &nid);
         }
         keep();
-        ICONS.lock().unwrap().clear();
+        ICONS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         restore();
         assert_eq!(shown(), [78_001, 78_002]);
         assert!(!kept_path().exists());
-        *BROADCAST.lock().unwrap() = Some(Instant::now());
+        *BROADCAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         assert_eq!(update(NIM_ADD, &nid), (true, true)); // 78_002 again: 78_001 was an old one
         assert_eq!(shown(), [78_002]);
-        ICONS.lock().unwrap()[0].hwnd = 1; // no such window
+        ICONS.lock().unwrap_or_else(|e| e.into_inner())[0].hwnd = 1; // no such window
         keep();
-        ICONS.lock().unwrap().clear();
+        ICONS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         restore();
         assert!(shown().is_empty());
-        *BROADCAST.lock().unwrap() = None;
+        *BROADCAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// Taken out and added again because we asked for it (Steam): it never leaves. Else it goes at once.
     #[test]
     fn an_icon_asked_for_again_never_left() {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        *BROADCAST.lock().unwrap() = Some(Instant::now());
+        *BROADCAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         let mut nid: NotifyIconData32 = unsafe { std::mem::zeroed() };
         nid.hwnd = unsafe { GetDesktopWindow() }.0 as usize as u32;
         nid.hicon = unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap().0 as usize as u32;
@@ -950,7 +950,7 @@ mod tests {
         assert_eq!(update(NIM_SETVERSION, &nid), (false, false));
         assert_eq!(update(NIM_ADD, &nid), (true, false));
         assert_eq!(shown(), was);
-        *BROADCAST.lock().unwrap() = Instant::now().checked_sub(GRACE);
+        *BROADCAST.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now().checked_sub(GRACE);
         assert_eq!(update(NIM_DELETE, &nid), (true, true));
         assert!(shown().is_empty());
     }
