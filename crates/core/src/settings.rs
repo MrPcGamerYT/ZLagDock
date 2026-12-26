@@ -641,7 +641,7 @@ impl Default for Settings {
 /// (`folder_close_on_launch` was on by default for its first hours). 4: the Keep awake widget is its
 /// tray icon taken out onto the bar (`awake_icon`). 5: the clock's panel starts with the time, the
 /// date and the week too (`fuller_clock`), and the AI usage panel says what's left.
-pub const SCHEMA: u32 = 5;
+pub const SCHEMA: u32 = 6;
 
 impl Settings {
     /// Previews (nightly builds) are offered as updates, not only stable releases.
@@ -809,8 +809,32 @@ pub fn parse(text: Option<&str>) -> Settings {
             }
         }
     }
+    if !(schema >= 6.0) {
+        // The sound panel's header naming the output device goes (its schema default is off
+        // now): a driver name most users never asked to see.
+        for w in s.widgets.iter_mut().filter(|w| w.kind == "sound") {
+            if let Some(h) = w.opts.get_mut("hover").and_then(Value::as_object_mut) {
+                h.remove("head");
+            }
+        }
+        if let Some(icon) = s.tray_system.get_mut("volume") {
+            if let Some(h) = icon.opts.get_mut("hover").and_then(Value::as_object_mut) {
+                h.remove("head");
+            }
+        }
+    }
     back_in_tray(&mut s);
     one_per_icon(&mut s);
+    // Icons never saved get the click that works on this Windows: Quick Settings' panel links
+    // are registered only from Windows 11 24H2 (26100); below that (23H2) they answer with a
+    // dialog or nothing, so our panel is the default there.
+    let build = crate::shell::flyouts::os_build();
+    for &(name, _) in TRAY_ICONS.iter() {
+        s.tray_system.entry(name.to_string()).or_insert_with(|| SysIcon {
+            click: if build >= 26100 || !matches!(name, "volume" | "network" | "bluetooth" | "power") { "flyout".into() } else { "panel".into() },
+            ..Default::default()
+        });
+    }
     s.schema = s.schema.max(SCHEMA);
     // Older settings had only a style name: start its glass from that preset.
     if saved.get("glass").is_none_or(Value::is_null) {
@@ -1089,6 +1113,7 @@ pub fn watch() {
             _ = fs::create_dir_all(dir());
             let mut last = read_whole(&path()).ok().flatten();
             let mut account = switched();
+            let mut last_emit: Option<std::time::Instant> = None;
             get();
             let flags = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE;
             let Ok(h) = FindFirstChangeNotificationW(&HSTRING::from(dir().as_os_str()), false, flags) else { return };
@@ -1112,8 +1137,16 @@ pub fn watch() {
                 last = now;
                 UNREAD.store(false, Ordering::Release);
                 if *s != *get() {
+                    // At most ~10 applies a second: a slider drag writes per tick, and a full
+                    // apply on the UI thread per tick reads as a hang.
+                    if let Some(t) = last_emit {
+                        if let Some(left) = std::time::Duration::from_millis(100).checked_sub(t.elapsed()) {
+                            thread::sleep(left);
+                        }
+                    }
                     *CURRENT.write().unwrap() = Some(s.clone());
                     emit(Event::Settings(s));
+                    last_emit = Some(std::time::Instant::now());
                 }
             }
         });

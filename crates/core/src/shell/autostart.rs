@@ -116,23 +116,32 @@ pub fn ensure_task(exe: &Path) {
 /// loads it at shell start and the shim starts the dock. No-op when the DLL isn't there
 /// (an install from before it existed) or already registered.
 fn shim_register(exe: &Path) {
-    if get_at(DELAY, "ZLagDock").as_deref() == Some(SHIM_CLSID) {
-        return;
-    }
     let dll = exe.with_file_name("ZLagDockShim.dll");
     if !dll.exists() {
         return;
     }
+    let dll = dll.display().to_string();
+    // Every form Explorer might look for, rewritten always (an install that moved must not
+    // keep pointing at the old folder): the shell-service-object key itself, the delay-load
+    // list in both shapes (a value named by the CLSID, and one named with the CLSID as data),
+    // and the standard per-user COM registration the delay list activates through.
     let server = format!("{SSO}\\{SHIM_CLSID}\\InprocServer32");
-    let _ = set_at(&server, "", &dll.display().to_string());
+    let _ = set_at(&server, "", &dll);
     let _ = set_at(&server, "ThreadingModel", "Apartment");
     let _ = set_at(DELAY, "ZLagDock", SHIM_CLSID);
+    let _ = set_at(DELAY, SHIM_CLSID, "");
+    let clsid = format!("Software\\Classes\\CLSID\\{SHIM_CLSID}\\InprocServer32");
+    let _ = set_at(&clsid, "", &dll);
+    let _ = set_at(&clsid, "ThreadingModel", "Apartment");
 }
 
 fn shim_unregister() {
     let key = format!("{SSO}\\{SHIM_CLSID}");
     unsafe { _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key)); }
+    let clsid = format!("Software\\Classes\\CLSID\\{SHIM_CLSID}");
+    unsafe { _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(clsid)); }
     let _ = del_at(DELAY, "ZLagDock");
+    let _ = del_at(DELAY, SHIM_CLSID);
 }
 
 /// Started by the task (`--logon`): go on only with the switch on. Off, the task removes itself.

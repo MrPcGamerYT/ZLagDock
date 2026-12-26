@@ -7,7 +7,7 @@
 use crate::shell::apps;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use windows::Win32::UI::Input::KeyboardAndMouse::{KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_ESCAPE, VK_LWIN, keybd_event};
+use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_ESCAPE, VK_LWIN};
 use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -57,10 +57,8 @@ pub fn press() {
     let open = in_front();
     *PRESSED.lock().unwrap() = open.map(|f| (f, Instant::now()));
     if open.is_some() {
-        unsafe {
-            keybd_event(VK_ESCAPE.0 as u8, 0, KEYBD_EVENT_FLAGS(0), apps::SENT);
-            keybd_event(VK_ESCAPE.0 as u8, 0, KEYEVENTF_KEYUP, apps::SENT);
-        }
+        key(VK_ESCAPE.0, false);
+        key(VK_ESCAPE.0, true);
     }
 }
 
@@ -72,18 +70,33 @@ pub fn pressed() -> Option<Flyout> {
 /// Win+`ch` (a synthetic press, as the Escape in [`press`]): what opens the panel when no link
 /// to it has a handler on this Windows build.
 fn winkey(ch: u16) {
-    unsafe {
-        keybd_event(VK_LWIN.0 as u8, 0, KEYBD_EVENT_FLAGS(0), apps::SENT);
-        keybd_event(ch as u8, 0, KEYBD_EVENT_FLAGS(0), apps::SENT);
-        keybd_event(ch as u8, 0, KEYEVENTF_KEYUP, apps::SENT);
-        keybd_event(VK_LWIN.0 as u8, 0, KEYEVENTF_KEYUP, apps::SENT);
-    }
+    key(VK_LWIN.0, false);
+    key(ch, false);
+    key(ch, true);
+    key(VK_LWIN.0, true);
+}
+
+/// One key through SendInput (keybd_event is dropped by some apps and secure desktops).
+fn key(vk: u16, up: bool) {
+    let input = INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                wScan: 0,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                time: 0,
+                dwExtraInfo: apps::SENT,
+            },
+        },
+    };
+    unsafe { _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32); }
 }
 
 /// The Windows build number. Which flyout links exist depends on it: `ms-controlcenter:` is
 /// registered only from Windows 11 24H2 (26100); below that (23H2) it has no handler and only
 /// the `ms-actioncenter:` forms answer, so those are asked first there.
-fn os_build() -> u32 {
+pub(crate) fn os_build() -> u32 {
     use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS, RegGetValueW};
     static BUILD: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *BUILD.get_or_init(|| unsafe {

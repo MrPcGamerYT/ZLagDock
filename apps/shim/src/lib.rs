@@ -272,14 +272,22 @@ fn register() -> bool {
     let Some(dll) = own_path() else { return false };
     let key = format!("{SSO}\\{}", clsid_braced());
     let server = format!("{key}\\InprocServer32");
-    set_at(&server, "", &dll) && set_at(&server, "ThreadingModel", "Apartment") && set_at(DELAY, "ZLagDock", &clsid_braced())
+    let clsid = format!("Software\\Classes\\CLSID\\{}\\InprocServer32", clsid_braced());
+    set_at(&server, "", &dll)
+        && set_at(&server, "ThreadingModel", "Apartment")
+        && set_at(DELAY, "ZLagDock", &clsid_braced())
+        && set_at(DELAY, &clsid_braced(), "")
+        && set_at(&clsid, "", &dll)
+        && set_at(&clsid, "ThreadingModel", "Apartment")
 }
 
 fn unregister() {
     let key = format!("{SSO}\\{}", clsid_braced());
     unsafe {
         _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(&key));
+        _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(format!("Software\\Classes\\CLSID\\{}", clsid_braced())));
         _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(DELAY), &HSTRING::from("ZLagDock"));
+        _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(DELAY), &HSTRING::from(clsid_braced()));
     }
 }
 

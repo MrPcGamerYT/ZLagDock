@@ -4,6 +4,7 @@
 // window is transparent (clicks there pass through). Rust adds and removes the banners and their timers.
 import { Icon, MenuColors } from "menu.slint";
 import { Card, Glyph, Pill, ReplyBox } from "notify.slint";
+import { Panel } from "../panel.slint";
 
 export struct Banner {
     app: string,
@@ -185,7 +186,7 @@ export component BannersUi inherits Window {
                     }
                     if b.ratio > 0: Rectangle {
                         height: self.width * min(b.ratio, 0.75);
-                        border-radius: 6px;
+                        border-radius: min(6px, Panel.radius);
                         clip: true;
                         Image {
                             width: parent.width;
@@ -269,7 +270,7 @@ export component BannersUi inherits Window {
             y: 4px + k * 36px;
             width: parent.width - 8px;
             height: 36px;
-            border-radius: 6px;
+            border-radius: min(6px, Panel.radius);
             background: mta.has-hover ? c.hover : transparent;
             animate background { duration: 120ms; }
             Icon {

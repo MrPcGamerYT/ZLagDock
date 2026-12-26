@@ -62,6 +62,19 @@ fn signal_host() -> bool {
     }
 }
 
+/// At logon the hosted dock may not have created its event yet (Explorer loads the proxy DLL
+/// during shell start, the task and the Run value right after): ask for a few seconds before
+/// deciding there is no host and becoming a process dock.
+fn signal_host_wait() -> bool {
+    for _ in 0..30 {
+        if signal_host() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    false
+}
+
 /// The restart event, created once (manual reset: a signal waits until [`hosted_entry`] resets it
 /// after the run it woke, so one raised while the dock runs wakes nothing).
 static RESTART: OnceLock<usize> = OnceLock::new();
@@ -132,6 +145,34 @@ fn exe_beside() -> PathBuf {
 ///
 /// One shell-mode dock per session (named mutex): a second start opens Settings and exits (with
 /// --autostart it just exits). --dev-overlay instances skip the check, so they can run next to it.
+/// The single-instance mutex's handle when this process took it (leaked: it guards the dock
+/// for the process's life; a hosted re-entry finds it here and simply runs on).
+static DOCK_MUTEX: OnceLock<usize> = OnceLock::new();
+
+/// Take the dock's single-instance mutex. False: this process holds it now. True: another
+/// instance holds it. A plain start exits at once; the hosted dock waits for the holder to go
+/// (an exe that became the dock only because no host answered its probe leaves when next asked
+/// with `--autostart`), instead of silently duplicating or staying dormant forever.
+fn mutex_taken(hosted: bool) -> bool {
+    if DOCK_MUTEX.get().is_some() {
+        return false;
+    }
+    for _ in 0..if hosted { 240 } else { 1 } {
+        match unsafe { CreateMutexW(None, false, windows::core::w!(r"Local\zlagdock-dock")) } {
+            Ok(h) if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS => {
+                _ = DOCK_MUTEX.set(h.0 as usize);
+                return false;
+            }
+            Ok(h) => {
+                unsafe { _ = CloseHandle(h) };
+            }
+            Err(_) => return true,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    true
+}
+
 pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
     let has = |f: &str| args.iter().any(|a| a == f);
     let num = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)?.parse::<f32>().ok());
@@ -166,15 +207,15 @@ pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
     if has("--logon") && !autostart::logon_allowed(&exe) {
         return 0;
     }
-    if shell && !hosted && (has("--autostart") || has("--logon")) && signal_host() {
+    if shell && !hosted && (has("--autostart") || has("--logon")) && signal_host_wait() {
         return 0; // a hosted dock is the instance (it ignores the signal while running)
     }
     // Held (leaked) until the process exits. Created in hosted mode too, so a plain second
     // start from the Start menu finds it and opens Settings instead of a second dock; a hosted
     // re-entry after a quit finds our own handle (already exists) and simply runs on.
-    let already = shell && unsafe { CreateMutexW(None, false, windows::core::w!(r"Local\zlagdock-dock")).is_ok() && GetLastError() == ERROR_ALREADY_EXISTS };
-    if already && !hosted {
-        if !has("--autostart") && !has("--logon") {
+    let already = shell && mutex_taken(hosted);
+    if already {
+        if !hosted && !has("--autostart") && !has("--logon") {
             settings_proc::open_settings(None);
         }
         return 0;
