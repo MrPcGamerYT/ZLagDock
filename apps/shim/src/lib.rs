@@ -68,7 +68,7 @@ const DOCK_EXE: &str = "ZLagDock.exe";
 
 static MODULE: AtomicUsize = AtomicUsize::new(0);
 
-extern "system" {
+unsafe extern "system" {
     // Declared directly: two calls whose windows-crate shapes are the only ones this crate
     // has no in-repo precedent for. kernel32, plain Win32.
     fn GetModuleFileNameW(module: *mut c_void, filename: *mut u16, size: u32) -> u32;
@@ -100,7 +100,7 @@ pub unsafe extern "system" fn DllGetClassObject(clsid: *const GUID, iid: *const 
     if unsafe { *iid } != IID_IUNKNOWN && unsafe { *iid } != IID_ICLASSFACTORY {
         return E_NOINTERFACE_HR;
     }
-    let factory = Box::into_raw(Box::new(Factory { vtable: &FACTORY_VTABLE, refs: AtomicU32::new(1) }));
+    let factory = unsafe { Box::into_raw(Box::new(Factory { vtable: &FACTORY_VTABLE, refs: AtomicU32::new(1) })) };
     unsafe { *ppv = factory as *mut c_void };
     S_OK_HR
 }
@@ -239,7 +239,7 @@ unsafe extern "system" fn factory_create_instance(_this: *mut c_void, _outer: *m
     if unsafe { *riid } != IID_IUNKNOWN {
         return E_NOINTERFACE_HR;
     }
-    let obj = Box::into_raw(Box::new(ShimObject { vtable: &SHIM_VTABLE, refs: AtomicU32::new(1) }));
+    let obj = unsafe { Box::into_raw(Box::new(ShimObject { vtable: &SHIM_VTABLE, refs: AtomicU32::new(1) })) };
     unsafe { *ppv = obj as *mut c_void };
     S_OK_HR
 }
