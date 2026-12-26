@@ -305,6 +305,13 @@ if (-not $bar) {
     Stop-Process -Id $dock.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $marker.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $trayApp.Id -Force -ErrorAction SilentlyContinue; Complete-Test
 }
 Record 'dock-bar-found' $true ("pid={0} rect={1},{2}-{3},{4} W={5}" -f $dock.Id, $bar.L, $bar.T, $bar.R, $bar.B, $bar.W)
+try {
+    $sraw = Get-Content (Join-Path $env:APPDATA 'ZLagDock\settings.json') -Raw
+    $sj = $sraw | ConvertFrom-Json
+    $wl = '<no widgets>'
+    if ($sj.widgets) { $wl = (@($sj.widgets) | ForEach-Object { "$($_.kind)/$($_.place)" }) -join ',' }
+    Record 'diag-settingsfile' $false ("widgets: {0}; expandWidgets={1} floating={2} fullWidth={3} schema={4}" -f $wl, $sj.expandWidgets, $sj.floating, $sj.fullWidth, $sj.schema)
+} catch { Record 'diag-settingsfile' $false ("settings file read threw: " + $_.Exception.Message) }
 # The pill is drawn inside a taller window (magnification space above it): find the row that
 # actually crosses the pills (several segments) instead of trusting a height fraction.
 $bestY = $bar.PillY; $bestN = -1
@@ -474,7 +481,8 @@ if ($np -and $np.MainWindowHandle -ne 0) {
     [ZT]::Click(60, 60)
     Start-Sleep -Seconds 2
     Save-Screen '09-restored-smart-back'
-    $smartBack = [bool](Get-Bar $dock.Id)
+    $smartBack = $false
+    for ($i = 0; $i -lt 10 -and -not $smartBack; $i++) { Start-Sleep -Milliseconds 700; $smartBack = [bool](Get-Bar $dock.Id) }
     Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue
 } else {
     Save-Screen '08-maximized-smart'
@@ -487,6 +495,7 @@ Inspect 'crash-resilience' '205 lock sites poison-tolerant; tray drag cannot pan
 Stop-Process -Id $dock.Id -Force -ErrorAction SilentlyContinue
 Stop-Process -Id $trayApp.Id -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
+Remove-Item (Join-Path $env:TEMP 'zlagdock-shim.log') -ErrorAction SilentlyContinue
 $bin = Split-Path $Exe -Parent
 $shimSrc = Join-Path $bin 'ZLagDockShim.dll'
 if (-not (Test-Path $shimSrc)) { $shimSrc = Join-Path $bin 'zlagdock_shim.dll' }
@@ -497,6 +506,7 @@ $sso = "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObje
 $delay = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad'
 $clsidKey = "HKCU\Software\Classes\CLSID\$clsid\InprocServer32"
 reg add $sso /ve /d $dll /f | Out-Null
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /ve /d $dll /f | Out-Null
 reg add $sso /v ThreadingModel /d Apartment /f | Out-Null
 reg add $delay /v ZLagDock /d $clsid /f | Out-Null
 New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad' -Name $clsid -Value '' -Force | Out-Null
@@ -541,6 +551,23 @@ $expMods = ''
 try { foreach ($e in $exps) { $x = ((& tasklist /FI "PID eq $($e.Id)" /M) | Where-Object { $_ -match 'lag' }) -join ' ; '; if ($x) { $expMods += "pid $($e.Id): $x " } } } catch { $expMods = 'tasklist threw' }
 Record 'diag-expmods' $true ("lag modules: {0}" -f $expMods)
 Record 'sec6-c' $true 'shim scan done'
+$shimLogPath = Join-Path $env:TEMP 'zlagdock-shim.log'
+$sl = if (Test-Path $shimLogPath) { ((Get-Content $shimLogPath -Tail 6) -join ' | ') } else { 'no shim log file' }
+Record 'diag-shimlog' $true $sl
+$ccRes = 'not tried'
+try {
+    $tt = [Type]::GetTypeFromCLSID([Guid]$clsid)
+    $oo = [Activator]::CreateInstance($tt)
+    $ccRes = 'created OK'
+    if ($oo) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($oo) }
+} catch { $ccRes = 'threw HR=0x{0:X8} {1}' -f $_.Exception.HResult, $_.Exception.Message }
+Record 'diag-cocreate' $true $ccRes
+Start-Sleep -Seconds 3
+$sl2 = if (Test-Path $shimLogPath) { ((Get-Content $shimLogPath -Tail 8) -join ' | ') } else { 'no shim log file' }
+Record 'diag-shimlog2' $true $sl2
+$psbar = $null
+try { $aw = [ZT]::AnyWin($PID); if ($aw) { $pp = $aw -split ' '; if (([int]$pp[4]) -le 220) { $psbar = $aw } } } catch { }
+Record 'diag-hosted-in-ps' ([bool]$psbar) ("hosted bar in test-process pid {0}: {1}" -f $PID, $(if ($psbar) { $psbar } else { 'none' }))
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null

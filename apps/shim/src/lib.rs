@@ -79,6 +79,16 @@ pub unsafe extern "system" fn DllMain(hinst: HINSTANCE, reason: u32, _reserved: 
 }
 
 #[unsafe(no_mangle)]
+/// Best-effort trace to %TEMP%\zlagdock-shim.log: Explorer swallows activation failures
+/// silently, so the visual test reads this to see how far loading got.
+fn shimlog(msg: &str) {
+    let dir = std::env::var_os("TEMP").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("."));
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("zlagdock-shim.log")) {
+        use std::io::Write;
+        let _ = writeln!(f, "pid={} {msg}", std::process::id());
+    }
+}
+
 pub unsafe extern "system" fn DllGetClassObject(clsid: *const GUID, iid: *const GUID, ppv: *mut *mut c_void) -> HRESULT {
     if ppv.is_null() {
         return E_POINTER_HR;
@@ -88,11 +98,14 @@ pub unsafe extern "system" fn DllGetClassObject(clsid: *const GUID, iid: *const 
         return E_INVALIDARG_HR;
     }
     if unsafe { *clsid } != CLSID {
+        shimlog("DllGetClassObject: CLSID mismatch");
         return CLASS_NOT_AVAILABLE_HR;
     }
     if unsafe { *iid } != IID_IUNKNOWN && unsafe { *iid } != IID_ICLASSFACTORY {
+        shimlog("DllGetClassObject: IID mismatch");
         return E_NOINTERFACE_HR;
     }
+    shimlog("DllGetClassObject: factory ok");
     let factory = unsafe { Box::into_raw(Box::new(Factory { vtable: &FACTORY_VTABLE, refs: AtomicU32::new(1) })) };
     unsafe { *ppv = factory as *mut c_void };
     S_OK_HR
@@ -229,9 +242,12 @@ unsafe extern "system" fn factory_create_instance(_this: *mut c_void, _outer: *m
         return E_INVALIDARG_HR;
     }
     start_host();
+    shimlog("CreateInstance called");
     if unsafe { *riid } != IID_IUNKNOWN {
+        shimlog("CreateInstance: IID not IUnknown");
         return E_NOINTERFACE_HR;
     }
+    shimlog("CreateInstance: object ok");
     let obj = unsafe { Box::into_raw(Box::new(ShimObject { vtable: &SHIM_VTABLE, refs: AtomicU32::new(1) })) };
     unsafe { *ppv = obj as *mut c_void };
     S_OK_HR
@@ -272,12 +288,15 @@ fn register() -> bool {
     let key = format!("{SSO}\\{}", clsid_braced());
     let server = format!("{key}\\InprocServer32");
     let clsid = format!("Software\\Classes\\CLSID\\{}\\InprocServer32", clsid_braced());
-    set_at(&server, "", &dll)
+    let ok = set_at(&key, "", &dll)
+        && set_at(&server, "", &dll)
         && set_at(&server, "ThreadingModel", "Apartment")
         && set_at(DELAY, "ZLagDock", &clsid_braced())
         && set_at(DELAY, &clsid_braced(), "")
         && set_at(&clsid, "", &dll)
-        && set_at(&clsid, "ThreadingModel", "Apartment")
+        && set_at(&clsid, "ThreadingModel", "Apartment");
+    shimlog(if ok { "register ok" } else { "register FAILED" });
+    ok
 }
 
 fn unregister() {
@@ -311,7 +330,9 @@ fn start_host() {
             while !autostart_on() {
                 std::thread::sleep(std::time::Duration::from_secs(2));
             }
+            shimlog("autostart on: hosting");
             zlagdock_dock::hosted_entry(module);
+            shimlog("hosted_entry returned");
         })
         .ok();
 }

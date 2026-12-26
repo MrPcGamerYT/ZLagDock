@@ -130,6 +130,7 @@ LangString deleteAppData ${LANG_SPANISHINTERNATIONAL} "Eliminar también los aju
 
 ; Registers the proxy shim with Explorer (per user): HKCU ShellServiceObjects + delay-load.
 !macro ShimRegister
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}" "" "$INSTDIR\ZLagDockShim.dll"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}\InprocServer32" "" "$INSTDIR\ZLagDockShim.dll"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}\InprocServer32" "ThreadingModel" "Apartment"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" "ZLagDock" "${SHIMCLSID}"

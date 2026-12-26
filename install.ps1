@@ -226,6 +226,7 @@ param([switch]$Stable, [switch]$Yes, [switch]$Uninstall)
                 New-Item $sso -Force | Out-Null
                 Set-ItemProperty $sso '(Default)' $shimDll
                 Set-ItemProperty $sso ThreadingModel Apartment
+                Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" '(Default)' $shimDll
                 $com = "HKCU:\Software\Classes\CLSID\$clsid\InprocServer32"
                 New-Item $com -Force | Out-Null
                 Set-ItemProperty $com '(Default)' $shimDll
