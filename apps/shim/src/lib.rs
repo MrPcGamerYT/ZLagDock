@@ -18,7 +18,6 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::Once;
 
 use windows::Win32::Foundation::{CloseHandle, HINSTANCE};
 use windows::Win32::System::Registry::{

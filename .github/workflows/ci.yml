@@ -21,7 +21,13 @@ jobs:
         run: ./scripts/new-widget.ps1 cicheck -DryRun
 
       - name: Test
-        run: cargo test -p zlagdock-core -p zlagdock-dock
+        shell: pwsh
+        run: |
+          $out = cargo test -p zlagdock-core -p zlagdock-dock 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          ($out -split "`n") | Where-Object { $_ -match 'FAILED|failures:|panicked at|^    \S+\s*$' } | Select-Object -First 40 | ForEach-Object { Write-Host "::error::$_" }
+          if ($code -ne 0) { exit $code }
 
       - name: Build ZLagDock.exe
         run: cargo build --release -p zlagdock-dock
