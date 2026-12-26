@@ -1551,6 +1551,9 @@ static FITTED: Mutex<Option<(isize, Instant, u32)>> = Mutex::new(None);
 /// other edges and the resize borders that spill past them stay as Windows put them.
 unsafe fn fit_maximized(dock: HWND, h: HWND, m: RECT, work: RECT, r: RECT) {
     let Some((at, th)) = crate::shell::taskbar::strip(dock) else { return };
+    if th == 0 {
+        return; // no strip reserved (auto-hide or floating overlay): the window may reach the edge
+    }
     use crate::settings::Position;
     // Invisible resize border, as on the other edges (measured on one away from the bar).
     let b = if at == Position::Left { (r.bottom - work.bottom).clamp(0, 32) } else { (work.left - r.left).clamp(0, 32) };

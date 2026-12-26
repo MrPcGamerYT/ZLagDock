@@ -136,9 +136,9 @@ fn cat_name(c: &str, es: bool) -> String {
     }
 }
 
-/// A category's tint (a new one: Z LAG Dock's blue, as the accent by default).
+/// A category's tint (a new one: the accent's violet by default).
 fn tint(c: &str) -> Color {
-    let v = CATS.iter().find(|x| x.0 == c).map_or(0x4f9dff, |x| x.3);
+    let v = CATS.iter().find(|x| x.0 == c).map_or(0x7c6cff, |x| x.3);
     Color::from_rgb_u8((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 

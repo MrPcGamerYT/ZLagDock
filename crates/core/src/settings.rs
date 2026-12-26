@@ -610,12 +610,12 @@ impl Default for Settings {
             widget_panels_on_click: false,
             expand_widgets: false,
             lock_bar: false,
-            auto_hide: false,
-            auto_hide_full: false,
+            auto_hide: true,
+            auto_hide_full: true,
             win_numbers: true,
             bubble_order: Vec::new(),
             radius: 22.0,
-            accent: "#4f9dff".into(),
+            accent: "#7c6cff".into(),
             schema: SCHEMA,
         }
     }

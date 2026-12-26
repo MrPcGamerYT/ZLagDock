@@ -297,7 +297,7 @@ impl Navigation {
         let Some(ui) = self.ui.upgrade() else { return };
         let page = text.split('\t').next().unwrap_or_default();
         // A `Z LAG Dock:news` link (the bar's notifications) is page "news".
-        let page = page.strip_prefix("Z LAG Dock:").map_or(page, |p| p.trim_matches('/'));
+        let page = page.strip_prefix("ZLagDock:").map_or(page, |p| p.trim_matches('/'));
         if let Some(i) = ui.global::<Nav>().get_pages().iter().position(|p| p.id.as_str() == page) {
             self.go(i as i32);
         }

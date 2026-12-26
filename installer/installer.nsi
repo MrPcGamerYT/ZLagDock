@@ -1,11 +1,11 @@
 ; Z LAG Dock's installer: `makensis /DVERSION=x.y.z[-nightly.n] installer\installer.nsi` after
-; `cargo build --release -p zlagdock-dock` (CI: .github/workflows/build.yml). One exe, Z LAG Dock.exe: the
+; `cargo build --release -p zlagdock-dock` (CI: .github/workflows/release.yml). One exe, ZLagDock.exe: the
 ; bar, and Settings with `--settings`.
 ;
 ; It installs where the Tauri-built installers did and writes what they wrote (the same uninstall
 ; key, install path key, uninstall.exe, shortcut and its AppUserModelId, the "start with Windows"
 ; value), so it updates any Z LAG Dock installed before, theirs included: their Settings exe
-; (Z LAG Dock-settings.exe) and its WebView2 data are removed. Command line, as theirs (update.rs runs
+; (ZLagDock-settings.exe) and its WebView2 data are removed. Command line, as theirs (update.rs runs
 ; `/S /UPDATE /R /ARGS --updated`):
 ;   /S       silent             /P   passive (progress only)   /NS  no shortcuts
 ;   /UPDATE  an update: shortcuts and the autostart value stay as they are
@@ -18,17 +18,24 @@ SetCompressor /SOLID lzma
 !ifndef VERSION
   !error "makensis /DVERSION=x.y.z installer\installer.nsi"
 !endif
-; The dock, as cargo builds it (renamed Z LAG Dock.exe when installed).
+; The dock, as cargo builds it (renamed ZLagDock.exe when installed).
 !ifndef DOCK
   !define DOCK "..\target\release\ZLagDock.exe"
 !endif
 !ifndef OUTFILE
   !define OUTFILE "..\target\release\bundle\nsis\ZLagDock_${VERSION}_x64-setup.exe"
 !endif
+; The Explorer proxy shim (apps/shim): cargo names its output zlagdock_shim.dll; installed as
+; ZLagDockShim.dll beside the dock. Registered per-user (ShellServiceObjects) when the dock
+; starts with Windows: Explorer loads it at shell start and it starts the dock (no logon wait).
+!ifndef SHIM
+  !define SHIM "..\target\release\zlagdock_shim.dll"
+!endif
+!define SHIMCLSID "{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}"
 
 !define PRODUCTNAME "Z LAG Dock"
 !define MANUFACTURER "Z LAG Dock"
-!define MAINBINARYNAME "Z LAG Dock"
+!define MAINBINARYNAME "ZLagDock"
 ; Windows' notifications come from this AppUserModelId (crates/core sources/notifications.rs):
 ; the Start menu shortcut carries it.
 !define BUNDLEID "xyz.ZLagDock.app"
@@ -73,8 +80,8 @@ Var UpdateMode
 Var NoShortcutMode
 ; "Start with Windows" as it was before this installer ran (an old uninstaller run first deletes it;
 ; passive and silent installs have no finish page to ask).
-Var Z LAG DockRunSaved
-Var Z LAG DockAutostart
+Var ZLagDockRunSaved
+Var ZLagDockAutostart
 Var DeleteAppDataCheckbox
 Var DeleteAppDataCheckboxState
 
@@ -92,13 +99,13 @@ Var DeleteAppDataCheckboxState
 ; The finish page: start Z LAG Dock, a desktop shortcut, and Z LAG Dock's own box: start with Windows.
 !define MUI_FINISHPAGE_NOAUTOCLOSE
 !define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_FUNCTION RunZ LAG Dock
+!define MUI_FINISHPAGE_RUN_FUNCTION RunZLagDock
 !define MUI_FINISHPAGE_SHOWREADME
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "$(createDesktop)"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateDesktopShortcut
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
-!define MUI_PAGE_CUSTOMFUNCTION_SHOW Z LAG DockFinishShow
-!define MUI_PAGE_CUSTOMFUNCTION_LEAVE Z LAG DockFinishLeave
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW ZLagDockFinishShow
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE ZLagDockFinishLeave
 !insertmacro MUI_PAGE_FINISH
 
 ; ---- Uninstaller pages: confirm (with "delete the app data"), progress ----
@@ -120,6 +127,13 @@ LangString deleteAppData ${LANG_ENGLISH} "Delete Z LAG Dock's settings too"
 LangString deleteAppData ${LANG_SPANISHINTERNATIONAL} "Eliminar también los ajustes de Z LAG Dock"
 
 ; ---- Shell helpers (System plugin: results only in $0-$9) ----
+
+; Registers the proxy shim with Explorer (per user): HKCU ShellServiceObjects + delay-load.
+!macro ShimRegister
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}\InprocServer32" "" "$INSTDIR\ZLagDockShim.dll"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}\InprocServer32" "ThreadingModel" "Apartment"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" "ZLagDock" "${SHIMCLSID}"
+!macroend
 
 ; Gives shortcut `lnk` Z LAG Dock's AppUserModelId: Windows shows Z LAG Dock's notifications under it.
 !macro SetLnkAppUserModelId lnk
@@ -162,24 +176,24 @@ LangString deleteAppData ${LANG_SPANISHINTERNATIONAL} "Eliminar también los aju
   ${EndIf}
 !macroend
 
-; Closes Z LAG Dock.exe (the bar and Settings) like `taskkill` does (WM_CLOSE: the bar gives the shell
+; Closes ZLagDock.exe (the bar and Settings) like `taskkill` does (WM_CLOSE: the bar gives the shell
 ; back), waits up to 5 s, then forces it; then gives the taskbar back (harmless after a clean
-; exit). The Tauri-era Settings (Z LAG Dock-settings.exe, which may be what started this update) goes
+; exit). The Tauri-era Settings (ZLagDock-settings.exe, which may be what started this update) goes
 ; too.
 !macro ZLAGDOCK_CLOSE
-  nsExec::Exec 'taskkill /IM Z LAG Dock-settings.exe'
+  nsExec::Exec 'taskkill /IM ZLagDock-settings.exe'
   Pop $0
-  nsExec::Exec 'taskkill /IM Z LAG Dock.exe'
+  nsExec::Exec 'taskkill /IM ZLagDock.exe'
   Pop $0
   StrCpy $1 0
   ${Do}
-    nsExec::Exec 'cmd /c tasklist /FI "IMAGENAME eq Z LAG Dock.exe" /NH | find /I "Z LAG Dock.exe"'
+    nsExec::Exec 'cmd /c tasklist /FI "IMAGENAME eq ZLagDock.exe" /NH | find /I "ZLagDock.exe"'
     Pop $0
     ${If} $0 <> 0
       ${Break}
     ${EndIf}
     ${If} $1 >= 25
-      nsExec::Exec 'taskkill /F /IM Z LAG Dock.exe'
+      nsExec::Exec 'taskkill /F /IM ZLagDock.exe'
       Pop $0
       Sleep 500
       ${Break}
@@ -187,15 +201,15 @@ LangString deleteAppData ${LANG_SPANISHINTERNATIONAL} "Eliminar también los aju
     Sleep 200
     IntOp $1 $1 + 1
   ${Loop}
-  nsExec::Exec 'taskkill /F /IM Z LAG Dock-settings.exe'
+  nsExec::Exec 'taskkill /F /IM ZLagDock-settings.exe'
   Pop $0
-  ${If} ${FileExists} "$INSTDIR\Z LAG Dock.exe"
-    ExecWait '"$INSTDIR\Z LAG Dock.exe" --restore-taskbar'
+  ${If} ${FileExists} "$INSTDIR\ZLagDock.exe"
+    ExecWait '"$INSTDIR\ZLagDock.exe" --restore-taskbar'
   ${EndIf}
 !macroend
 
 Function .onInit
-  ReadRegStr $Z LAG DockRunSaved HKCU "${RUNKEY}" "${PRODUCTNAME}"
+  ReadRegStr $ZLagDockRunSaved HKCU "${RUNKEY}" "${PRODUCTNAME}"
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
     StrCpy $PassiveMode 1
@@ -218,11 +232,12 @@ Section Install
   SetOutPath $INSTDIR
   !insertmacro ZLAGDOCK_CLOSE
 
-  File "/oname=Z LAG Dock.exe" "${DOCK}"
+  File "/oname=${MAINBINARYNAME}.exe" "${DOCK}"
+  File "/oname=ZLagDockShim.dll" "${SHIM}"
 
   ; What the Tauri-built Z LAG Dock left: its Settings exe and that exe's WebView2 data (settings.json
   ; and the rest live in %APPDATA%\Z LAG Dock and stay).
-  Delete "$INSTDIR\Z LAG Dock-settings.exe"
+  Delete "$INSTDIR\ZLagDock-settings.exe"
   RMDir /r "$LOCALAPPDATA\${BUNDLEID}"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -244,7 +259,7 @@ Section Install
   WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" "$0"
 
   ; The Start menu shortcut: kept up to date when there's one (the Tauri-era one opened its
-  ; Settings exe: now Z LAG Dock.exe, which starts the bar or, running, opens Settings), made on a
+  ; Settings exe: now ZLagDock.exe, which starts the bar or, running, opens Settings), made on a
   ; fresh install.
   ${If} ${FileExists} "$SMPROGRAMS\${PRODUCTNAME}.lnk"
     Call CreateStartShortcut
@@ -266,9 +281,10 @@ Section Install
 
   ; After a forced close (or an old uninstaller) the taskbar may be hidden: give it back. Then
   ; "start with Windows" as it was; the finish page's box still decides in an interactive install.
-  ExecWait '"$INSTDIR\Z LAG Dock.exe" --restore-taskbar'
-  ${If} $Z LAG DockRunSaved != ""
-    WriteRegStr HKCU "${RUNKEY}" "${PRODUCTNAME}" '"$INSTDIR\Z LAG Dock.exe" --autostart'
+  ExecWait '"$INSTDIR\ZLagDock.exe" --restore-taskbar'
+  ${If} $ZLagDockRunSaved != ""
+    WriteRegStr HKCU "${RUNKEY}" "${PRODUCTNAME}" '"$INSTDIR\ZLagDock.exe" --autostart'
+    !insertmacro ShimRegister
   ${EndIf}
 
   ${If} $PassiveMode = 1
@@ -288,7 +304,7 @@ Function .onInstSuccess
   ${EndIf}
 FunctionEnd
 
-Function RunZ LAG Dock
+Function RunZLagDock
   Exec '"$INSTDIR\${MAINBINARYNAME}.exe"'
 FunctionEnd
 
@@ -304,18 +320,21 @@ FunctionEnd
 
 ; Under MUI's two boxes (run at 90u, desktop shortcut at 110u), the same look. The value is the
 ; one Settings › General writes (crates/core/src/shell/autostart.rs): "<exe>" --autostart.
-Function Z LAG DockFinishShow
+Function ZLagDockFinishShow
   ${NSD_CreateCheckbox} 120u 130u 195u 10u "$(zlagdockAutostart)"
-  Pop $Z LAG DockAutostart
-  SetCtlColors $Z LAG DockAutostart "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
-  ${NSD_Check} $Z LAG DockAutostart
+  Pop $ZLagDockAutostart
+  SetCtlColors $ZLagDockAutostart "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
+  ${NSD_Check} $ZLagDockAutostart
 FunctionEnd
-Function Z LAG DockFinishLeave
-  ${NSD_GetState} $Z LAG DockAutostart $0
+Function ZLagDockFinishLeave
+  ${NSD_GetState} $ZLagDockAutostart $0
   ${If} $0 = ${BST_CHECKED}
-    WriteRegStr HKCU "${RUNKEY}" "${PRODUCTNAME}" '"$INSTDIR\Z LAG Dock.exe" --autostart'
+    WriteRegStr HKCU "${RUNKEY}" "${PRODUCTNAME}" '"$INSTDIR\ZLagDock.exe" --autostart'
+    !insertmacro ShimRegister
   ${Else}
     DeleteRegValue HKCU "${RUNKEY}" "${PRODUCTNAME}"
+    DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" "ZLagDock"
   ${EndIf}
 FunctionEnd
 
@@ -369,10 +388,11 @@ FunctionEnd
 Section Uninstall
   !insertmacro ZLAGDOCK_CLOSE
   ; Z LAG Dock is leaving for good: Explorer's taskbar gets the apps' badges and progress back.
-  ExecWait '"$INSTDIR\Z LAG Dock.exe" --restore-taskband'
+  ExecWait '"$INSTDIR\ZLagDock.exe" --restore-taskband'
 
-  Delete "$INSTDIR\Z LAG Dock.exe"
-  Delete "$INSTDIR\Z LAG Dock-settings.exe"
+  Delete "$INSTDIR\ZLagDock.exe"
+  Delete "$INSTDIR\ZLagDockShim.dll"
+  Delete "$INSTDIR\ZLagDock-settings.exe"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
 
@@ -381,13 +401,15 @@ Section Uninstall
     Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
     !insertmacro UnpinShortcut "$DESKTOP\${PRODUCTNAME}.lnk"
     Delete "$DESKTOP\${PRODUCTNAME}.lnk"
-    ; Started with Windows: the Run value and the "at log on" task (crates/core/src/shell/autostart.rs).
+    ; Started with Windows: the Run value, the proxy shim and the "at log on" task (crates/core/src/shell/autostart.rs).
     DeleteRegValue HKCU "${RUNKEY}" "${PRODUCTNAME}"
+    DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" "ZLagDock"
     ReadEnvStr $0 USERNAME
     nsExec::Exec 'schtasks /delete /tn "Z LAG Dock ($0)" /f'
     Pop $0
     ; The `Z LAG Dock:` links its notifications open (apps/dock/src/intro.rs).
-    DeleteRegKey HKCU "Software\Classes\Z LAG Dock"
+    DeleteRegKey HKCU "Software\Classes\ZLagDock"
   ${EndIf}
 
   DeleteRegKey HKCU "${UNINSTKEY}"
@@ -396,7 +418,7 @@ Section Uninstall
   ${AndIf} $UpdateMode <> 1
     DeleteRegKey HKCU "${MANUPRODUCTKEY}"
     DeleteRegKey /ifempty HKCU "${MANUKEY}"
-    RMDir /r "$APPDATA\Z LAG Dock"
+    RMDir /r "$APPDATA\ZLagDock"
     RMDir /r "$APPDATA\${BUNDLEID}"
     RMDir /r "$LOCALAPPDATA\${BUNDLEID}"
   ${EndIf}

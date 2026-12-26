@@ -26,6 +26,9 @@ jobs:
       - name: Build ZLagDock.exe
         run: cargo build --release -p zlagdock-dock
 
+      - name: Build ZLagDockShim.dll
+        run: cargo build --release -p zlagdock-shim
+
       - name: Version gate
         shell: pwsh
         run: |
@@ -36,7 +39,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ZLagDock-exe
-          path: target/release/ZLagDock.exe
+          path: |
+            target/release/ZLagDock.exe
+            target/release/zlagdock_shim.dll
           if-no-files-found: error
 
   # Performance budget: ZLagDock is a separate process, so explorer.exe must not grow

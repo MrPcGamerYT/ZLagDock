@@ -134,7 +134,7 @@ impl NewsSheet {
     /// it was that.
     pub fn route(&self, text: &str) -> bool {
         let page = text.split('\t').next().unwrap_or_default();
-        let page = page.strip_prefix("Z LAG Dock:").map_or(page, |p| p.trim_matches('/'));
+        let page = page.strip_prefix("ZLagDock:").map_or(page, |p| p.trim_matches('/'));
         if page != "news" {
             return false;
         }

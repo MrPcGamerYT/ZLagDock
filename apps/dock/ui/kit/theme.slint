@@ -8,7 +8,7 @@
 export global Kit {
     // The accent (settings `accent`) and the text drawn on it: dark on a light accent, white on a
     // dark one (popups/quick/kit.rs `on_accent`).
-    in property <color> accent: #4f9dff;
+    in property <color> accent: #7c6cff;
     in property <color> on-accent: #ffffff;
     // Spanish texts (settings `lang`), else English, or the language `lang` when there's one
     // besides English and Spanish: `tr` gives an English text in it (src/lang.rs).
@@ -22,7 +22,7 @@ export global Kit {
     in property <bool> still: false;
 
     // The palette.
-    out property <color> bg: #1c1d22;
+    out property <color> bg: #121319;
     out property <color> surface: #ffffff0b; // rgb(255 255 255 / 0.045)
     out property <color> line: #ffffff13; // 0.075
     out property <color> text: #f2f3f6;
@@ -35,10 +35,10 @@ export global Kit {
     out property <color> fill-hover: #ffffff1a; // 0.1
     out property <color> stroke: #ffffff1a; // 0.1
     out property <color> sunken: #00000040; // rgb(0 0 0 / 0.25)
-    out property <color> popup: #24252cfa; // rgb(36 37 44 / 0.98)
+    out property <color> popup: #1b1d29fa; // rgb(27 29 41 / 0.98)
     // The wallpaper under every preview and thumbnail: grey, so what's on it (the user's style,
     // their colours, a widget) is the only thing with colour.
-    out property <brush> wall: @linear-gradient(160deg, #59606d 0%, #363b45 100%);
+    out property <brush> wall: @linear-gradient(160deg, #4b4668 0%, #232635 100%);
 
     // Type: body 13 px, controls 12.5 px, hints 12 px, group titles 12 px semibold.
     out property <length> body: 13px;

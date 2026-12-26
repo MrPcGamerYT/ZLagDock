@@ -189,13 +189,13 @@ pub(super) const HARDWARE: &str = "7820AE78-23E3-4229-82C1-E41CB67D5B9C";
 /// notification area" is on; dropped (`on_changed`): Z LAG Dock's own `BLUETOOTH` replaces it.
 pub(super) const WIN_BLUETOOTH: &str = "6DA68F06-00F1-4E6E-8158-7F1FFD4F9DB9";
 /// Z LAG Dock's status icons (made here, not GUIDs: no app can register these ids).
-pub(super) const MIC: &str = "Z LAG Dock.mic";
-pub(super) const AWAKE: &str = "Z LAG Dock.awake";
+pub(super) const MIC: &str = "ZLagDock.mic";
+pub(super) const AWAKE: &str = "ZLagDock.awake";
 /// Z LAG Dock's drawings of Windows 11's Bluetooth icon and notifications bell (same: not GUIDs).
-pub(super) const BLUETOOTH: &str = "Z LAG Dock.bluetooth";
-pub(super) const NOTIFY: &str = "Z LAG Dock.notifications";
+pub(super) const BLUETOOTH: &str = "ZLagDock.bluetooth";
+pub(super) const NOTIFY: &str = "ZLagDock.notifications";
 /// The input language indicator (Windows 11's, left of its other icons).
-pub(super) const KEYBOARD: &str = "Z LAG Dock.keyboard";
+pub(super) const KEYBOARD: &str = "ZLagDock.keyboard";
 pub(super) static MIC_ICON: LazyLock<core::Rgba> = LazyLock::new(sysicons::mic_muted_icon);
 pub(super) static MIC_ON_ICON: LazyLock<core::Rgba> = LazyLock::new(|| sysicons::mic_icon(false));
 pub(super) static AWAKE_ICON: LazyLock<core::Rgba> = LazyLock::new(|| sysicons::awake_icon(true));

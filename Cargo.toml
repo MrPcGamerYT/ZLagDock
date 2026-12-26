@@ -1,8 +1,8 @@
-# One workspace: the backend (crates/core) and the app (apps/dock: the bar, and Settings with
+# One workspace: the backend (crates/core), the app (apps/dock: the bar, Settings with
 # `--settings`). One Cargo.lock, one target/, one `cargo test --workspace`.
 [workspace]
 resolver = "3"
-members = ["crates/core", "apps/dock", "apps/dock/ui"]
+members = ["crates/core", "apps/dock", "apps/dock/ui", "apps/shim"]
 exclude = ["vendor"] # patched crates (see [patch.crates-io] below), not ours to test
 
 [profile.release]

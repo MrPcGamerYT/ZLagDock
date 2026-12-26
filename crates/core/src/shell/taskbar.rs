@@ -26,7 +26,7 @@ static HIDDEN: Mutex<bool> = Mutex::new(false);
 
 /// The user's original auto-hide state lives on disk so a crash or kill can still restore it.
 fn state_file() -> PathBuf {
-    std::env::temp_dir().join("Z LAG Dock-taskbar-state")
+    std::env::temp_dir().join("ZLagDock-taskbar-state")
 }
 
 /// Explorer's real taskbar. Our tray (tray.rs) registers a window of the same class,

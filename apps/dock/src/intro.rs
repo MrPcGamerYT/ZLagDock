@@ -11,7 +11,7 @@
 //! - Debloat's savings, once, a few minutes in (their memory out of RAM by then): what Z LAG Dock freed,
 //!   or could free with its switches on. Not told while too small to matter: asked again next start.
 //!
-//! The notifications open Settings through `Z LAG Dock:<page>`, registered here for this user (HKCU;
+//! The notifications open Settings through `ZLagDock:<page>`, registered here for this user (HKCU;
 //! the uninstaller deletes it), so they work whoever draws banners (Windows or Z LAG Dock).
 
 use crate::lang::{is_es, tr};
@@ -60,7 +60,7 @@ pub fn start(updated: bool) {
             if !told && show && crate::settings_app::show::Show::can() && !crate::popups::banners::quiet(false) {
                 crate::settings_proc::open_settings(Some("news")); // it marks them told
             } else if !told
-                && notifications::post(t("Z LAG Dock has been updated", "Z LAG Dock se ha actualizado"), &body, Some((t("See what's new", "Ver novedades"), "Z LAG Dock:news"))).is_ok() {
+                && notifications::post(t("Z LAG Dock has been updated", "Z LAG Dock se ha actualizado"), &body, Some((t("See what's new", "Ver novedades"), "ZLagDock:news"))).is_ok() {
                 _ = settings::update(|s| s.news_seen = latest.clone());
             }
         }
@@ -83,7 +83,7 @@ fn update(es: bool, nightly: bool) {
         return;
     }
     let body = if es { format!("Z LAG Dock {} está lista para instalarse.", u.version) } else { format!("Z LAG Dock {} is ready to install.", u.version) };
-    if notifications::post(t("Z LAG Dock update available", "Actualización de Z LAG Dock disponible"), &body, Some((t("Update", "Actualizar"), "Z LAG Dock:general"))).is_ok() {
+    if notifications::post(t("Z LAG Dock update available", "Actualización de Z LAG Dock disponible"), &body, Some((t("Update", "Actualizar"), "ZLagDock:general"))).is_ok() {
         _ = settings::update(|s| s.update_told = u.version.clone());
     }
 }
@@ -111,12 +111,12 @@ fn savings(es: bool) {
     } else {
         return;
     };
-    if notifications::post(&title, body, Some((t("See", "Ver"), "Z LAG Dock:debloat"))).is_ok() {
+    if notifications::post(&title, body, Some((t("See", "Ver"), "ZLagDock:debloat"))).is_ok() {
         _ = settings::update(|s| s.savings_told = true);
     }
 }
 
-/// `Z LAG Dock:<page>` opens Settings on that page (`--settings Z LAG Dock:<page>`; Settings drops the
+/// `ZLagDock:<page>` opens Settings on that page (`--settings Z LAG Dock:<page>`; Settings drops the
 /// scheme). Written on every start: it follows the install's folder.
 fn register() {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
@@ -127,9 +127,9 @@ fn register() {
         let name = name.map(HSTRING::from);
         unsafe { _ = RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), name.as_ref().unwrap_or(&HSTRING::new()), REG_SZ.0, Some(w.as_ptr().cast()), (w.len() * 2) as u32) };
     };
-    set(r"Software\Classes\Z LAG Dock", None, "URL:Z LAG Dock");
-    set(r"Software\Classes\Z LAG Dock", Some("URL Protocol"), "");
-    set(r"Software\Classes\Z LAG Dock\shell\open\command", None, &format!("\"{}\" --settings \"%1\"", exe.display()));
+    set(r"Software\Classes\ZLagDock", None, "URL:ZLagDock");
+    set(r"Software\Classes\ZLagDock", Some("URL Protocol"), "");
+    set(r"Software\Classes\ZLagDock\shell\open\command", None, &format!("\"{}\" --settings \"%1\"", exe.display()));
 }
 
 #[cfg(test)]

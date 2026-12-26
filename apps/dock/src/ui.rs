@@ -41,7 +41,7 @@ pub fn set_panel_look(s: &zlagdock_core::settings::Settings) {
 
 /// Whether text on a fill of colour (r, g, b) should be dark: its OKLab lightness over 0.65, as
 /// Settings' previews decide it (shared/fluent.css `--on-accent`). Windows' own dark-theme accent
-/// (#4cc2ff) and Z LAG Dock's default (#4f9dff) take dark text; a deep blue or red, white.
+/// (#4cc2ff) and Z LAG Dock's default violet (#7c6cff) take dark text; a deep blue or red, white.
 pub fn dark_on(r: u8, g: u8, b: u8) -> bool {
     let lin = |c: u8| {
         let c = c as f32 / 255.0;

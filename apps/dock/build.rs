@@ -8,7 +8,7 @@ use std::{env, fs, path::PathBuf};
 fn main() {
     let dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let icon = dir.join("assets/icon.ico");
-    let manifest = dir.join("Z LAG Dock.exe.manifest");
+    let manifest = dir.join("ZLagDock.exe.manifest");
     for p in [&icon, &manifest] {
         println!("cargo:rerun-if-changed={}", p.display());
     }
@@ -49,9 +49,9 @@ BEGIN
       VALUE "CompanyName", "Z LAG Dock"
       VALUE "FileDescription", "Z LAG Dock"
       VALUE "FileVersion", "{version}"
-      VALUE "InternalName", "Z LAG Dock"
+      VALUE "InternalName", "ZLagDock"
       VALUE "LegalCopyright", "MIT License"
-      VALUE "OriginalFilename", "Z LAG Dock.exe"
+      VALUE "OriginalFilename", "ZLagDock.exe"
       VALUE "ProductName", "Z LAG Dock"
       VALUE "ProductVersion", "{version}"
     END
@@ -65,7 +65,7 @@ END
         icon = path(&icon),
         manifest = path(&manifest),
     );
-    let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("Z LAG Dock.rc");
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("ZLagDock.rc");
     fs::write(&out, rc).unwrap();
     embed_resource::compile(&out, embed_resource::NONE).manifest_required().unwrap();
 }

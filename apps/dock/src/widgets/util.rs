@@ -10,9 +10,9 @@ pub fn hex_rgb(s: &str) -> Option<u32> {
     (h.len() == 6).then(|| u32::from_str_radix(h, 16).ok()).flatten()
 }
 
-/// The user's accent color; Settings' default (#4f9dff) when it doesn't parse.
+/// The user's accent color; Z LAG Dock's default violet when it doesn't parse.
 pub fn accent(s: &Settings) -> Color {
-    crate::apps::hex(&s.accent).unwrap_or(Color::from_rgb_u8(0x4f, 0x9d, 0xff))
+    crate::apps::hex(&s.accent).unwrap_or(Color::from_rgb_u8(0x7c, 0x6c, 0xff))
 }
 
 pub fn now_ms() -> f64 {

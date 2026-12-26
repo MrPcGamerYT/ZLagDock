@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="t">
   <!-- Source of social-preview.png (GitHub > Settings > Social preview). Light only. -->
-  <title id="t">lumbak: taskbar, Start and notifications, rebuilt your way</title>
+  <title id="t">Z LAG Dock: taskbar, Start and notifications, rebuilt your way</title>
   <style>
     .card { fill: #f3f3f1; }
     .edge { stroke: #000; stroke-opacity: .08; }
@@ -51,7 +51,7 @@
     <rect class="card" width="1280" height="640"/>
     <!-- The banner's desktop corner, 1.22 times, its bar on the bottom edge -->
     <g transform="translate(-281.6 152) scale(1.22)">
-    <!-- Right: a corner of a desktop with lumbak on it -->
+    <!-- Right: a corner of a desktop with Z LAG Dock on it -->
     <rect x="712" y="36" width="620" height="420" rx="16" fill="url(#wall)"/>
     <rect class="edge" x="712.5" y="36.5" width="620" height="420" rx="15.5" fill="none"/>
 
@@ -151,13 +151,13 @@
 
     <use href="#mark" x="72" y="64" width="72" height="72"/>
     <g font-family="'Segoe UI Variable Display','Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif">
-      <text class="ink" x="158" y="120" font-size="56" font-weight="700">lumbak</text>
+      <text class="ink" x="158" y="120" font-size="56" font-weight="700">Z LAG Dock</text>
       <text class="ink" x="80" y="292" font-size="54" font-weight="600">Taskbar, Start</text>
       <text class="ink" x="80" y="356" font-size="54" font-weight="600">and notifications,</text>
       <text class="ink" x="80" y="420" font-size="54" font-weight="600">rebuilt your way.</text>
       <text class="muted" x="80" y="484" font-size="22">Windows 7, 8.1, 10 or 11, a dock or a bar.</text>
       <text class="muted" x="80" y="516" font-size="22">Native Rust, idle at 0 % CPU.</text>
-      <text class="muted" x="80" y="584" font-size="20" font-weight="600">github.com/Joansitoh/lumbak</text>
+      <text class="muted" x="80" y="584" font-size="20" font-weight="600">github.com/MrPcGamerYT/ZLagDock</text>
     </g>
   </g>
 </svg>

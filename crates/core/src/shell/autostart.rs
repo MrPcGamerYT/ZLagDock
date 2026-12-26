@@ -6,6 +6,10 @@
 //!   start. Explorer starts Run apps late: after the desktop settles, one after another, often
 //!   10-30 s in. The task starts us with the session; the Run start then finds us running and exits.
 //!   The task obeys the switch: with the value gone or turned off it removes itself and exits.
+//! - The proxy shim (ZLagDockShim.dll, apps/shim): Explorer loads it as a shell service object
+//!   while the shell itself is coming up, and it starts "<dock exe>" --autostart at once. The
+//!   earliest start of the three; the others stay as fallbacks. It obeys the same switch (it
+//!   checks the Run value and StartupApproved before starting anything).
 //!
 //! The task goes through the Task Scheduler's COM API (ITaskService), always off the UI thread. Not
 //! schtasks.exe: an unsigned exe that runs schtasks /create with an XML it dropped in %TEMP% is what
@@ -16,7 +20,8 @@ use std::{path::Path, thread, time::Duration};
 use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW,
+    RegSetKeyValueW,
 };
 use windows::Win32::System::TaskScheduler::{ITaskFolder, ITaskService, TASK_CREATE_OR_UPDATE, TASK_LOGON_INTERACTIVE_TOKEN, TaskScheduler};
 use windows::Win32::System::Variant::VARIANT;
@@ -26,6 +31,10 @@ const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Startup apps / Task Manager's switch for each Run value: first byte odd = turned off.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const NAME: &str = "Z LAG Dock";
+/// The proxy shim's CLSID (apps/shim, installer/installer.nsi and install.ps1 keep the same).
+pub const SHIM_CLSID: &str = "{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}";
+const SSO: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects";
+const DELAY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad";
 /// The task's arguments; `--logon` tells the dock it came from the task.
 const TASK_ARGS: &str = "--autostart --logon";
 
@@ -83,8 +92,10 @@ pub fn autostart_set(exe: &Path, enabled: bool) -> Result<(), String> {
         _ = del_at(APPROVED, NAME);
         // Without the task the Run value still starts us, only later.
         task_create(exe);
+        shim_register(exe);
     } else {
         del_at(RUN, NAME).map_err(|e| e.to_string())?;
+        shim_unregister();
         task_delete();
     }
     Ok(())
@@ -96,6 +107,32 @@ pub fn ensure_task(exe: &Path) {
     if autostart_get(exe) && !task_points_at(exe) {
         task_create(exe);
     }
+    if autostart_get(exe) {
+        shim_register(exe);
+    }
+}
+
+/// Register ZLagDockShim.dll (beside `exe`) as a per-user shell service object, so Explorer
+/// loads it at shell start and the shim starts the dock. No-op when the DLL isn't there
+/// (an install from before it existed) or already registered.
+fn shim_register(exe: &Path) {
+    if get_at(DELAY, "ZLagDock").as_deref() == Some(SHIM_CLSID) {
+        return;
+    }
+    let dll = exe.with_file_name("ZLagDockShim.dll");
+    if !dll.exists() {
+        return;
+    }
+    let server = format!("{SSO}\\{SHIM_CLSID}\\InprocServer32");
+    let _ = set_at(&server, "", &dll.display().to_string());
+    let _ = set_at(&server, "ThreadingModel", "Apartment");
+    let _ = set_at(DELAY, "ZLagDock", SHIM_CLSID);
+}
+
+fn shim_unregister() {
+    let key = format!("{SSO}\\{SHIM_CLSID}");
+    unsafe { _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key)); }
+    let _ = del_at(DELAY, "ZLagDock");
 }
 
 /// Started by the task (`--logon`): go on only with the switch on. Off, the task removes itself.
@@ -287,9 +324,9 @@ mod tests {
     #[test]
     fn a_missing_shell_is_told_from_one_on_its_way() {
         let running = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert!(no_shell(&running(&["svchost.exe", "Z LAG Dock.exe"])));
-        assert!(!no_shell(&running(&["Explorer.EXE", "Z LAG Dock.exe"])));
-        assert!(!no_shell(&running(&["userinit.exe", "Z LAG Dock.exe"])));
+        assert!(no_shell(&running(&["svchost.exe", "ZLagDock.exe"])));
+        assert!(!no_shell(&running(&["Explorer.EXE", "ZLagDock.exe"])));
+        assert!(!no_shell(&running(&["userinit.exe", "ZLagDock.exe"])));
         assert!(!no_shell(&[]));
         assert!(!shell_missing()); // here, now
         assert!(crate::shell::debloat::session_procs().iter().any(|n| n.eq_ignore_ascii_case("explorer.exe")));

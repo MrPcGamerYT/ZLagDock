@@ -243,7 +243,17 @@ impl Tray {
     pub(super) fn drop_icon(&mut self, pr: Press, p: POINT) {
         let Some((id, _)) = self.drag.take() else { return };
         let mut rest: Vec<String> = self.pins.iter().filter(|x| **x != id).cloned().collect();
-        if inside(&pr.ctx.bar, p) {
+        // Where a drop pins again: the dock's whole length, a little inward of the bar (the tray
+        // bubble alone was too small a target to drag an icon back onto).
+        let (b, m) = (&pr.ctx.bar, &pr.ctx.mon);
+        let zone = match pr.ctx.edge {
+            Position::Bottom => RECT { left: m.left, right: m.right, top: b.top - 2 * (b.bottom - b.top), bottom: m.bottom },
+            Position::Top => RECT { left: m.left, right: m.right, top: m.top, bottom: b.bottom + 2 * (b.bottom - b.top) },
+            Position::Left => RECT { top: m.top, bottom: m.bottom, left: m.left, right: b.right + 2 * (b.right - b.left) },
+            Position::Right => RECT { top: m.top, bottom: m.bottom, left: b.left - 2 * (b.right - b.left), right: m.right },
+        };
+        let in_panel = self.panel.as_ref().filter(|pn| inside(&pn.rect, p));
+        if inside(&zone, p) && (in_panel.is_none() || pr.src != Src::Panel) {
             // Before the first shown icon whose middle is right of the pointer, the dragged one aside
             // (by id: the pins also hold icons not shown now, so a count of shown ones is no index).
             let next = self

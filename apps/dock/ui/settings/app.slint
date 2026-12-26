@@ -240,7 +240,7 @@ component Results inherits VerticalLayout {
 }
 
 export component SettingsUi inherits Window {
-    title: "Z LAG Dock";
+    title: "Z LAG Dock Settings";
     background: Kit.bg;
     default-font-family: "Segoe UI Variable Text"; // Windows 11's body font
     preferred-width: 1040px;
@@ -358,6 +358,19 @@ export component SettingsUi inherits Window {
                             font-weight: 700;
                             letter-spacing: 0.2px;
                             color: Kit.text;
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 41px;
+                        padding-right: 10px;
+                        padding-bottom: 14px;
+                        Text {
+                            text: Kit.t("SETTINGS", "AJUSTES");
+                            font-family: "Segoe UI Variable Display";
+                            font-size: 10px;
+                            font-weight: 600;
+                            letter-spacing: 2.4px;
+                            color: Kit.accent;
                         }
                     }
                     VerticalLayout {

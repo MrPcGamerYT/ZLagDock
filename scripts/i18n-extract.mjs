@@ -1,4 +1,4 @@
-// Lists every English text in the dock's sources (and the templates' in lumbak-core) with its Spanish one, for translators:
+// Lists every English text in the dock's sources (and the templates' in zlagdock-core) with its Spanish one, for translators:
 // node scripts/i18n-extract.mjs > strings.json   ({"English": "Español", ...})
 // The texts are Kit.t("en", "es") in Slint; in Rust t("en", "es") / tr(es, "en", "es"),
 // `if es { "es" } else { "en" }` (or `else { crate::lang::en("en") }`), en: / es: fields, Row("en", "es", ...)
@@ -32,7 +32,7 @@ const add = (en, es) => {
   if (en && en !== 'en' && !en.includes('\\{')) out[un(en)] = un(es); // "en": a language code; \{: a Slint interpolation, no fixed key
 };
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
-// Templates' names and lines live with their settings, in lumbak-core.
+// Templates' names and lines live with their settings, in zlagdock-core.
 const templates = path.join(root, '..', '..', 'crates', 'core', 'src', 'presets', 'catalog.rs');
 for (const f of [...walk(root), templates].filter((f) => /\.(rs|slint)$/.test(f))) {
   const src = fs.readFileSync(f, 'utf8');

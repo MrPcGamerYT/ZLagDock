@@ -765,8 +765,11 @@ impl Dock {
             self.ui.set_strip_y(self.strip.0);
             self.ui.set_strip_h(th);
             // Hiding by itself it takes no room: windows reach the edge. It stays registered (0 px
-            // deep), which is how it hears of F11 (`apps::watch_fullscreen`).
-            let want = (self.mon.rect, self.pos, if self.auto.0 { 0 } else { (th * k).round() as i32 });
+            // deep), which is how it hears of F11 (`apps::watch_fullscreen`). A floating pill/spread
+            // bar is an overlay too: reserving a full-width strip for a centred pill left an empty
+            // band under it and stopped maximized windows short of the edge.
+            let overlay = self.auto.0 || self.shape != Shape::Full;
+            let want = (self.mon.rect, self.pos, if overlay { 0 } else { (th * k).round() as i32 });
             // A template held on the bar leaves the strip as it is: moving it resizes every
             // maximized window and wakes Windows' taskbar, and then again on letting go.
             if self.reserved != Some(want) && (self.reserved.is_none() || !presets::peeking()) {

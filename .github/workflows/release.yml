@@ -44,6 +44,9 @@ jobs:
       - name: Build ZLagDock.exe
         run: cargo build --release -p zlagdock-dock
 
+      - name: Build ZLagDockShim.dll
+        run: cargo build --release -p zlagdock-shim
+
       # The build gate: the released version must be the real version in the EXE.
       - name: Version gate
         shell: pwsh
@@ -65,7 +68,8 @@ jobs:
           if (-not $setup) { throw 'installer was not produced' }
           Copy-Item $setup.FullName ZLagDockSetup.exe
           Copy-Item target/release/ZLagDock.exe .
-          Compress-Archive -Path ZLagDock.exe, LICENSE, NOTICE.md -DestinationPath ZLagDock.zip
+          Copy-Item target/release/zlagdock_shim.dll ZLagDockShim.dll
+          Compress-Archive -Path ZLagDock.exe, ZLagDockShim.dll, LICENSE, NOTICE.md -DestinationPath ZLagDock.zip
           foreach ($f in 'ZLagDock.zip', 'ZLagDockSetup.exe') {
             $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
             Set-Content "$f.sha256" "$h  $f"

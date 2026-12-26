@@ -3,8 +3,8 @@
 #   irm https://raw.githubusercontent.com/MrPcGamerYT/ZLagDock/main/install.ps1 | iex
 #
 # Options (as environment variables, since `iex` takes no arguments):
-#   $env:ZLAGDOCK_STABLE = 1    the newest stable release (0.5.0) instead of the newest build (every
-#                             change to main is a nightly, 0.5.0-nightly.356)
+#   $env:ZLAGDOCK_STABLE = 1    the newest stable release instead of the newest build (every
+#                             change to main is a nightly)
 #   $env:ZLAGDOCK_YES = 1       no questions: install or update, whatever is newer
 # or run it as a script block: & ([scriptblock]::Create((irm <url>))) -Stable -Yes [-Uninstall]
 #
@@ -91,7 +91,7 @@ param([switch]$Stable, [switch]$Yes, [switch]$Uninstall)
     } catch {
         return Fail ((T "Couldn't reach GitHub: " 'No se ha podido conectar con GitHub: ') + $_.Exception.Message)
     }
-    # To compare by: 0.5.0-nightly.356 is 0.5.0.356, and 0.5.0 comes after all of its nightlies.
+    # To compare by: 6.6.0-nightly.356 is 6.6.0.356, and 6.6.0 comes after all of its nightlies.
     function Order([string]$v) { if ($v -match '-nightly\.') { [version]($v -replace '-nightly\.', '.') } else { [version]"$v.$([int]::MaxValue)" } }
     $release = $releases |
         Where-Object { -not $_.draft -and ($Nightly -or -not $_.prerelease) -and ($_.assets | Where-Object name -like '*-setup.exe') } |
@@ -217,7 +217,17 @@ param([switch]$Stable, [switch]$Yes, [switch]$Uninstall)
         if (-not $current) {
             # What the installer's "Run ZLagDock when Windows starts" box does (checked by default).
             $exe = Join-Path ([string]$now.InstallLocation).Trim('"') 'ZLagDock.exe'
-            Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' ZLagDock "`"$exe`" --autostart"
+            Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' 'Z LAG Dock' "`"$exe`" --autostart"
+            # The proxy shim: Explorer loads it at shell start and it starts the dock at once.
+            $shimDll = Join-Path (Split-Path $exe) 'ZLagDockShim.dll'
+            if (Test-Path $shimDll) {
+                $clsid = '{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}'
+                $sso = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid\InprocServer32"
+                New-Item $sso -Force | Out-Null
+                Set-ItemProperty $sso '(Default)' $shimDll
+                Set-ItemProperty $sso ThreadingModel Apartment
+                Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad' ZLagDock $clsid
+            }
         }
         Write-Host ''
         if ($update) {
