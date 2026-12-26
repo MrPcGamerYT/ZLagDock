@@ -1942,9 +1942,8 @@ namespace ZLag
             {
                 int growMax = (int)Math.Round(icon * magUnit);
                 lift = Math.Max(lift, growMax - S(9) + S(4));
-                magActiveGrow = growMax;
             }
-            else { magActiveGrow = 0; }
+            magActiveGrow = 0;   // animated with the zoom amount below (lumbak magnify rise)
             // Reserved bubble room around the tile row while magnifying
             // (lumbak magnify::reach, per unit of magnification): the
             // dock is sized for the fully magnified row up front, so it
@@ -2035,6 +2034,7 @@ namespace ZLag
             // stepping timer last saw. At rest everything is 1/0 and
             // the layout below stays the rest layout the tests read.
             float magAmount = (dragMoved || extDragKey != null) ? 0f : MagnifyAmount(magT);   // at rest while dragging
+            magActiveGrow = (int)Math.Round(icon * magUnit * magAmount);   // rise grows with the zoom (lumbak grow)
             float[] magScales = new float[apps.Count + 1];
             int[] magOffsets = new int[apps.Count + 1];
             for (int i = 0; i < magScales.Length; i++) { magScales[i] = 1f; }
@@ -2090,13 +2090,17 @@ namespace ZLag
                     int sysGroupW = sysContentW;
                     int wxGroupW = widgetWxW;
                     int groupCount = (mediaGroupW > 0 ? 1 : 0) + (sysGroupW > 0 ? 1 : 0) + (wxGroupW > 0 ? 1 : 0);
+                    // The main bubble grows into its reserved reach as
+                    // the zoom comes in (lumbak grow = reach * amount)
+                    // instead of carrying the empty reach padding at rest.
+                    int bubbleLeft = S(10) + reachL - (int)Math.Round(reachL * magAmount);
                     if (groupCount > 0)
                     {
                         // Every bubble: content inset padIn on both
                         // sides, pillGap between bubbles -- the same
                         // particular gap at every start and end.
                         int mainBubbleRight = mainContentRight + magShiftAfter + padIn;   // bubbles follow the magnified slots
-                        DrawBubble(g, new RectangleF(S(10), lift, mainBubbleRight - S(10), height - S(2)));
+                        DrawBubble(g, new RectangleF(bubbleLeft, lift, mainBubbleRight - bubbleLeft, height - S(2)));
                         int gx = firstWidgetX + magShiftAfter;
                         if (mediaGroupW > 0) { DrawBubble(g, new RectangleF(gx - padIn, lift, mediaGroupW + 2 * padIn, height - S(2))); gx += mediaGroupW + 2 * padIn + pillGap; }
                         if (sysGroupW > 0) { DrawBubble(g, new RectangleF(gx - padIn, lift, sysGroupW + 2 * padIn, height - S(2))); gx += sysGroupW + 2 * padIn + pillGap; }
@@ -2104,7 +2108,7 @@ namespace ZLag
                     }
                     else
                     {
-                        DrawBubble(g, new RectangleF(S(10), lift, dockWidth, height - S(2)));
+                        DrawBubble(g, new RectangleF(bubbleLeft, lift, S(10) + dockWidth - bubbleLeft, height - S(2)));
                     }
 
                     Item[] prevSlots = (dragMoved || extDragKey != null) ? slots.ToArray() : null;
@@ -3281,9 +3285,14 @@ namespace ZLag
             {
                 Point p = Cursor.Position;
                 Rectangle screen = Screen.PrimaryScreen.Bounds;
-                int left = magRowLeft - (magT > 0f ? magReachL : 0);
-                int right = magRowRight + (magT > 0f ? magReachR : 0);
-                if (rowEndX > right) { right = rowEndX; }   // the widget strip counts as row too
+                // Lumbak over_row: the magnifier turns on only over the
+                // tile row itself -- not the widgets, the tray or the
+                // main bubble's empty stretches. While magnified the
+                // row counts as drawn: spread and rise grow with the
+                // amount (grow = reach * amount).
+                float magNow = MagnifyAmount(magT);
+                int left = magRowLeft - (int)Math.Round(magReachL * magNow);
+                int right = magRowRight + (int)Math.Round(magReachR * magNow);
                 return p.X >= left && p.X < right && p.Y >= dockScreenTop - magActiveGrow - S(6) && p.Y <= screen.Bottom;
             }
             catch (Exception) { return false; }
