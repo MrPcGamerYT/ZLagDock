@@ -317,6 +317,13 @@ foreach ($f in @(0.35, 0.45, 0.55, 0.65, 0.75)) {
 $bar.PillY = $bestY
 $pillOff = $bestY - $bar.T
 Record 'pill-row' $true ("pill row y={0} (offset {1} of {2}); segments there={3}" -f $bestY, $pillOff, $bar.H, $bestN)
+$prof = @()
+foreach ($oy in @(35, 45, 55, 65, 75, 85, 95)) {
+    $yy = $bar.T + $oy
+    $ss = @(Get-Segments $yy) | ForEach-Object { "$($_.L)-$($_.R)" }
+    $prof += ("y{0}:" -f $oy) + ($ss -join ' ')
+}
+Inspect 'diag-rowprof' ($prof -join ' ; ')
 Save-Screen '01-dock-icons-outside-tray'
 
 function Read-Clicks {
@@ -348,7 +355,7 @@ function Open-Panel {
     foreach ($off in @(150, 130, 170, 110, 190)) {
         [ZT]::Click($right - $off, $bar.PillY); Start-Sleep -Seconds 1
         $wins = [ZT]::WindowsOf($dock.Id) | ForEach-Object { $a = $_ -split ' '; [pscustomobject]@{ H = [long]$a[0]; W = [int]$a[1]; Ht = [int]$a[2] } }
-        $cand = $wins | Where-Object { $_.H -ne $bar.Hwnd -and $_.Ht -ge 70 -and $_.W -ge 100 } | Select-Object -First 1
+        $cand = $wins | Where-Object { $_.H -ne $bar.Hwnd -and $_.Ht -ge 140 -and $_.W -ge 100 -and $_.W -le 700 } | Select-Object -First 1
         if ($cand) { return $cand }
         [ZT]::Click(60, 60) # marker: dismiss whatever opened
     }
@@ -492,7 +499,7 @@ $clsidKey = "HKCU\Software\Classes\CLSID\$clsid\InprocServer32"
 reg add $sso /ve /d $dll /f | Out-Null
 reg add $sso /v ThreadingModel /d Apartment /f | Out-Null
 reg add $delay /v ZLagDock /d $clsid /f | Out-Null
-reg add $delay /v $clsid /d '' /f | Out-Null
+New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad' -Name $clsid -Value '' -Force | Out-Null
 reg add $clsidKey /ve /d $dll /f | Out-Null
 reg add $clsidKey /v ThreadingModel /d Apartment /f | Out-Null
 reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' /v 'Z LAG Dock' /d "`"$Exe`" --autostart" /f | Out-Null
@@ -502,24 +509,30 @@ Record 'diag-reg' $false (($regq -join ' ; ').Substring(0, [Math]::Min(700, ($re
 $binFiles = ((Get-ChildItem $bin -Filter '*.dll' | ForEach-Object { $_.Name }) -join ',')
 Record 'diag-shimfile' $false ("dll={0} exists={1}; bin dlls: {2}" -f $dll, (Test-Path $dll), $binFiles.Substring(0, [Math]::Min(300, $binFiles.Length)))
 Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep -Seconds 2
+for ($i = 0; $i -lt 10 -and (Get-Process explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 1 }
 Start-Process explorer.exe
 Start-Sleep -Seconds 12
-$exp = Get-Process explorer | Select-Object -First 1
+$exps = @(Get-Process explorer -ErrorAction SilentlyContinue)
 $noExe = @(Get-Process ZLagDock -ErrorAction SilentlyContinue).Count -eq 0
 Record 'hosted-no-exe-process' $noExe ("ZLagDock processes: {0}" -f @(Get-Process ZLagDock -ErrorAction SilentlyContinue).Count)
-$hbar = if ($exp) { Get-Bar $exp.Id } else { $null }
-if ($hbar -and $hbar.H -gt 220) { $hbar = $null } # a wide explorer window is not the bar
-Record 'hosted-dock-in-explorer' ([bool]$hbar) ("explorer pid={0}; dock bar={1}" -f $exp.Id, $(if ($hbar) { "$($hbar.L),$($hbar.T)-$($hbar.R),$($hbar.B)" } else { 'none' }))
-$mod = $false; $modName = ''
-$tl = ''
-try { $tl = ((& tasklist /M ZLagDockShim.dll 2>$null) -join ' ') } catch { }
-if ($exp -and $tl -match ("explorer\.exe\s+" + $exp.Id + "\s")) { $mod = $true; $modName = 'tasklist /m' }
-if (-not $mod -and $exp) { try { foreach ($m in $exp.Modules) { if ($m.FileName -like '*ZLagDockShim*') { $mod = $true; $modName = $m.FileName; break } } } catch { } }
-Record 'shim-module-loaded' $mod ("ZLagDockShim.dll loaded in explorer pid {0} ({1})" -f $exp.Id, $modName)
+$hbar = $null; $hbarPid = 0
+foreach ($e in $exps) { $h = Get-Bar $e.Id; if ($h -and $h.H -le 220) { $hbar = $h; $hbarPid = $e.Id; break } }
+Record 'hosted-dock-in-explorer' ([bool]$hbar) ("explorers: {0}; dock bar in pid {1}={2}" -f (($exps | ForEach-Object { $_.Id }) -join ','), $hbarPid, $(if ($hbar) { "$($hbar.L),$($hbar.T)-$($hbar.R),$($hbar.B)" } else { 'none' }))
+$mod = $false; $modName = ''; $modPid = 0
+try {
+    $tl = ((& tasklist /M ZLagDockShim.dll 2>$null) -join ' ')
+    foreach ($e in $exps) { if ($tl -match ("explorer\.exe\s+" + $e.Id + "\s")) { $mod = $true; $modName = 'tasklist /m'; $modPid = $e.Id; break } }
+    if (-not $mod) {
+        foreach ($e in $exps) {
+            try { foreach ($m in $e.Modules) { if ($m.FileName -like '*ZLagDockShim*') { $mod = $true; $modName = $m.FileName; $modPid = $e.Id; break } } } catch { }
+            if ($mod) { break }
+        }
+    }
+} catch { }
+Record 'shim-module-loaded' $mod ("ZLagDockShim.dll loaded in explorer pid {0} ({1})" -f $modPid, $modName)
 $expMods = ''
-if ($exp) { try { $expMods = ((& tasklist /FI "PID eq $($exp.Id)" /M) | Where-Object { $_ -match 'lag' }) -join ' ; ' } catch { $expMods = 'tasklist threw' } }
-Record 'diag-expmods' $false ("explorer {0} lag modules: {1}" -f $exp.Id, $expMods)
+try { foreach ($e in $exps) { $x = ((& tasklist /FI "PID eq $($e.Id)" /M) | Where-Object { $_ -match 'lag' }) -join ' ; '; if ($x) { $expMods += "pid $($e.Id): $x " } } } catch { $expMods = 'tasklist threw' }
+Inspect 'diag-expmods' ("lag modules: {0}" -f $expMods)
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null
