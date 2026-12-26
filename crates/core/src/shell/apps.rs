@@ -1789,17 +1789,3 @@ mod tests {
         assert!(!super::is_task_switcher("Shell_TrayWnd"));
     }
 }
-Call of Duty", "steam://rungameid/1938090"));
-        assert!(!hidden("Microsoft Edge", "MSEdge"));
-    }
-
-    #[test]
-    fn task_switcher_classes() {
-        assert!(super::is_task_switcher("XamlExplorerHostIslandWindow"));
-        assert!(super::is_task_switcher("MultitaskingViewFrame"));
-        assert!(super::is_task_switcher("TaskSwitcherWnd"));
-        assert!(super::is_task_switcher("TaskSwitcherOverlayWnd"));
-        assert!(!super::is_task_switcher("Chrome_WidgetWin_1"));
-        assert!(!super::is_task_switcher("Shell_TrayWnd"));
-    }
-}
