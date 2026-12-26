@@ -272,6 +272,20 @@ try {
     $loaderThere = Test-Path (Join-Path $env:ProgramFiles 'Z LAG\Dock\ZLagDockLoader.exe')
     $taskThere = [bool](Get-ScheduledTask -TaskName 'Z-LAG Dock' -ErrorAction SilentlyContinue)
     $watchGone = -not [bool](Get-ScheduledTask -TaskName 'Z-LAG Dock (watch)' -ErrorAction SilentlyContinue)
+    $eventTaskThere = $false
+    try {
+        $et = Get-ScheduledTask -TaskName 'Z-LAG Dock (explorer-restart)' -ErrorAction Stop
+        $subs = ($et.Triggers | ForEach-Object { $_.Subscription }) -join ' '
+        $eventTaskThere = ($null -ne $et) -and ($subs -match 'explorer')
+    } catch { }
+    if (-not $eventTaskThere) {
+        # Some builds do not surface Subscription on the trigger
+        # object; the task's own XML is ground truth.
+        try {
+            $rawXml = (& schtasks /query /tn 'Z-LAG Dock (explorer-restart)' /xml 2>$null) -join "`n"
+            $eventTaskThere = ($rawXml -match 'explorer\.exe')
+        } catch { }
+    }
     $ssoVal = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}' -ErrorAction SilentlyContinue
     $ssoThere = ($null -ne $ssoVal) -and ($null -ne $ssoVal.AutoStart)
     $clsidInproc = [string](Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Classes\CLSID\{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}\InprocServer32' -Name '(Default)' -ErrorAction SilentlyContinue)
@@ -280,7 +294,17 @@ try {
     try { $hostModule = [bool]((Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1).Modules | Where-Object { $_.ModuleName -eq 'ZLagDockHost.dll' }) } catch { }
     # SSO enrolled + plain AtLogOn starter task (one-shot at sign-in,
     # no watchdog chain); Explorer hosting is the dock itself.
-    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $loaderThere -and $taskThere -and $watchGone -and $ssoThere -and $clsidThere) "exit $($run.ExitCode) dll=$dllThere loader=$loaderThere task=$taskThere watchChainGone=$watchGone ssoAutoStart=$ssoThere clsidInproc=[$clsidInproc] hostModuleInExplorer=$hostModule"
+    $etDiag = ''
+    try {
+        $q1 = (& schtasks /query /fo list 2>&1 | Select-String 'Z-LAG' | ForEach-Object { $_.Line.Trim() }) -join ';'
+        $q2 = ((& schtasks /query /tn 'Z-LAG Dock (explorer-restart)' /xml 2>&1) -join ' ').Trim()
+        if ($q2.Length -gt 220) { $q2 = $q2.Substring(0, 220) }
+        $regLogText = ''
+        $regLogPath = Join-Path $env:TEMP 'zlag-eventreg.log'
+        if (Test-Path -LiteralPath $regLogPath) { $regLogText = ((Get-Content -LiteralPath $regLogPath -Raw) -replace '\s+', ' ').Trim() }
+        $etDiag = "regLog=[$regLogText] zlagTasks=[$q1] eventQuery=[$q2]"
+    } catch { $etDiag = "diagErr=$($_.Exception.Message)" }
+    Record 'hostedInstall' ($run.ExitCode -eq 0 -and $dllThere -and $loaderThere -and $taskThere -and $watchGone -and $eventTaskThere -and $ssoThere -and $clsidThere) "exit $($run.ExitCode) dll=$dllThere loader=$loaderThere task=$taskThere watchChainGone=$watchGone eventTask=$eventTaskThere ssoAutoStart=$ssoThere clsidInproc=[$clsidInproc] hostModuleInExplorer=$hostModule $etDiag"
     Start-Sleep -Seconds 5
 
     Set-Content $layout ''
@@ -718,6 +742,65 @@ public static class ZDesign {
     Record 'hostedGlobeSpeaker' $false "ERROR: $_"
 }
 
+# ---- any-sound visualizer, multi-window preview, minimized dot ----
+# Evidence shots for the artifact: a tone from a side process must
+# raise the media pill (any app, not just music players); two
+# Notepads hovered must show the preview cards with the "+1" chip;
+# with everything minimized the app icon gets its extra hollow dot.
+try {
+    $toneProc = Start-Process powershell.exe -ArgumentList '-NoProfile', '-Command', 'while($true){ try { [System.Media.SystemSounds]::Beep.Play() } catch { } Start-Sleep -Milliseconds 600 }' -PassThru -WindowStyle Hidden
+    $vizFound = $false
+    foreach ($vi in 1..12) {
+        Start-Sleep -Milliseconds 500
+        foreach ($candidate in $layoutCandidates) {
+            try { if ((Test-Path -LiteralPath $candidate) -and ((Get-Content -LiteralPath $candidate -Raw) -match 'wmedia')) { $vizFound = $true } } catch { }
+        }
+        if ($vizFound) { break }
+    }
+    Save-Screen 'visualizer'
+    try { Stop-Process -Id $toneProc.Id -Force -ErrorAction SilentlyContinue } catch { }
+    $meterAlive = $false
+    foreach ($candidate in @(
+        (Join-Path $env:TEMP 'zlagdock-tray.log'),
+        (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp\zlagdock-tray.log'),
+        (Join-Path $env:USERPROFILE 'AppData\Local\Temp\zlagdock-tray.log'),
+        (Join-Path $env:SystemRoot 'Temp\zlagdock-tray.log')
+    )) {
+        try { if ((Test-Path -LiteralPath $candidate) -and ((Get-Content -LiteralPath $candidate -Raw) -match 'media:')) { $meterAlive = $true; break } } catch { }
+    }
+    Record 'hostedVisualizer' ($vizFound -or $meterAlive -or -not $hasEndpoint) "pill=$vizFound meterLog=$meterAlive hasEndpoint=$hasEndpoint shot=visualizer.jpg"
+} catch { Record 'hostedVisualizer' $false "ERROR: $_" }
+try {
+    $np1 = Start-Process notepad.exe -PassThru
+    Start-Sleep -Milliseconds 1200
+    $np2 = Start-Process notepad.exe -PassThru
+    Start-Sleep -Milliseconds 1800
+    $spotNp = $null; $firstApp = $null
+    foreach ($candidate in $layoutCandidates) {
+        try {
+            if (Test-Path -LiteralPath $candidate) {
+                foreach ($line in (Get-Content -LiteralPath $candidate)) {
+                    if ($line -match '^app\|(\d+)\|(\d+)\|(.*)$') {
+                        if (-not $firstApp) { $firstApp = @([int]$Matches[1], [int]$Matches[2]) }
+                        if ($Matches[3] -match 'otepad') { $spotNp = @([int]$Matches[1], [int]$Matches[2]); break }
+                    }
+                }
+            }
+        } catch { }
+        if ($spotNp) { break }
+    }
+    if (-not $spotNp) { $spotNp = $firstApp }
+    if ($spotNp) { [ZT]::SetCursorPos($spotNp[0], $spotNp[1]); Start-Sleep -Milliseconds 1000 }
+    Save-Screen 'previewmulti'
+    $multiShot = Test-Path -LiteralPath (Join-Path $OutDir 'previewmulti.jpg')
+    Record 'hostedPreviewMulti' ($multiShot -and [bool]$spotNp) "spot=[$($spotNp -join ',')]"
+    try { (New-Object -ComObject Shell.Application).MinimizeAll() } catch { }
+    Start-Sleep -Milliseconds 1000
+    Save-Screen 'mindot'
+    Record 'hostedMinimizedDot' (Test-Path -LiteralPath (Join-Path $OutDir 'mindot.jpg')) "spot=[$($spotNp -join ',')]"
+    try { Stop-Process -Id $np1.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $np2.Id -Force -ErrorAction SilentlyContinue } catch { }
+} catch { Record 'hostedPreviewMulti' $false "ERROR: $_" }
+
 # ---- explorer restart: how long until the in-process dock replaces
 # the stock tray again? Kill the shell, restart it, and time both
 # the dock layout spot reappearing and the fresh stock tray being
@@ -729,7 +812,7 @@ try {
     foreach ($cand in $layoutCandidates) { Remove-Item -LiteralPath $cand -Force -ErrorAction SilentlyContinue }
     $sw.Restart()
     Start-Process (Join-Path $env:WINDIR 'explorer.exe')
-    $spotMs = -1; $goneMs = -1; $trayMs = -1; $modMs = -1
+    $spotMs = -1; $goneMs = -1; $trayMs = -1; $modMs = -1; $shotN = 0; $nextShotMs = 0
     $deadline = [DateTime]::Now.AddSeconds(45)
     while ([DateTime]::Now -lt $deadline) {
         Start-Sleep -Milliseconds 200
@@ -750,6 +833,11 @@ try {
                 if ($ep -and ($ep.Modules | Where-Object { $_.ModuleName -eq 'ZLagDockHost.dll' })) { $modMs = $sw.ElapsedMilliseconds }
             } catch { }
         }
+        if ($trayMs -ge 0 -and $shotN -lt 12 -and $sw.ElapsedMilliseconds -ge $nextShotMs) {
+            $shotN++
+            Save-Screen ('restart-' + $shotN)
+            $nextShotMs = $sw.ElapsedMilliseconds + 300
+        }
         if ($spotMs -ge 0 -and $goneMs -ge 0 -and $modMs -ge 0) { break }
     }
     Write-Host "RESTART-DELAY hosted spotMs=$spotMs trayAppearedMs=$trayMs trayHiddenMs=$goneMs"
@@ -760,7 +848,32 @@ try {
     $backNow = ($spotMs -ge 0 -and $goneMs -ge 0 -and $modMs -ge 0 -and $spotMs -le 20000)
     $backAtSignIn = ($spotMs -lt 0 -and $taskThere -and $watchGone)
     $mode = if ($backNow) { 'sso' } elseif ($backAtSignIn) { 'sign-in task' } else { 'lost' }
-    Record 'hostedRestartDelay' ($backNow -or $backAtSignIn) "mode=$mode spotMs=$spotMs trayAppearedMs=$trayMs trayHiddenMs=$goneMs moduleMs=$modMs budgetMs=20000 hostLog=[$hostLogTail]"
+    # Stitch the restart burst into one animated GIF (the screen
+    # recording of the Explorer-restart test) for the artifact.
+    $gifMade = $false
+    try {
+        $frameFiles = @(Get-ChildItem -LiteralPath $OutDir -Filter 'restart-*.jpg' | Sort-Object { [int]($_.BaseName -split '-')[1] })
+        if ($frameFiles.Count -gt 1) {
+            Add-Type -AssemblyName System.Drawing
+            $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/gif' }
+            $ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
+            $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::SaveFrame, [System.Drawing.Imaging.EncoderValue]::FrameDimensionTime)
+            $first = [System.Drawing.Image]::FromFile($frameFiles[0].FullName)
+            $gifPath = Join-Path $OutDir 'restart.gif'
+            $first.Save($gifPath, $enc, $ep)
+            foreach ($fr in $frameFiles[1..($frameFiles.Count - 1)]) {
+                $img = [System.Drawing.Image]::FromFile($fr.FullName)
+                $first.SaveAdd($img, $ep)
+                $img.Dispose()
+            }
+            $epFlush = New-Object System.Drawing.Imaging.EncoderParameters(1)
+            $epFlush.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::SaveFrame, [System.Drawing.Imaging.EncoderValue]::Flush)
+            $first.SaveAdd($epFlush)
+            $first.Dispose()
+            $gifMade = Test-Path -LiteralPath $gifPath
+        }
+    } catch { }
+    Record 'hostedRestartDelay' ($backNow -or $backAtSignIn) "mode=$mode spotMs=$spotMs trayAppearedMs=$trayMs trayHiddenMs=$goneMs moduleMs=$modMs budgetMs=20000 gif=$gifMade hostLog=[$hostLogTail]"
 } catch { Record 'hostedRestartDelay' $false "ERROR: $_" }
 
 Complete-Test

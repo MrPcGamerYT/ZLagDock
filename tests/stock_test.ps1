@@ -1213,7 +1213,7 @@ if ($SkipUninstall) {
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Process ZLagDock -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
     $procGone = -not [bool](Get-Process ZLagDock -ErrorAction SilentlyContinue)
-    $taskGone = -not [bool](Get-ScheduledTask -TaskName 'Z-LAG Dock' -ErrorAction SilentlyContinue)
+    $taskGone = -not [bool](Get-ScheduledTask -TaskName 'Z-LAG Dock' -ErrorAction SilentlyContinue) -and (-not [bool](Get-ScheduledTask -TaskName 'Z-LAG Dock (explorer-restart)' -ErrorAction SilentlyContinue))
     $deadline = (Get-Date).AddSeconds(20)
     while ((Test-Path $toolDir) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
     $folderGone = -not (Test-Path $toolDir)

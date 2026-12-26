@@ -37,7 +37,7 @@ try {
         ('[assembly: AssemblyInformationalVersion("{0}")]' -f $informational)
     )
     $options = New-Object System.CodeDom.Compiler.CompilerParameters
-    foreach ($reference in 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Xml.dll') {
+    foreach ($reference in 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Xml.dll', 'System.Management.dll') {
         [void]$options.ReferencedAssemblies.Add($reference)
     }
     # UI Automation lives beside the runtime on most machines, but not
@@ -97,7 +97,7 @@ try {
     # class, compiled as a COM-visible library for regasm.
     if ($HostedDll) {
         $hostOptions = New-Object System.CodeDom.Compiler.CompilerParameters
-        foreach ($reference in 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Xml.dll') {
+        foreach ($reference in 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Xml.dll', 'System.Management.dll') {
             [void]$hostOptions.ReferencedAssemblies.Add($reference)
         }
         foreach ($reference in $resolvedRefs) { [void]$hostOptions.ReferencedAssemblies.Add($reference) }
