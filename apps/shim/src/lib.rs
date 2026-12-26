@@ -26,9 +26,6 @@ use windows::Win32::System::Registry::{
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::Threading::{
-    CreateProcessW, GetExitCodeProcess, PROCESS_INFORMATION, STARTUPINFOW, WAIT_OBJECT_0, WaitForSingleObject,
-};
 use windows::core::{GUID, HRESULT, HSTRING};
 
 /// {7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F} (see the module doc).
@@ -340,45 +337,25 @@ fn dock_running() -> bool {
     found
 }
 
-/// Start the dock beside this DLL; its process handle when started. None: couldn't.
-fn spawn_dock(exe: &std::path::Path) -> Option<windows::Win32::Foundation::HANDLE> {
+/// Start the dock beside this DLL. None: couldn't.
+fn spawn_dock(exe: &std::path::Path) -> Option<std::process::Child> {
+    use std::os::windows::process::CommandExt;
     let dir = exe.parent()?;
-    let cmd = format!("\"{}\" --autostart", exe.display());
-    let mut wide: Vec<u16> = cmd.encode_utf16().chain([0]).collect();
-    let cwd: Vec<u16> = dir.display().to_string().encode_utf16().chain([0]).collect();
-    let mut si = STARTUPINFOW::default();
-    si.cb = size_of::<STARTUPINFOW>() as u32;
-    let mut pi = PROCESS_INFORMATION::default();
-    let ok = unsafe {
-        CreateProcessW(
-            None,
-            windows::core::PWSTR(wide.as_mut_ptr()),
-            None,
-            None,
-            BOOL(0),
-            windows::Win32::System::Threading::CREATE_NO_WINDOW,
-            None,
-            windows::core::PCWSTR(cwd.as_ptr()),
-            &mut si,
-            &mut pi,
-        )
-    };
-    match ok {
-        Ok(()) => {
-            unsafe { _ = CloseHandle(pi.hThread) };
-            Some(pi.hProcess)
-        }
-        Err(_) => None,
-    }
+    std::process::Command::new(exe)
+        .arg("--autostart")
+        .current_dir(dir)
+        .creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0)
+        .spawn()
+        .ok()
 }
 
-/// Wait until `handle` exits, checking the switch on the way. None: the switch went off.
-fn wait_exit(handle: windows::Win32::Foundation::HANDLE) -> Option<u32> {
+/// Wait until `child` exits, checking the switch on the way. None: the switch went off.
+fn wait_exit(child: &mut std::process::Child) -> Option<i32> {
     loop {
-        if unsafe { WaitForSingleObject(handle, 0) } == WAIT_OBJECT_0 {
-            let mut code = 0u32;
-            unsafe { _ = GetExitCodeProcess(handle, &mut code) };
-            return Some(code);
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status.code().unwrap_or(-1)),
+            Ok(None) => {}
+            Err(_) => return Some(-1),
         }
         if !autostart_on() {
             return None;
@@ -404,13 +381,11 @@ fn watch() {
             }
             continue;
         }
-        let Some(handle) = spawn_dock(&exe) else {
+        let Some(mut child) = spawn_dock(&exe) else {
             std::thread::sleep(Duration::from_secs(2));
             continue;
         };
-        let code = wait_exit(handle);
-        unsafe { _ = CloseHandle(handle) };
-        let Some(code) = code else { return }; // the switch went off
+        let Some(code) = wait_exit(&mut child) else { return }; // the switch went off
         if code == 0 {
             return; // a clean exit is the user closing the dock: Explorer restarting brings it back
         }
