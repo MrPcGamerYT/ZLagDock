@@ -278,11 +278,24 @@ if ($toolArguments) {
                 # a wedged Task Scheduler service can never hang the
                 # install itself.
                 $tmpXml = Join-Path $env:TEMP 'zlag-event-task.xml'
+                $regLog = Join-Path $env:TEMP 'zlag-eventreg.log'
                 try {
                     [IO.File]::WriteAllText($tmpXml, $eventTaskXml, [Text.Encoding]::Unicode)
-                    $regProc = Start-Process schtasks -ArgumentList ('/create /tn "Z-LAG Dock (explorer-restart)" /xml "' + $tmpXml + '" /f') -PassThru -NoNewWindow -ErrorAction Stop
-                    if (-not $regProc.WaitForExit(25000)) { try { $regProc.Kill() } catch { } }
-                } catch { }
+                    $regOut = Join-Path $env:TEMP 'zlag-eventreg.out'
+                    $regErr = Join-Path $env:TEMP 'zlag-eventreg.err'
+                    $regProc = Start-Process schtasks -ArgumentList ('/create /tn "Z-LAG Dock (explorer-restart)" /xml "' + $tmpXml + '" /f') -PassThru -NoNewWindow -RedirectStandardOutput $regOut -RedirectStandardError $regErr -ErrorAction Stop
+                    $regState = 'TIMEOUT-KILLED after 25s'
+                    if (-not $regProc.WaitForExit(25000)) { try { $regProc.Kill() } catch { } } else { $regState = 'exit=' + $regProc.ExitCode }
+                    $regText = ''
+                    foreach ($f in $regOut, $regErr) {
+                        if (Test-Path -LiteralPath $f) { $regText += ((Get-Content -LiteralPath $f -Raw -ErrorAction SilentlyContinue) -replace '\s+', ' ') }
+                    }
+                    if ($regText.Length -gt 300) { $regText = $regText.Substring(0, 300) }
+                    [IO.File]::AppendAllText($regLog, "$regState $regText`r`n")
+                    Remove-Item -LiteralPath $regOut, $regErr -Force -ErrorAction SilentlyContinue
+                } catch {
+                    try { [IO.File]::AppendAllText($regLog, "THREW $($_.Exception.Message)`r`n") } catch { }
+                }
                 Remove-Item -LiteralPath $tmpXml -Force -ErrorAction SilentlyContinue
             } catch { }
         }
