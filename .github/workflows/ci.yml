@@ -27,7 +27,15 @@ jobs:
         run: |
           cargo check -p zlagdock-shim 2>&1 | Tee-Object -Variable out | Out-Null
           if ($LASTEXITCODE -ne 0) {
-            $out | ForEach-Object { $m = "$_" -replace '%', '%25'; Write-Host "::error title=shim::$m" }
+            $clean = $out | ForEach-Object { "$_" -replace "`e\[[0-9;]*m", '' }
+            $hits = $clean | Select-String -Pattern '^error' -Context 0,8
+            Write-Host ("::error title=shim::error-lines=" + $hits.Count)
+            foreach ($h in $hits) {
+              foreach ($l in @($h.Line) + $h.Context.PostContext) {
+                $m = "$l" -replace '%', '%25'
+                Write-Host "::error title=shim::$m"
+              }
+            }
             exit 1
           }
 
