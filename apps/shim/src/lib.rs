@@ -1,30 +1,28 @@
 //! ZLagDockShim.dll — the proxy DLL Explorer loads when the shell starts.
 //!
 //! Registered per user under `HKCU\...\Explorer\ShellServiceObjects\{CLSID}` (delay-loaded),
-//! Explorer creates this COM object as the shell comes up. Creating it starts `ZLagDock.exe
-//! --autostart` beside this DLL (if it isn't running already) and watches that process: a
-//! crash brings it back (a clean exit — the user chose Exit — stays down). So `explorer.exe`
+//! Explorer creates this COM object as the shell comes up, and creating it starts the dock
+//! library (zlagdock-dock, linked into this DLL) on a thread of Explorer's own process: no
+//! ZLagDock.exe process runs at all — no tray-resident exe, nothing to taskkill. Explorer
 //! starting is the dock starting, with no logon task in between and no second bar shown.
+//! Quitting the dock (its tray menu) leaves this DLL loaded and dormant (`hosted_entry`
+//! waits) until `ZLagDock.exe --autostart` asks for it again, or Explorer restarts.
 //!
 //! The CLSID here, in `crates/core/src/shell/autostart.rs`, `installer/installer.nsi` and
-//! `install.ps1` must agree. This crate is panic-free by construction (the release profile
-//! is panic = abort, and an abort inside Explorer would take the shell with it).
+//! `install.ps1` must agree. A panic in the hosted dock unwinds to its catch in
+//! `zlagdock_dock::hosted_entry` (logged, shell given back, dormant) — never an abort inside
+//! Explorer, hence panic = "unwind" workspace-wide.
 //!
 //! The COM objects are hand-rolled vtables (IUnknown, and IClassFactory over it): an object
 //! answers IUnknown identity only, which is all a shell service object needs.
 
 use std::ffi::c_void;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Once;
-use std::time::Duration;
 
 use windows::Win32::Foundation::{CloseHandle, HINSTANCE};
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ,
-};
-use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows::core::{BOOL, GUID, HRESULT, HSTRING};
 
@@ -61,7 +59,6 @@ const DELAY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\ShellSe
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const DOCK_NAME: &str = "Z LAG Dock";
-const DOCK_EXE: &str = "ZLagDock.exe";
 
 static MODULE: AtomicUsize = AtomicUsize::new(0);
 
@@ -104,7 +101,7 @@ pub unsafe extern "system" fn DllGetClassObject(clsid: *const GUID, iid: *const 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DllCanUnloadNow() -> HRESULT {
-    // Never unload: the watcher thread (respawn on crash) lives in this module.
+    // Never unload: the hosted dock thread lives in this module and in Explorer's process.
     S_FALSE_HR
 }
 
@@ -232,7 +229,7 @@ unsafe extern "system" fn factory_create_instance(_this: *mut c_void, _outer: *m
     if riid.is_null() {
         return E_INVALIDARG_HR;
     }
-    start_watcher();
+    start_host();
     if unsafe { *riid } != IID_IUNKNOWN {
         return E_NOINTERFACE_HR;
     }
@@ -286,12 +283,25 @@ fn unregister() {
     }
 }
 
-/* ---------------- the watcher ---------------- */
+/* ---------------- the hosted dock ---------------- */
 
-fn start_watcher() {
+/// Start the dock library on its own thread inside this process (once: Explorer creating the
+/// object again, or after a restart of the shell service, must not double it). The thread runs
+/// `hosted_entry` for good: dock up, and on quit/crash dormant until `--autostart` re-asks.
+fn start_host() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        std::thread::spawn(watch);
+        if !autostart_on() {
+            return; // "Start with Windows" is off (Run value gone or disabled in Startup apps)
+        }
+        let module = MODULE.load(Ordering::Relaxed);
+        std::thread::Builder::new()
+            .name("zlagdock-host".into())
+            .stack_size(8 << 20)
+            .spawn(move || {
+                zlagdock_dock::hosted_entry(module);
+            })
+            .ok();
     });
 }
 
@@ -313,86 +323,3 @@ fn autostart_on() -> bool {
     !off
 }
 
-/// `ZLagDock.exe` next to this DLL (the installed layout, with or without spaces in the folder).
-fn dock_exe() -> Option<PathBuf> {
-    let dir = own_path().and_then(|p| PathBuf::from(p).parent().map(|d| d.to_path_buf()))?;
-    let exe = dir.join(DOCK_EXE);
-    exe.exists().then_some(exe)
-}
-
-fn dock_running() -> bool {
-    let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else { return false };
-    let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-    let mut found = false;
-    let mut ok = unsafe { Process32FirstW(snap, &mut entry).is_ok() };
-    while ok {
-        let name = String::from_utf16_lossy(entry.szExeFile.split(|&c| c == 0).next().unwrap_or(&[]));
-        if name.eq_ignore_ascii_case(DOCK_EXE) {
-            found = true;
-            break;
-        }
-        ok = unsafe { Process32NextW(snap, &mut entry).is_ok() };
-    }
-    unsafe { _ = CloseHandle(snap) };
-    found
-}
-
-/// Start the dock beside this DLL. None: couldn't.
-fn spawn_dock(exe: &std::path::Path) -> Option<std::process::Child> {
-    use std::os::windows::process::CommandExt;
-    let dir = exe.parent()?;
-    std::process::Command::new(exe)
-        .arg("--autostart")
-        .current_dir(dir)
-        .creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0)
-        .spawn()
-        .ok()
-}
-
-/// Wait until `child` exits, checking the switch on the way. None: the switch went off.
-fn wait_exit(child: &mut std::process::Child) -> Option<i32> {
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Some(status.code().unwrap_or(-1)),
-            Ok(None) => {}
-            Err(_) => return Some(-1),
-        }
-        if !autostart_on() {
-            return None;
-        }
-        std::thread::sleep(Duration::from_secs(2));
-    }
-}
-
-fn watch() {
-    let Some(exe) = dock_exe() else { return };
-    let mut respawns = 0u32;
-    loop {
-        if !autostart_on() {
-            return;
-        }
-        if dock_running() {
-            // Already up (the logon task or a manual start beat the shell to it): stay out of
-            // the way. Only a dock WE spawned is watched for crashes (below); a hand-started
-            // one its owner closes is a choice, respected until the next Explorer start.
-            std::thread::sleep(Duration::from_secs(3));
-            if !dock_running() {
-                return;
-            }
-            continue;
-        }
-        let Some(mut child) = spawn_dock(&exe) else {
-            std::thread::sleep(Duration::from_secs(2));
-            continue;
-        };
-        let Some(code) = wait_exit(&mut child) else { return }; // the switch went off
-        if code == 0 {
-            return; // a clean exit is the user closing the dock: Explorer restarting brings it back
-        }
-        respawns += 1;
-        if respawns > 5 {
-            return; // crashing in a loop: leave the shell in peace
-        }
-        std::thread::sleep(Duration::from_secs(1));
-    }
-}

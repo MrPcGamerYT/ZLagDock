@@ -121,7 +121,10 @@ fn savings(es: bool) {
 fn register() {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
     use windows::core::HSTRING;
-    let Ok(exe) = std::env::current_exe() else { return };
+    let exe = crate::exe_path();
+    if exe.as_os_str().is_empty() {
+        return;
+    }
     let set = |key: &str, name: Option<&str>, v: &str| {
         let w: Vec<u16> = v.encode_utf16().chain([0]).collect();
         let name = name.map(HSTRING::from);

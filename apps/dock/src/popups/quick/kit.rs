@@ -12,7 +12,6 @@ use slint::{Color, ComponentHandle, Global, Model, ModelRc, SharedString, VecMod
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HHOOK, MSLLHOOKSTRUCT, SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
 };
@@ -137,7 +136,7 @@ pub fn eyedropper(on: bool) {
     CANCELLED.store(false, Ordering::Relaxed);
     if on {
         if HOOK.load(Ordering::Relaxed) == 0 {
-            let inst = unsafe { GetModuleHandleW(None).unwrap_or_default() };
+            let inst = crate::platform::module();
             if let Ok(h) = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), Some(inst.into()), 0) } {
                 HOOK.store(h.0 as isize, Ordering::Relaxed);
             }

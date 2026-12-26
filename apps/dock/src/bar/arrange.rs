@@ -11,7 +11,6 @@ use crate::widgets::card_key;
 use zlagdock_core::settings::{self as cfg, Place, Settings};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_UP, MSLLHOOKSTRUCT, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowsHookExW, SystemParametersInfoW,
@@ -226,7 +225,7 @@ fn listen() {
     let on = ACTIVE.load(Ordering::Relaxed) || PANEL.load(Ordering::Relaxed);
     ESC.store(false, Ordering::Relaxed);
     CLICKED.store(false, Ordering::Relaxed);
-    let inst = unsafe { GetModuleHandleW(None).unwrap_or_default() };
+    let inst = crate::platform::module();
     hook(&KHOOK, on, || unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), Some(inst.into()), 0) });
     hook(&MHOOK, on, || unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), Some(inst.into()), 0) });
 }

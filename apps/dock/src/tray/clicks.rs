@@ -23,7 +23,7 @@ pub(super) unsafe extern "system" fn on_mouse(code: i32, wp: WPARAM, lp: LPARAM)
 pub(super) fn hook(on: bool) {
     if on {
         if HOOK.load(Ordering::Relaxed) == 0 {
-            let inst = unsafe { GetModuleHandleW(None).unwrap_or_default() };
+            let inst = crate::platform::module();
             if let Ok(h) = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), Some(inst.into()), 0) } {
                 HOOK.store(h.0 as isize, Ordering::Relaxed);
             }

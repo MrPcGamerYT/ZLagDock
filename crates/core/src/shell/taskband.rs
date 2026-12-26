@@ -27,7 +27,6 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, DispatchMessageW, EnumWindows, FindWindowExW, GetForegroundWindow, GetMessageW, HICON, MSG, PostQuitMessage,
     RegisterClassExW, RegisterShellHookWindow, RegisterWindowMessageW, RemovePropW, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
@@ -254,7 +253,7 @@ pub(crate) fn start(tray: HWND) {
 /// Its window, on the calling thread (`start`'s own).
 unsafe fn create() -> Option<HWND> {
     unsafe {
-        let inst = GetModuleHandleW(None).unwrap_or_default();
+        let inst = crate::shell::apps::module();
         let class = WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, lpfnWndProc: Some(wndproc), hInstance: inst.into(), lpszClassName: w!("ZLagDock_taskband"), ..Default::default() };
         RegisterClassExW(&class);
         // A hidden top-level window: shell hook messages don't reach message-only ones.

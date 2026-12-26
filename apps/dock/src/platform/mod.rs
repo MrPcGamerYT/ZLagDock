@@ -26,7 +26,6 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, GetCurrentProcess, INFINITE, SetWaitableTimer, TIMER_ALL_ACCESS, TerminateProcess};
 use windows::Win32::System::DataExchange::{COPYDATASTRUCT, CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData};
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
@@ -510,7 +509,13 @@ fn session_end() {
         zlagdock_core::shell::debloat::session_end();
         zlagdock_core::shell::taskbar::session_end();
     });
-    unsafe { _ = TerminateProcess(GetCurrentProcess(), 0) };
+    // Hosted inside Explorer, "out at once" must not take the shell with it: quit the loop
+    // instead (the session is ending anyway; Explorer goes by Windows' own hand).
+    if zlagdock_core::shell::apps::hosted() {
+        unsafe { PostQuitMessage(0) };
+    } else {
+        unsafe { _ = TerminateProcess(GetCurrentProcess(), 0) };
+    }
 }
 
 /// Do it on another thread, waiting for it no longer than `most`.
@@ -878,7 +883,7 @@ impl Layered {
             return Self::headless(win);
         }
         let hwnd = unsafe {
-            let inst = GetModuleHandleW(None).unwrap();
+            let inst = module();
             let ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
             CreateWindowExW(ex, w!("Z LAG Dock-layered"), w!("Z LAG Dock"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None).unwrap()
         };
@@ -1322,7 +1327,7 @@ pub struct EdgeLine(HWND);
 impl EdgeLine {
     pub fn new(r: RECT) -> Self {
         unsafe {
-            let inst = GetModuleHandleW(None).unwrap();
+            let inst = module();
             let ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
             let h = CreateWindowExW(ex, w!("Z LAG Dock-layered"), w!("Z LAG Dock"), WS_POPUP, r.left, r.top, r.right - r.left, r.bottom - r.top, None, None, Some(inst.into()), None).unwrap_or_default();
             _ = SetLayeredWindowAttributes(h, Default::default(), 1, LWA_ALPHA);
@@ -1635,6 +1640,8 @@ unsafe extern "system" fn framed_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             }
             return LRESULT(1);
         }
+        WM_CREATE => zlagdock_core::shell::apps::mark_own(h.0 as isize),
+        WM_DESTROY => zlagdock_core::shell::apps::unmark_own(h.0 as isize),
         // The app decides (pending saves first): `take_close`.
         WM_CLOSE => {
             CLOSING.set(true);
@@ -1663,7 +1670,7 @@ impl Framed {
         use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, MDT_EFFECTIVE_DPI};
         MIN_SIZE.set(min);
         let hwnd = unsafe {
-            let inst = GetModuleHandleW(None).unwrap();
+            let inst = module();
             let mut p = POINT::default();
             _ = GetCursorPos(&mut p);
             let mon = MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY);
