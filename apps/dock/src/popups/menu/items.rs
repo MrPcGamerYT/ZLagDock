@@ -222,6 +222,9 @@ impl Cmd {
         match self {
             Cmd::Activate(h) => core::activate(h),
             Cmd::Launch(a) => core::launch(a),
+            Cmd::QuickSettings(p) => zlagdock_core::shell::flyouts::quick_settings(p),
+            Cmd::Networks => zlagdock_core::shell::flyouts::networks(),
+            Cmd::NotifyCenter => zlagdock_core::shell::flyouts::notify_center(),
             Cmd::LaunchTile(a) => core::launch_tile(a),
             Cmd::TogglePin(a) => {
                 // By app, not by index: the list may have changed while the menu was open.

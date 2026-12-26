@@ -300,6 +300,10 @@ thread_local! {
     static HOVERED: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
     /// Where on screen a layered window leaves the pointer to Z LAG Dock's window behind it.
     static HOLES: RefCell<Vec<(isize, RECT)>> = const { RefCell::new(Vec::new()) };
+    /// Each layered window's current pixels (hwnd, bits, w, h), for the hit test: a see-through
+    /// pixel of the dock (its pill's padding, a panel's corners) lets the click through to the
+    /// window behind, so only what's drawn is clicked.
+    static ALPHAS: RefCell<Vec<(isize, *mut Bgra, i32, i32)>> = const { RefCell::new(Vec::new()) };
     /// The paths of the last drop (`Msg::Dropped`).
     static DROPPED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
@@ -409,6 +413,11 @@ unsafe extern "system" fn layered_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_NCHITTEST => {
             let (x, y) = ((lp.0 & 0xffff) as i16 as i32, ((lp.0 >> 16) & 0xffff) as i16 as i32);
             if HOLES.with_borrow(|v| v.iter().any(|(w, r)| *w == h.0 as isize && x >= r.left && x < r.right && y >= r.top && y < r.bottom)) {
+                return LRESULT(HTTRANSPARENT as isize);
+            }
+            // A pixel drawn (nearly) not at all — the dock's padding, a panel's corners: the
+            // click belongs to whatever is behind, only what's drawn is clicked.
+            if alpha_at(h.0 as isize, x, y).is_some_and(|a| a < 16) {
                 return LRESULT(HTTRANSPARENT as isize);
             }
         }
@@ -893,6 +902,9 @@ impl Layered {
     pub fn render(&mut self) -> bool {
         self.pass();
         let drawn = self.draw();
+        if drawn {
+            register_alpha(self.hwnd.0 as isize, self.bits, self.size);
+        }
         // (A big panel's first picture takes a few frames' time: its way in starts once it's up.)
         if let Some(p) = self.passage.as_mut().filter(|p| p.since.is_none() && !self.bits.is_null()) {
             p.since = Some(Instant::now());

@@ -37,8 +37,7 @@ const LIVE: Duration = Duration::from_secs(1);
 /// Readings further apart than this give no speed (an average over minutes isn't "now").
 const FRESH: Duration = Duration::from_secs(5);
 
-/// Windows' Wi-Fi list (on Windows 11, Quick Settings opened on its Wi-Fi page) and its network settings.
-pub const NETWORKS: &str = "ms-availablenetworks:";
+/// Its network settings (the Wi-Fi list itself is core shell/flyouts::networks).
 const SETTINGS: &str = "ms-settings:network";
 
 /// Panel layout, logical px.

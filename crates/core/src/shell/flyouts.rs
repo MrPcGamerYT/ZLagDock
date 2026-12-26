@@ -69,6 +69,56 @@ pub fn pressed() -> Option<Flyout> {
     PRESSED.lock().unwrap().filter(|(_, at)| at.elapsed() < CLICK).map(|(f, _)| f)
 }
 
+/// Win+`ch` (a synthetic press, as the Escape in [`press`]): what opens the panel when no link
+/// to it has a handler on this Windows build.
+fn winkey(ch: u16) {
+    unsafe {
+        keybd_event(VK_LWIN.0 as u8, 0, KEYBD_EVENT_FLAGS(0), apps::SENT);
+        keybd_event(ch as u8, 0, KEYBD_EVENT_FLAGS(0), apps::SENT);
+        keybd_event(ch as u8, 0, KEYEVENTF_KEYUP, apps::SENT);
+        keybd_event(VK_LWIN.0 as u8, 0, KEYEVENTF_KEYUP, apps::SENT);
+    }
+}
+
+/// Windows' Quick Settings on its `page` ("volume", "bluetooth"; "" for the panel itself).
+/// The `ms-controlcenter:` link exists only on newer Windows 11 (23H2 has no handler for it: it
+/// answers with a "get an app to open this link" dialog), so each form is asked quietly
+/// (`apps::open_quiet`) and the tries pass to `ms-actioncenter:controlcenter/<page>`
+/// (ShellExperienceHost's form, which 23H2 does take), with Win+A last.
+pub fn quick_settings(page: &str) {
+    let page = page.to_string();
+    std::thread::spawn(move || {
+        let uris = [
+            format!("ms-controlcenter:{page}"),
+            format!("ms-actioncenter:controlcenter/{page}"),
+            "ms-controlcenter:".to_string(),
+        ];
+        if !uris.iter().any(|&u| apps::open_quiet(u)) {
+            winkey(0x41); // Win+A: Quick Settings (11) / Action Center (10)
+        }
+    });
+}
+
+/// Windows' network list: `ms-availablenetworks:` (Windows 10's flyout; Windows 11 routes it to
+/// Quick Settings' Wi-Fi page), then Quick Settings itself, Win+A last.
+pub fn networks() {
+    std::thread::spawn(|| {
+        let uris = ["ms-availablenetworks:", "ms-controlcenter:", "ms-actioncenter:controlcenter/wifi"];
+        if !uris.iter().any(|&u| apps::open_quiet(u)) {
+            winkey(0x41); // Win+A
+        }
+    });
+}
+
+/// The notification center: `ms-actioncenter:`, and Win+N when even that has no handler.
+pub fn notify_center() {
+    std::thread::spawn(|| {
+        if !apps::open_quiet("ms-actioncenter:") {
+            winkey(0x4E); // Win+N
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -490,10 +490,9 @@ pub fn set_space(on: bool) {
 /// message to any window, fine inside the hook.
 pub fn pointer_on_dock() -> bool {
     use windows::Win32::Foundation::POINT;
-    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowThreadProcessId, WindowFromPoint};
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, WindowFromPoint};
     let mut p = POINT::default();
-    let mut pid = 0;
-    unsafe { GetCursorPos(&mut p).is_ok() && GetWindowThreadProcessId(WindowFromPoint(p), Some(&mut pid)) != 0 && pid == std::process::id() }
+    unsafe { GetCursorPos(&mut p).is_ok() && is_own(WindowFromPoint(p)) }
 }
 
 /// Space was pressed on a player since the last call.

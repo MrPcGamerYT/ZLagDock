@@ -83,7 +83,9 @@ struct MicNow {
 /// session; not the system sounds, not Z LAG Dock).
 unsafe fn capturing(d: &IMMDevice) -> Vec<String> {
     unsafe {
-        let me = std::process::id();
+        // Hosted inside Explorer, the dock's own sessions are Explorer's: exempting our pid
+        // would exempt the shell's, so nobody is exempted (the dock captures no microphone).
+        let me = if crate::shell::apps::hosted() { u32::MAX } else { std::process::id() };
         let Ok(manager) = d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { return Vec::new() };
         let Ok(list) = manager.GetSessionEnumerator() else { return Vec::new() };
         let mut out = Vec::new();

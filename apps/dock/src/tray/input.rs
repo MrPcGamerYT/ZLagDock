@@ -253,7 +253,17 @@ impl Tray {
             Position::Right => RECT { top: m.top, bottom: m.bottom, left: b.left - 2 * (b.right - b.left), right: m.right },
         };
         let in_panel = self.panel.as_ref().filter(|pn| inside(&pn.rect, p));
-        if inside(&zone, p) && (in_panel.is_none() || pr.src != Src::Panel) {
+        // Dragged out of the hidden-icons panel: the panel stands over most of the dock zone, so
+        // landing back on the bar itself (a little past it) is the way in; the rest of the panel
+        // stays its own reorder, as before.
+        let bar_in = match pr.ctx.edge {
+            Position::Bottom => RECT { top: b.top - 10, ..*b },
+            Position::Top => RECT { bottom: b.bottom + 10, ..*b },
+            Position::Left => RECT { right: b.right + 10, ..*b },
+            Position::Right => RECT { left: b.left - 10, ..*b },
+        };
+        let back_in = pr.src == Src::Panel && (inside(&bar_in, p) || in_panel.is_none());
+        if inside(&zone, p) && (pr.src != Src::Panel || back_in) {
             // Before the first shown icon whose middle is right of the pointer, the dragged one aside
             // (by id: the pins also hold icons not shown now, so a count of shown ones is no index).
             let next = self
@@ -467,7 +477,7 @@ impl Tray {
             _ if s == System::Notifications && self.own_panel => crate::popups::notify::request(),
             _ if s == System::Notifications => {
                 if flyouts::pressed() != Some(Flyout::Notifications) {
-                    open(s.flyout());
+                    flyouts::notify_center();
                 }
             }
             k @ ("mute" | "micmute") => {

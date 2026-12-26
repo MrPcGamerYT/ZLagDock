@@ -87,28 +87,18 @@ export component StartGlyph inherits Rectangle {
             width: root.width * 0.875;
             height: root.height * 0.875;
             border-radius: root.width * 0.2266;
-            background: @linear-gradient(135deg, #3a404a 0%, #1e2228 50%, #0b0d10 100%);
+            background: @linear-gradient(135deg, #8b5cf6 0%, #6d28d9 45%, #1e40af 100%);
             border-width: max(1px, root.width * 6 / 1024);
-            border-color: #ffffff24;
+            border-color: #ffffff2a;
         }
-        // An L whose foot is a dock's icons (assets/app-icon.svg).
+        // A Z bolt (assets/app-icon.svg): bold Z whose diagonal kinks like lightning.
         Path {
             width: root.width;
             height: root.height;
             viewbox-width: 1024;
             viewbox-height: 1024;
-            stroke: white;
-            stroke-width: root.width * 140 / 1024;
-            stroke-line-cap: round;
-            commands: "M332 322 L332 672";
-        }
-        for a[i] in [1, 0.85, 0.7]: Rectangle {
-            x: root.width * (262 + i * 180) / 1024;
-            y: root.height * 632 / 1024;
-            width: root.width * 140 / 1024;
-            height: self.width;
-            border-radius: root.width * 44 / 1024;
-            background: white.with-alpha(a);
+            fill: white;
+            commands: "M280 288 L744 288 L744 376 L488 540 L716 540 L716 628 L308 628 L308 540 L540 376 L280 376 Z M280 628 L308 736 L452 628 Z";
         }
     }
     if icon == "custom": Image {

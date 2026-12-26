@@ -1419,9 +1419,7 @@ unsafe fn shell_focus(dock: HWND) -> bool {
         if MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) != MonitorFromWindow(dock, MONITOR_DEFAULTTONEAREST) {
             return false;
         }
-        let mut pid = 0;
-        GetWindowThreadProcessId(fg, Some(&mut pid));
-        pid == std::process::id()
+        is_own(fg)
             || START_OPEN.load(Ordering::SeqCst)
             || matches!(cls.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
             || flyouts::in_front().is_some()
@@ -1707,6 +1705,20 @@ mod tests {
         assert!(hidden("Git Release Notes", r"{6D80}\Git\ReleaseNotes.html"));
         assert!(hidden("Node.js website", "https://nodejs.org/"));
         assert!(!hidden("Call of Duty", "steam://rungameid/1938090"));
+        assert!(!hidden("Microsoft Edge", "MSEdge"));
+    }
+
+    #[test]
+    fn task_switcher_classes() {
+        assert!(super::is_task_switcher("XamlExplorerHostIslandWindow"));
+        assert!(super::is_task_switcher("MultitaskingViewFrame"));
+        assert!(super::is_task_switcher("TaskSwitcherWnd"));
+        assert!(super::is_task_switcher("TaskSwitcherOverlayWnd"));
+        assert!(!super::is_task_switcher("Chrome_WidgetWin_1"));
+        assert!(!super::is_task_switcher("Shell_TrayWnd"));
+    }
+}
+Call of Duty", "steam://rungameid/1938090"));
         assert!(!hidden("Microsoft Edge", "MSEdge"));
     }
 

@@ -279,6 +279,9 @@ pub struct Dock {
     pub hidden: bool,
     /// A fullscreen app has the monitor.
     full: bool,
+    /// Just uncovered (the fullscreen/maximized app let go): stay up until this passes, so the
+    /// bar is given back at once instead of waiting for the pointer to find the screen's edge.
+    grace: Option<Instant>,
     /// It hides by itself (`autoHide`), and comes over fullscreen apps too (`autoHideFull`).
     auto: (bool, bool),
     tuck: Tuck,
@@ -1928,6 +1931,9 @@ impl Dock {
             return None;
         }
         let (m, at) = (self.mon.rect, self.pos);
+        if self.grace.is_some_and(|g| now >= g) {
+            self.grace = None;
+        }
         let deep = ((self.bar_h + 2.0 * self.gap) * self.mon.scale).round() as i32;
         let line = taskbar::strip_of(m, at, 2);
         let near = {
@@ -2286,6 +2292,10 @@ mod tests {
         assert_eq!(sd_width(&s), 0.0);
         s.widgets.clear();
         s.show_desktop = false;
+        assert_eq!(sd_width(&s), 0.0);
+    }
+}
+esktop = false;
         assert_eq!(sd_width(&s), 0.0);
     }
 }
