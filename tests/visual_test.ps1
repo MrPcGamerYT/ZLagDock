@@ -254,7 +254,7 @@ $settingsDir = Join-Path $env:APPDATA 'ZLagDock'
 New-Item -ItemType Directory -Path $settingsDir -Force | Out-Null
 # hideMode never while the icon/click checks run: the marker is maximized-and-focused much of
 # the time, and in smart mode that alone tucks the bar before anything can be photographed.
-[IO.File]::WriteAllText((Join-Path $settingsDir 'settings.json'), '{"schema":7,"onboarded":true,"hideMode":"never"}', (New-Object Text.UTF8Encoding $false))
+[IO.File]::WriteAllText((Join-Path $settingsDir 'settings.json'), '{"schema":7,"onboarded":true,"hideMode":"never","expandWidgets":true}', (New-Object Text.UTF8Encoding $false))
 $dock = Start-Process $Exe -ArgumentList '--dev-overlay' -PassThru
 
 function Get-Bar([int]$Pid_) {
@@ -337,9 +337,12 @@ function Get-SoundSeg($main) {
 }
 # Total drawn width on the pill row: the window is monitor-wide whatever the pill holds, so
 # an icon joining/leaving the tray shows here, not in the window width.
-function Row-W { $s = (@(Get-Segments $bar.PillY) | Measure-Object -Property W -Sum).Sum; if ($null -eq $s) { 0 } else { $s } }
+function Row-W1 { $s = (@(Get-Segments $bar.PillY) | Measure-Object -Property W -Sum).Sum; if ($null -eq $s) { 0 } else { $s } }
+function Row-W { $a = Row-W1; Start-Sleep -Milliseconds 500; $b = Row-W1; [Math]::Min($a, $b) }
+$script:panelTries = 0
 function Open-Panel {
     # click the chevron (rightmost tray slot, left of the clock) until the panel window shows
+    $script:panelTries++
     $main = Get-MainSeg
     $right = if ($main) { $main.R } else { $bar.R }
     foreach ($off in @(150, 130, 170, 110, 190)) {
