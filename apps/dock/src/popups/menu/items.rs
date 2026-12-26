@@ -941,7 +941,7 @@ mod tests {
         // Out on the bar: back. The bell has no panel; the microphone's icon stays in the tray.
         // Its click opens its panel: Windows' Quick settings are here.
         let l = system_items(true, System::Volume, false, false, true);
-        assert!(matches!(&l[0], Item::Row(r) if r.label == "Abrir Configuración rápida" && r.cmd == Some(Cmd::Launch("ms-controlcenter:".into()))));
+        assert!(matches!(&l[0], Item::Row(r) if r.label == "Abrir Configuración rápida" && r.cmd == Some(Cmd::QuickSettings("volume"))));
         let l = system_items(true, System::Notifications, true, false, false);
         assert!(labels(&l).contains(&"Mover a la bandeja") && !labels(&l).contains(&"Personalizar panel…"));
         assert_eq!(labels(&system_items(true, System::Mic, false, false, false)).last(), Some(&"Personalizar icono…"));
