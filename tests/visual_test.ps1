@@ -504,7 +504,7 @@ $tl = ''
 try { $tl = ((& tasklist /M ZLagDockShim.dll 2>$null) -join ' ') } catch { }
 if ($exp -and $tl -match ("explorer\.exe\s+" + $exp.Id + "\s")) { $mod = $true; $modName = 'tasklist /m' }
 if (-not $mod -and $exp) { try { foreach ($m in $exp.Modules) { if ($m.FileName -like '*ZLagDockShim*') { $mod = $true; $modName = $m.FileName; break } } } catch { } }
-Record 'shim-module-loaded' $mod ("ZLagDockShim.dll loaded in explorer pid {0} ({1})" -f $exp.Id, $modName)'
+Record 'shim-module-loaded' $mod ("ZLagDockShim.dll loaded in explorer pid {0} ({1})" -f $exp.Id, $modName)
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null
