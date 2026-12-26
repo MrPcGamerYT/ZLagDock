@@ -283,24 +283,24 @@ if (-not $bar) {
         $dock.Refresh()
         "session={0}/{1} exited={2} responding={3} mainHwnd={4} title=[{5}] threads={6} exit={7}" -f $dock.SessionId, (Get-Process -Id $PID).SessionId, $dock.HasExited, $dock.Responding, $dock.MainWindowHandle, $dock.MainWindowTitle, $dock.Threads.Count, $(try { $dock.ExitCode } catch { 'running' })
     } catch { 'proc diag threw: ' + $_.Exception.Message }
-    Record 'diag-proc' $false $proc
+    Inspect 'diag-proc' $proc
     $exit = try { $dock.ExitCode } catch { 'running' }
     $clog = Join-Path $settingsDir 'crash.log'
     $crash = if (Test-Path $clog) { ((Get-Content $clog -Tail 3) -join ' | ') -replace '\s+', ' ' } else { 'no crash.log' }
     Record 'dock-bar-found' $false ("pid={0} exit={1} windows=[{2}] crash={3}" -f $dock.Id, $exit, $wins, $crash)
     $dirlist = ((Get-ChildItem $settingsDir -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ',')
-    Record 'diag-dir' $false ("settings dir: " + $dirlist)
+    Inspect 'diag-dir' ("settings dir: " + $dirlist)
     $sfile = Join-Path $settingsDir 'settings.json'
     if (Test-Path $sfile) {
         $raw = (Get-Content $sfile -Raw) -replace '\s+', ' '
-        Record 'diag-settings' $false $raw.Substring(0, [Math]::Min(300, $raw.Length))
-    } else { Record 'diag-settings' $false 'no settings.json' }
+        Inspect 'diag-settings' $raw.Substring(0, [Math]::Min(300, $raw.Length))
+    } else { Inspect 'diag-settings' 'no settings.json' }
     $top = try { ([ZT]::TopDump()) -join ' ; ' } catch { 'TopDump threw: ' + $_.Exception.Message }
-    Record 'diag-top' $false $top
+    Inspect 'diag-top' $top
     [ZT]::Move(512, 760); Start-Sleep -Seconds 2
-    Record 'diag-hover-bottom' ([bool](Get-Bar $dock.Id)) 'cursor in bottom strip for 2s'
+    Inspect 'diag-hover-bottom' 'cursor in bottom strip for 2s'
     [ZT]::Move(60, 60); Start-Sleep -Seconds 2
-    Record 'diag-leave' ([bool](Get-Bar $dock.Id)) 'cursor at 60,60 for 2s'
+    Inspect 'diag-leave' 'cursor at 60,60 for 2s'
     Save-Screen '00-no-dock'
     Stop-Process -Id $dock.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $marker.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $trayApp.Id -Force -ErrorAction SilentlyContinue; Complete-Test
 }
@@ -310,8 +310,8 @@ try {
     $sj = $sraw | ConvertFrom-Json
     $wl = '<no widgets>'
     if ($sj.widgets) { $wl = (@($sj.widgets) | ForEach-Object { "$($_.kind)/$($_.place)" }) -join ',' }
-    Record 'diag-settingsfile' $false ("widgets: {0}; expandWidgets={1} floating={2} fullWidth={3} schema={4}" -f $wl, $sj.expandWidgets, $sj.floating, $sj.fullWidth, $sj.schema)
-} catch { Record 'diag-settingsfile' $false ("settings file read threw: " + $_.Exception.Message) }
+    Inspect 'diag-settingsfile' ("widgets: {0}; expandWidgets={1} floating={2} fullWidth={3} schema={4}" -f $wl, $sj.expandWidgets, $sj.floating, $sj.fullWidth, $sj.schema)
+} catch { Inspect 'diag-settingsfile' ("settings file read threw: " + $_.Exception.Message) }
 # The pill is drawn inside a taller window (magnification space above it): find the row that
 # actually crosses the pills (several segments) instead of trusting a height fraction.
 $bestY = $bar.PillY; $bestN = -1
@@ -515,9 +515,9 @@ reg add $clsidKey /v ThreadingModel /d Apartment /f | Out-Null
 reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' /v 'Z LAG Dock' /d "`"$Exe`" --autostart" /f | Out-Null
 $regq = @()
 foreach ($rk in @($sso, $delay, $clsidKey)) { $regq += ((& reg query $rk 2>&1) -join ' ') }
-Record 'diag-reg' $false (($regq -join ' ; ').Substring(0, [Math]::Min(700, ($regq -join ' ; ').Length)))
+Inspect 'diag-reg' (($regq -join ' ; ').Substring(0, [Math]::Min(700, ($regq -join ' ; ').Length)))
 $binFiles = ((Get-ChildItem $bin -Filter '*.dll' | ForEach-Object { $_.Name }) -join ',')
-Record 'diag-shimfile' $false ("dll={0} exists={1}; bin dlls: {2}" -f $dll, (Test-Path $dll), $binFiles.Substring(0, [Math]::Min(300, $binFiles.Length)))
+Inspect 'diag-shimfile' ("dll={0} exists={1}; bin dlls: {2}" -f $dll, (Test-Path $dll), $binFiles.Substring(0, [Math]::Min(300, $binFiles.Length)))
 Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
 for ($i = 0; $i -lt 10 -and (Get-Process explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 1 }
 Start-Process explorer.exe
@@ -525,15 +525,15 @@ Start-Sleep -Seconds 12
 $exps = @(Get-Process explorer -ErrorAction SilentlyContinue)
 $noExe = @(Get-Process ZLagDock -ErrorAction SilentlyContinue).Count -eq 0
 Record 'hosted-no-exe-process' $noExe ("ZLagDock processes: {0}" -f @(Get-Process ZLagDock -ErrorAction SilentlyContinue).Count)
-Record 'sec6-a' $true ("explorers after restart: {0}" -f (($exps | ForEach-Object { $_.Id }) -join ','))
+Inspect 'sec6-a' ("explorers after restart: {0}" -f (($exps | ForEach-Object { $_.Id }) -join ','))
 $hbar = $null; $hbarPid = 0
 try {
     foreach ($e in $exps) {
         $aw = [ZT]::AnyWin($e.Id)
         if ($aw) { $p = $aw -split ' '; if (([int]$p[4] - [int]$p[2]) -le 220) { $hbar = $p; $hbarPid = $e.Id; break } }
     }
-} catch { Record 'diag-sec6-bar' $false ("AnyWin threw: " + $_.Exception.Message) }
-Record 'sec6-b' $true 'bar scan done'
+} catch { Inspect 'diag-sec6-bar' ("AnyWin threw: " + $_.Exception.Message) }
+Inspect 'sec6-b' 'bar scan done'
 Record 'hosted-dock-in-explorer' ([bool]$hbar) ("explorers: {0}; dock bar in pid {1}={2}" -f (($exps | ForEach-Object { $_.Id }) -join ','), $hbarPid, $(if ($hbar) { "$($hbar[1]),$($hbar[2])-$($hbar[3]),$($hbar[4])" } else { 'none' }))
 $mod = $false; $modName = ''; $modPid = 0
 try {
@@ -549,11 +549,9 @@ try {
 Record 'shim-module-loaded' $mod ("ZLagDockShim.dll loaded in explorer pid {0} ({1})" -f $modPid, $modName)
 $expMods = ''
 try { foreach ($e in $exps) { $x = ((& tasklist /FI "PID eq $($e.Id)" /M) | Where-Object { $_ -match 'lag' }) -join ' ; '; if ($x) { $expMods += "pid $($e.Id): $x " } } } catch { $expMods = 'tasklist threw' }
-Record 'diag-expmods' $true ("lag modules: {0}" -f $expMods)
-Record 'sec6-c' $true 'shim scan done'
+Inspect 'diag-expmods' ("lag modules: {0}" -f $expMods)
 $shimLogPath = Join-Path $env:TEMP 'zlagdock-shim.log'
 $sl = if (Test-Path $shimLogPath) { ((Get-Content $shimLogPath -Tail 6) -join ' | ') } else { 'no shim log file' }
-Record 'diag-shimlog' $true $sl
 $ccRes = 'not tried'
 try {
     $tt = [Type]::GetTypeFromCLSID([Guid]$clsid)
@@ -561,13 +559,25 @@ try {
     $ccRes = 'created OK'
     if ($oo) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($oo) }
 } catch { $ccRes = 'threw HR=0x{0:X8} {1}' -f $_.Exception.HResult, $_.Exception.Message }
-Record 'diag-cocreate' $true $ccRes
 Start-Sleep -Seconds 3
-$sl2 = if (Test-Path $shimLogPath) { ((Get-Content $shimLogPath -Tail 8) -join ' | ') } else { 'no shim log file' }
-Record 'diag-shimlog2' $true $sl2
+$sl2 = if (Test-Path $shimLogPath) { ((Get-Content $shimLogPath -Tail 5) -join ' | ') } else { 'no shim log file' }
 $psbar = $null
 try { $aw = [ZT]::AnyWin($PID); if ($aw) { $pp = $aw -split ' '; if (([int]$pp[4]) -le 220) { $psbar = $aw } } } catch { }
-Record 'diag-hosted-in-ps' ([bool]$psbar) ("hosted bar in test-process pid {0}: {1}" -f $PID, $(if ($psbar) { $psbar } else { 'none' }))
+$regShort = ''
+try {
+    $q1 = ((& reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /ve 2>&1) -join ' ')
+    $q2 = ((& reg query $sso /ve 2>&1) -join ' ')
+    $regShort = "ssoDef=[$q1] ssoInproc=[$q2]"
+} catch { $regShort = 'reg query threw' }
+$wl2 = '<unread>'
+try {
+    $sj2 = (Get-Content (Join-Path $env:APPDATA 'ZLagDock\settings.json') -Raw) | ConvertFrom-Json
+    if ($sj2.widgets) { $wl2 = (@($sj2.widgets) | ForEach-Object { "$($_.kind)/$($_.place)" }) -join ',' } else { $wl2 = '<no widgets>' }
+    $wl2 += "; expand=$($sj2.expandWidgets) floating=$($sj2.floating) fullWidth=$($sj2.fullWidth) schema=$($sj2.schema)"
+} catch { $wl2 = 'settings read threw: ' + $_.Exception.Message }
+$enumMods = ''
+try { foreach ($e in $exps) { $mm = @(($e.Modules | Where-Object { $_.FileName -like '*Lag*' } | ForEach-Object { $_.FileName }) -join ';'); if ($mm) { $enumMods += "pid $($e.Id): $mm " } } } catch { $enumMods = 'enum threw' }
+Record 'diag-sec6' $true ("shimlog: {0}; cocreate: {1}; widgets: {2}; {3}; psbar: {4}; tasklistmod: [{5}]; enummod: [{6}]" -f $sl2, $ccRes, $wl2, $regShort, $(if ($psbar) { $psbar } else { 'none' }), $expMods, $enumMods)
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null
