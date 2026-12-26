@@ -24,9 +24,11 @@ use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ,
 };
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows::Win32::System::Threading::{
-    CreateProcessW, CreateToolhelp32Snapshot, GetExitCodeProcess, Process32FirstW, Process32NextW, PROCESS_INFORMATION, PROCESSENTRY32W,
-    STARTUPINFOW, TH32CS_SNAPPROCESS, WAIT_OBJECT_0, WaitForSingleObject,
+    CreateProcessW, GetExitCodeProcess, PROCESS_INFORMATION, STARTUPINFOW, WAIT_OBJECT_0, WaitForSingleObject,
 };
 use windows::core::{GUID, HRESULT, HSTRING};
 
@@ -317,21 +319,16 @@ fn dock_exe() -> Option<PathBuf> {
 
 fn dock_running() -> bool {
     let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else { return false };
-    let mut entry = PROCESSENTRY32W::default();
-    entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+    let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
     let mut found = false;
-    let mut first = true;
-    loop {
-        let ok = if first { unsafe { Process32FirstW(snap, &mut entry) } } else { unsafe { Process32NextW(snap, &mut entry) } };
-        first = false;
-        if ok.is_err() {
-            break;
-        }
+    let mut ok = unsafe { Process32FirstW(snap, &mut entry).is_ok() };
+    while ok {
         let name = String::from_utf16_lossy(entry.szExeFile.split(|&c| c == 0).next().unwrap_or(&[]));
         if name.eq_ignore_ascii_case(DOCK_EXE) {
             found = true;
             break;
         }
+        ok = unsafe { Process32NextW(snap, &mut entry).is_ok() };
     }
     unsafe { _ = CloseHandle(snap) };
     found
@@ -349,7 +346,7 @@ fn spawn_dock(exe: &std::path::Path) -> Option<windows::Win32::Foundation::HANDL
     let ok = unsafe {
         CreateProcessW(
             None,
-            windows::core::PCWSTR(wide.as_mut_ptr()),
+            windows::core::PWSTR(wide.as_mut_ptr()),
             None,
             None,
             BOOL(0),
