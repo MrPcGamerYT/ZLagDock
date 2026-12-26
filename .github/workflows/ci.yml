@@ -29,6 +29,13 @@ jobs:
       - name: Build ZLagDockShim.dll
         run: cargo build --release -p zlagdock-shim
 
+      # TEMP diagnostic (remove once green): compiler errors as annotations.
+      - name: compiler errors
+        if: failure()
+        shell: bash
+        run: |
+          cargo check --workspace --all-targets --message-format short 2>&1 | grep -E "error(\[|:)" | sed 's/\x1b\[[0-9;]*m//g' | head -80 | while IFS= read -r line; do echo "::error title=diag::$line"; done; true
+
       - name: Version gate
         shell: pwsh
         run: |
