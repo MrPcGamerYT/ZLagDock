@@ -26,7 +26,6 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, GetCurrentProcess, INFINITE, SetWaitableTimer, TIMER_ALL_ACCESS, TerminateProcess};
 use windows::Win32::System::DataExchange::{COPYDATASTRUCT, CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData};
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
@@ -207,6 +206,17 @@ static CALLS: Mutex<Vec<Call>> = Mutex::new(Vec::new());
 static POSTED: AtomicBool = AtomicBool::new(false);
 static MSG_HWND: AtomicIsize = AtomicIsize::new(0);
 
+/// The module our windows' classes and icon come from: ZLagDock.exe's own, or the proxy DLL's
+/// when hosted inside Explorer (see `zlagdock_core::shell::apps::set_host_module`).
+pub(crate) fn module() -> HINSTANCE {
+    zlagdock_core::shell::apps::module()
+}
+
+/// Hosted inside the shell: our windows belong to the DLL's module, not the process's exe.
+pub fn set_module(m: usize) {
+    zlagdock_core::shell::apps::set_host_module(m);
+}
+
 fn wake() {
     if !POSTED.swap(true, Ordering::AcqRel) {
         let h = HWND(MSG_HWND.load(Ordering::Acquire) as _);
@@ -243,8 +253,17 @@ pub fn drain(mut on_event: impl FnMut(Event)) {
         c();
     }
     let events = std::mem::take(&mut *EVENTS.lock().unwrap());
-    for e in events {
-        on_event(e);
+    // Latest-wins coalescing: a settings slider drag queues dozens of full applies (and the
+    // visualizer queues levels at frame rate); handling every one leaves this thread chewing
+    // backlog long after the drag ends, which reads as a hang. Only the last of each matters.
+    let last_settings = events.iter().rposition(|e| matches!(e, Event::Settings(_)));
+    let last_levels = events.iter().rposition(|e| matches!(e, Event::MediaLevels { .. }));
+    for (i, e) in events.into_iter().enumerate() {
+        let stale = (matches!(e, Event::Settings(_)) && Some(i) != last_settings)
+            || (matches!(e, Event::MediaLevels { .. }) && Some(i) != last_levels);
+        if !stale {
+            on_event(e);
+        }
     }
 }
 
@@ -300,6 +319,10 @@ thread_local! {
     static HOVERED: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
     /// Where on screen a layered window leaves the pointer to Z LAG Dock's window behind it.
     static HOLES: RefCell<Vec<(isize, RECT)>> = const { RefCell::new(Vec::new()) };
+    /// Each layered window's current pixels (hwnd, bits, w, h), for the hit test: a see-through
+    /// pixel of the dock (its pill's padding, a panel's corners) lets the click through to the
+    /// window behind, so only what's drawn is clicked.
+    static ALPHAS: RefCell<Vec<(isize, *mut Bgra, i32, i32)>> = const { RefCell::new(Vec::new()) };
     /// The paths of the last drop (`Msg::Dropped`).
     static DROPPED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
@@ -312,6 +335,31 @@ pub fn take_dropped() -> Vec<String> {
 /// Everything the window procedures queued since the last call.
 pub fn take_msgs() -> Vec<(HWND, Msg)> {
     MSGS.take()
+}
+
+/// Note a layered window's pixels (each present: the DIB may be new).
+fn register_alpha(h: isize, bits: *mut Bgra, size: SIZE) {
+    if bits.is_null() || size.cx <= 0 || size.cy <= 0 {
+        return;
+    }
+    ALPHAS.with_borrow_mut(|v| {
+        if let Some(e) = v.iter_mut().find(|e| e.0 == h) {
+            *e = (h, bits, size.cx, size.cy);
+        } else {
+            v.push((h, bits, size.cx, size.cy));
+        }
+    });
+}
+
+/// The alpha of window `h`'s pixel at client (`x`, `y`), if its pixels are known.
+fn alpha_at(h: isize, x: i32, y: i32) -> Option<u8> {
+    ALPHAS.with_borrow(|v| {
+        let (_, bits, cx, cy) = *v.iter().find(|e| e.0 == h)?;
+        if x < 0 || y < 0 || x >= cx || y >= cy || bits.is_null() {
+            return None;
+        }
+        Some(unsafe { (*bits.add((y * cx + x) as usize)).a })
+    })
 }
 
 pub(crate) fn push(h: HWND, m: Msg) {
@@ -406,9 +454,19 @@ unsafe extern "system" fn layered_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     }
     match msg {
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_CREATE => zlagdock_core::shell::apps::mark_own(h.0 as isize),
+        WM_DESTROY => {
+            zlagdock_core::shell::apps::unmark_own(h.0 as isize);
+            ALPHAS.with_borrow_mut(|v| v.retain(|e| e.0 != h.0 as isize));
+        }
         WM_NCHITTEST => {
             let (x, y) = ((lp.0 & 0xffff) as i16 as i32, ((lp.0 >> 16) & 0xffff) as i16 as i32);
             if HOLES.with_borrow(|v| v.iter().any(|(w, r)| *w == h.0 as isize && x >= r.left && x < r.right && y >= r.top && y < r.bottom)) {
+                return LRESULT(HTTRANSPARENT as isize);
+            }
+            // A pixel drawn (nearly) not at all — the dock's padding, a panel's corners: the
+            // click belongs to whatever is behind, only what's drawn is clicked.
+            if alpha_at(h.0 as isize, x, y).is_some_and(|a| a < 16) {
                 return LRESULT(HTTRANSPARENT as isize);
             }
         }
@@ -460,7 +518,13 @@ fn session_end() {
         zlagdock_core::shell::debloat::session_end();
         zlagdock_core::shell::taskbar::session_end();
     });
-    unsafe { _ = TerminateProcess(GetCurrentProcess(), 0) };
+    // Hosted inside Explorer, "out at once" must not take the shell with it: quit the loop
+    // instead (the session is ending anyway; Explorer goes by Windows' own hand).
+    if zlagdock_core::shell::apps::hosted() {
+        unsafe { PostQuitMessage(0) };
+    } else {
+        unsafe { _ = TerminateProcess(GetCurrentProcess(), 0) };
+    }
 }
 
 /// Do it on another thread, waiting for it no longer than `most`.
@@ -496,11 +560,11 @@ unsafe extern "system" fn msg_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
 /// The window classes of [`Layered`] and of the wake window (again does nothing).
 pub(crate) fn classes() {
     unsafe {
-        let inst = GetModuleHandleW(None).unwrap();
+        let inst = module();
         let cursor = LoadCursorW(None, IDC_ARROW).unwrap();
         let classes: [(PCWSTR, WNDPROC); 2] = [(w!("Z LAG Dock-layered"), Some(layered_proc)), (w!("Z LAG Dock-msg"), Some(msg_proc))];
         for (name, proc) in classes {
-            let wc = WNDCLASSW { lpfnWndProc: proc, hInstance: inst.into(), lpszClassName: name, hCursor: cursor, ..Default::default() };
+            let wc = WNDCLASSW { lpfnWndProc: proc, hInstance: inst, lpszClassName: name, hCursor: cursor, ..Default::default() };
             RegisterClassW(&wc);
         }
     }
@@ -511,14 +575,15 @@ pub(crate) fn classes() {
 pub fn init() {
     classes();
     unsafe {
-        let inst = GetModuleHandleW(None).unwrap();
+        let inst = module();
         let cursor = LoadCursorW(None, IDC_ARROW).unwrap();
         // Settings' window, with Z LAG Dock's icon (resource 1, build.rs) in its caption and taskbar button.
-        let icon = LoadIconW(Some(inst.into()), PCWSTR(1 as _)).unwrap_or_default();
-        let wc = WNDCLASSW { lpfnWndProc: Some(framed_proc), hInstance: inst.into(), lpszClassName: FRAMED_CLASS, hCursor: cursor, hIcon: icon, ..Default::default() };
+        let icon = LoadIconW(Some(inst), PCWSTR(1 as _)).unwrap_or_default();
+        let wc = WNDCLASSW { lpfnWndProc: Some(framed_proc), hInstance: inst, lpszClassName: FRAMED_CLASS, hCursor: cursor, hIcon: icon, ..Default::default() };
         RegisterClassW(&wc);
-        let h = CreateWindowExW(WINDOW_EX_STYLE(0), w!("Z LAG Dock-msg"), None, WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(inst.into()), None).unwrap();
+        let h = CreateWindowExW(WINDOW_EX_STYLE(0), w!("Z LAG Dock-msg"), None, WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(inst), None).unwrap();
         MSG_HWND.store(h.0 as isize, Ordering::Release);
+        zlagdock_core::shell::apps::mark_own(h.0 as isize);
         zlagdock_core::shell::sysicons::watch_power(h);
     }
     slint::platform::set_platform(Box::new(Plat)).unwrap();
@@ -827,7 +892,7 @@ impl Layered {
             return Self::headless(win);
         }
         let hwnd = unsafe {
-            let inst = GetModuleHandleW(None).unwrap();
+            let inst = module();
             let ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
             CreateWindowExW(ex, w!("Z LAG Dock-layered"), w!("Z LAG Dock"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None).unwrap()
         };
@@ -893,6 +958,9 @@ impl Layered {
     pub fn render(&mut self) -> bool {
         self.pass();
         let drawn = self.draw();
+        if drawn {
+            register_alpha(self.hwnd.0 as isize, self.bits, self.size);
+        }
         // (A big panel's first picture takes a few frames' time: its way in starts once it's up.)
         if let Some(p) = self.passage.as_mut().filter(|p| p.since.is_none() && !self.bits.is_null()) {
             p.since = Some(Instant::now());
@@ -1268,7 +1336,7 @@ pub struct EdgeLine(HWND);
 impl EdgeLine {
     pub fn new(r: RECT) -> Self {
         unsafe {
-            let inst = GetModuleHandleW(None).unwrap();
+            let inst = module();
             let ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
             let h = CreateWindowExW(ex, w!("Z LAG Dock-layered"), w!("Z LAG Dock"), WS_POPUP, r.left, r.top, r.right - r.left, r.bottom - r.top, None, None, Some(inst.into()), None).unwrap_or_default();
             _ = SetLayeredWindowAttributes(h, Default::default(), 1, LWA_ALPHA);
@@ -1581,6 +1649,8 @@ unsafe extern "system" fn framed_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             }
             return LRESULT(1);
         }
+        WM_CREATE => zlagdock_core::shell::apps::mark_own(h.0 as isize),
+        WM_DESTROY => zlagdock_core::shell::apps::unmark_own(h.0 as isize),
         // The app decides (pending saves first): `take_close`.
         WM_CLOSE => {
             CLOSING.set(true);
@@ -1609,7 +1679,7 @@ impl Framed {
         use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, MDT_EFFECTIVE_DPI};
         MIN_SIZE.set(min);
         let hwnd = unsafe {
-            let inst = GetModuleHandleW(None).unwrap();
+            let inst = module();
             let mut p = POINT::default();
             _ = GetCursorPos(&mut p);
             let mon = MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY);

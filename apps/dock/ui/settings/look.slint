@@ -217,5 +217,18 @@ export component LookPage inherits VerticalLayout {
                 unit: "%";
             }
         }
+        KitRow {
+            icon: KitGlyph.contrast;
+            label: Kit.t("Shell transparency", "Transparencia del shell");
+            hint: Kit.t("How opaque the dock's background and the shell surfaces are (menus, the notifications panel and banners). The dock's icons stay sharp, and where its background is fully transparent, clicks pass through to the windows behind.", "Qué tan opacos son el fondo del dock y las superficies del shell (menús, el panel de notificaciones y los banners). Los íconos del dock se mantienen nítidos y, donde su fondo es totalmente transparente, los clics pasan a las ventanas detrás.");
+            CfgSlider {
+                key: "shellTransparency";
+                minimum: 0;
+                maximum: 1;
+                step: 0.01;
+                factor: 100;
+                unit: "%";
+            }
+        }
     }
 }

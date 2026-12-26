@@ -333,6 +333,22 @@ export component NotifyPage inherits VerticalLayout {
                 : root.look == "win10" ? Kit.t("Opens Z LAG Dock's panel in Windows 10's look: the Action Center, against the screen's edge and its whole height. Some notification buttons and quick replies are only in the Windows panel (the panel says so and opens it).", "Abre el panel de Z LAG Dock con el aspecto de Windows 10: el centro de actividades, pegado al borde de la pantalla y a todo su alto. Algunos botones y las respuestas rápidas de las notificaciones solo están en el panel de Windows (el panel lo indica y lo abre).")
                 : Kit.t("Opens Z LAG Dock's panel, also with Win + N. Some notification buttons and quick replies are only in the Windows panel (the panel says so and opens it).", "Abre el panel de Z LAG Dock, también con Win + N. Algunos botones y las respuestas rápidas de las notificaciones solo están en el panel de Windows (el panel lo indica y lo abre).");
         }
+        // The design template (notifyTemplate): how wide the panel is, whatever its look.
+        KitFold {
+            shown: root.look != "windows";
+            KitRow {
+                icon: KitGlyph.palette;
+                label: Kit.t("Template", "Plantilla");
+                hint: Kit.t("Compact narrows the panel; Windows 11 and 10 give it Windows' own width (Windows 10 also brings it to the screen's edge).", "Compacta estrecha el panel; Windows 11 y 10 le dan el ancho propio de Windows (Windows 10 también lo lleva al borde de la pantalla).");
+                KitSegmented {
+                    options: [Kit.t("Default", "Predeterminada"), Kit.t("Compact", "Compacta"), Kit.t("Windows 11", "Windows 11"), Kit.t("Windows 10", "Windows 10")];
+                    current: Cfg.pick("notifyTemplate", ["default", "compact", "windows11", "windows10"]);
+                    picked(i) => {
+                        Cfg.write-str("notifyTemplate", ["default", "compact", "windows11", "windows10"][i]);
+                    }
+                }
+            }
+        }
         // Windows 7's and 8.1's flyout is the calendar, over the clock: nothing to choose.
         KitFold {
             shown: root.look == "Z LAG Dock" || root.look == "win10";
@@ -441,6 +457,21 @@ export component NotifyPage inherits VerticalLayout {
                 : root.blook == "win7" ? Kit.t("Z LAG Dock shows them as Windows 7's balloons, over the tray. Windows' banners are turned off meanwhile and come back when you choose Windows or close Z LAG Dock.", "Los muestra Z LAG Dock como los globos de Windows 7, sobre la bandeja. Los de Windows se desactivan mientras tanto y vuelven al elegir Windows o al cerrar Z LAG Dock.")
                 : root.blook == "win8" ? Kit.t("Z LAG Dock shows them as Windows 8.1's banners, flat, in the top right corner of the screen, for at least 7 seconds. Windows' banners are turned off meanwhile and come back when you choose Windows or close Z LAG Dock.", "Los muestra Z LAG Dock como los banners de Windows 8.1, planos, en la esquina superior derecha de la pantalla y al menos 7 segundos. Los de Windows se desactivan mientras tanto y vuelven al elegir Windows o al cerrar Z LAG Dock.")
                 : Kit.t("Z LAG Dock shows them. Windows' banners are turned off meanwhile and come back when you choose Windows or close Z LAG Dock.", "Los muestra Z LAG Dock. Los de Windows se desactivan mientras tanto y vuelven al elegir Windows o al cerrar Z LAG Dock.");
+        }
+        // The banners' design template (bannerTemplate).
+        KitFold {
+            shown: root.blook != "windows";
+            KitRow {
+                icon: KitGlyph.palette;
+                label: Kit.t("Template", "Plantilla");
+                KitSegmented {
+                    options: [Kit.t("Default", "Predeterminada"), Kit.t("Compact", "Compacta"), Kit.t("Windows 10", "Windows 10")];
+                    current: Cfg.pick("bannerTemplate", ["default", "compact", "windows10"]);
+                    picked(i) => {
+                        Cfg.write-str("bannerTemplate", ["default", "compact", "windows10"][i]);
+                    }
+                }
+            }
         }
         // Windows 7's balloons come up over the tray, Windows 8.1's toasts in the top right corner.
         KitFold {

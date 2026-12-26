@@ -1,13 +1,21 @@
 [package]
 name = "zlagdock-shim"
-version = "6.6.0"
+version = "6.7.0"
 edition = "2024"
 
-# The proxy DLL Explorer loads at shell start (ShellServiceObjects): it starts ZLagDock.exe
-# and brings it back if it crashes, so the dock is simply there when Explorer is. Cargo names
-# the output zlagdock_shim.dll; the installer stores it as ZLagDockShim.dll.
+# The proxy DLL Explorer loads at shell start (ShellServiceObjects): creating its COM object
+# starts the dock library (zlagdock-dock, linked in statically) on a thread of Explorer's own
+# process, so no ZLagDock.exe process runs at all. Cargo names the output zlagdock_shim.dll;
+# the installer stores it as ZLagDockShim.dll.
 [lib]
 crate-type = ["cdylib"]
 
+[build-dependencies]
+embed-resource = "3.0.12"
+
 [dependencies]
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_Security"] }
+zlagdock-dock = { path = "../dock" }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_Security"] }
+
+[lints]
+workspace = true

@@ -300,7 +300,14 @@ impl Widget for Media {
         } else if self.m.is_none() && !self.got_event && self.job.is_none() && self.first.due().is_none() {
             let f = self.first.clone();
             // ponytail: one thread per start, media_now blocks on WinRT.
-            std::thread::spawn(move || f.put(zlagdock_core::media::now_playing::media_now()));
+            std::thread::spawn(move || {
+                let inited = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED).is_ok() };
+                let now = zlagdock_core::media::now_playing::media_now();
+                if inited {
+                    unsafe { windows::Win32::System::Com::CoUninitialize() };
+                }
+                f.put(now);
+            });
         }
         self.refresh_all();
     }

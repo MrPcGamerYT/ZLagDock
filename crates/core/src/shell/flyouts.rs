@@ -7,7 +7,7 @@
 use crate::shell::apps;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use windows::Win32::UI::Input::KeyboardAndMouse::{KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_ESCAPE, keybd_event};
+use windows::Win32::UI::Input::KeyboardAndMouse::{KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_ESCAPE, VK_LWIN, keybd_event};
 use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -67,6 +67,96 @@ pub fn press() {
 /// The flyout the press of the click being handled closed.
 pub fn pressed() -> Option<Flyout> {
     PRESSED.lock().unwrap().filter(|(_, at)| at.elapsed() < CLICK).map(|(f, _)| f)
+}
+
+/// Win+`ch` (a synthetic press, as the Escape in [`press`]): what opens the panel when no link
+/// to it has a handler on this Windows build.
+fn winkey(ch: u16) {
+    unsafe {
+        keybd_event(VK_LWIN.0 as u8, 0, KEYBD_EVENT_FLAGS(0), apps::SENT);
+        keybd_event(ch as u8, 0, KEYBD_EVENT_FLAGS(0), apps::SENT);
+        keybd_event(ch as u8, 0, KEYEVENTF_KEYUP, apps::SENT);
+        keybd_event(VK_LWIN.0 as u8, 0, KEYEVENTF_KEYUP, apps::SENT);
+    }
+}
+
+/// The Windows build number. Which flyout links exist depends on it: `ms-controlcenter:` is
+/// registered only from Windows 11 24H2 (26100); below that (23H2) it has no handler and only
+/// the `ms-actioncenter:` forms answer, so those are asked first there.
+fn os_build() -> u32 {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS, RegGetValueW};
+    static BUILD: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BUILD.get_or_init(|| unsafe {
+        let mut buf = [0u16; 32];
+        let mut size = std::mem::size_of_val(&buf) as u32;
+        let _ = RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            windows::core::w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
+            windows::core::w!("CurrentBuildNumber"),
+            REG_ROUTINE_FLAGS(0),
+            None,
+            Some(buf.as_mut_ptr() as *mut std::ffi::c_void),
+            Some(&mut size),
+        );
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        String::from_utf16_lossy(&buf[..n]).trim().parse().unwrap_or(0)
+    })
+}
+
+/// A flyout matching `kind` at the front within `ms`, polling: a link can be "taken" by a
+/// registered handler that opens nothing (23H2's `ms-controlcenter:`), which must not stop the
+/// tries — so success means the panel actually came up, not just that the shell answered.
+fn front_within(ms: u64, kind: impl Fn(Flyout) -> bool) -> bool {
+    let until = Instant::now() + Duration::from_millis(ms);
+    loop {
+        if in_front().is_some_and(|f| kind(f)) {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
+/// Windows' Quick Settings on its `page` ("volume", "bluetooth"; "" for the panel itself).
+/// Each form is asked quietly (`apps::open_quiet`: an unregistered scheme fails instead of the
+/// "get an app to open this link" dialog), in the order this Windows takes them (see
+/// [`os_build`]), with Win+A last.
+pub fn quick_settings(page: &str) {
+    let page = page.to_string();
+    std::thread::spawn(move || {
+        let cc = format!("ms-controlcenter:{page}");
+        let ac = format!("ms-actioncenter:controlcenter/{page}");
+        let uris: [&str; 3] = if os_build() >= 26100 { [&cc, &ac, "ms-controlcenter:"] } else { [&ac, &cc, "ms-controlcenter:"] };
+        if !uris.iter().any(|u| apps::open_quiet(u) && front_within(500, |f| f == Flyout::QuickSettings)) {
+            winkey(0x41); // Win+A: Quick Settings (11) / Action Center (10)
+        }
+    });
+}
+
+/// Windows' network list: `ms-availablenetworks:` (Windows 10's flyout; Windows 11 routes it to
+/// Quick Settings' Wi-Fi page), then Quick Settings itself, Win+A last.
+pub fn networks() {
+    std::thread::spawn(|| {
+        let uris = if os_build() >= 26100 {
+            ["ms-availablenetworks:", "ms-controlcenter:", "ms-actioncenter:controlcenter/wifi"]
+        } else {
+            ["ms-availablenetworks:", "ms-actioncenter:controlcenter/wifi", "ms-controlcenter:"]
+        };
+        if !uris.iter().any(|u| apps::open_quiet(u) && front_within(500, |f| f == Flyout::QuickSettings || f == Flyout::Notifications)) {
+            winkey(0x41); // Win+A
+        }
+    });
+}
+
+/// The notification center: `ms-actioncenter:`, and Win+N when even that has no handler.
+pub fn notify_center() {
+    std::thread::spawn(|| {
+        if !(apps::open_quiet("ms-actioncenter:") && front_within(500, |f| f == Flyout::Notifications)) {
+            winkey(0x4E); // Win+N
+        }
+    });
 }
 
 #[cfg(test)]

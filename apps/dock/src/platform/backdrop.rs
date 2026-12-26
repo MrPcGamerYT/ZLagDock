@@ -25,7 +25,7 @@ use windows::Win32::Foundation::{COLORREF, E_BOUNDS, E_FAIL, E_INVALIDARG, HWND,
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute, DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_VISIBLE, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::System::WinRT::Graphics::Direct2D::{GRAPHICS_EFFECT_PROPERTY_MAPPING, IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl};
@@ -112,7 +112,7 @@ impl Backdrop {
         let hwnd = unsafe {
             // (No surface of its own: that one is only said on making it.)
             let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-            let h = CreateWindowExW(ex, w!("Z LAG Dock-layered"), w!("Z LAG Dock"), WS_POPUP, at.left, at.top, at.right - at.left, at.bottom - at.top, None, None, Some(GetModuleHandleW(None)?.into()), None)?;
+            let h = CreateWindowExW(ex, w!("Z LAG Dock-layered"), w!("Z LAG Dock"), WS_POPUP, at.left, at.top, at.right - at.left, at.bottom - at.top, None, None, Some(crate::platform::module()), None)?;
             SetWindowLongPtrW(h, GWL_EXSTYLE, (ex | WS_EX_LAYERED | WS_EX_TRANSPARENT).0 as isize);
             _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
             h

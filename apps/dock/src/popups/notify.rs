@@ -188,6 +188,7 @@ struct Open {
     /// The list's scroll offset (logical px).
     scroll: f32,
     scale: f32,
+    width: f32,
     hz: u32,
     /// Not shown yet: waits for the first read (`got`) or `READY_WAIT`.
     fresh: bool,
@@ -278,11 +279,18 @@ impl Notify {
         let (ui, win) = platform::create(|| NotifyUi::new().unwrap());
         crate::ui::panel(&ui);
         // Windows 10's Action Center: square, against the screen's edge, in from the side.
-        let win10 = s.notify_style == "win10";
+        let win10 = s.notify_style == "win10" || (s.notify_template == "windows10" && s.notify_style == "modern");
         // Windows 7's clock flyout: the calendar alone, white in a glass frame.
         let win7 = s.notify_style == "win7";
         // Windows 8.1's clock flyout: the calendar alone, flat (its square corners are Panel's, ui.rs).
         let win8 = s.notify_style == "win8";
+        // The design template (Settings → Notifications → Template): compact narrows the panel,
+        // windows11/windows10 widen it to Windows' own 396.
+        let pw = match s.notify_template.as_str() {
+            "compact" => 300.0,
+            "windows11" | "windows10" => 396.0,
+            _ => W,
+        };
         if win10 || win7 {
             ui.global::<crate::ui::Panel>().set_radius(if win7 { 4.0 } else { 0.0 });
         }
@@ -294,8 +302,8 @@ impl Notify {
         // The others have a place and a look of their own.
         let from = from.filter(|_| s.notify_style == "modern" && !crate::ui::flat(s));
         let poured = from.and_then(|(seg, o, x)| {
-            let (_, h) = pour::room(&o, at).filter(|r| r.0 >= W && r.1 >= ROOM)?;
-            let (pos, size, p) = Pour::new(&o, at, (W, h), "", x);
+            let (_, h) = pour::room(&o, at).filter(|r| r.0 >= pw && r.1 >= ROOM)?;
+            let (pos, size, p) = Pour::new(&o, at, (pw, h), "", x);
             Some((pos, size, h, seg, p))
         });
         // (Poured out, it's the panels' dark: glass.rs `surface`.)
@@ -379,7 +387,7 @@ impl Notify {
             (bar.bottom + px(margin - pad), at.mon.bottom - px(margin - pad))
         };
         // Windows 10's Action Center is 396 wide.
-        let size = SIZE { cx: px(if win10 { 396.0 } else if win8 { W8 } else { W } + 2.0 * pad), cy: bottom - top };
+        let size = SIZE { cx: px(if win10 { 396.0 } else if win8 { W8 } else { pw } + 2.0 * pad), cy: bottom - top };
         let x = match at.edge {
             Position::Left if left => bar.right + px(margin - pad),
             Position::Right if !left => bar.left - px(margin - pad) - size.cx,
@@ -400,7 +408,7 @@ impl Notify {
                 ui.set_poured(true);
                 ui.set_box_x(p.panel[0] + RIM);
                 ui.set_box_y(if p.up { p.panel[3] - RIM } else { p.panel[1] + RIM });
-                ui.set_box_w(W);
+                ui.set_box_w(pw);
                 ui.set_box_h(h);
                 layer.cast = Some(p.closed());
                 pour = Some((seg, p));
@@ -424,7 +432,7 @@ impl Notify {
         let (_, y, m) = clock::today(&s.lang);
         let start = days(y, m, 1) - clock::month(&s.lang, y, m).lead as i64;
         let now = Instant::now();
-        self.open = Some(Open { ui, layer, pour, rows, lines: Vec::new(), acts, lang: s.lang.clone(), start, turn: None, shown_at: None, scroll: 0.0, scale: k, hz: at.hz, fresh: true, got: false, since: now, _poll: poll });
+        self.open = Some(Open { ui, layer, pour, rows, lines: Vec::new(), acts, lang: s.lang.clone(), start, turn: None, shown_at: None, scroll: 0.0, scale: k, width: pw, hz: at.hz, fresh: true, got: false, since: now, _poll: poll });
         self.month(0);
         self.fill(apps);
     }
@@ -665,7 +673,7 @@ impl Notify {
                 // The picture at the card's width: the list's and the card's padding off the panel's.
                 let (pic, ratio) = match &e.pic {
                     Some(p) => {
-                        let w = ((W - 16.0 - 22.0) * o.scale).round() as u32;
+                        let w = ((o.width - 16.0 - 22.0) * o.scale).round() as u32;
                         let h = ((p.1 as f32 * w as f32 / p.0 as f32).round() as u32).max(1);
                         (Image::from_rgba8(resample::resize(&p.2, p.0, p.1, w, h)), p.1 as f32 / p.0 as f32)
                     }

@@ -20,6 +20,12 @@ pub(super) const RUN: &str = "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}";
 pub enum Cmd {
     Activate(isize),
     Launch(String),
+    /// Windows' Quick Settings on `page` (core shell/flyouts: quiet tries, Win+A last).
+    QuickSettings(&'static str),
+    /// Windows' network list (core shell/flyouts::networks).
+    Networks,
+    /// Windows' notification center (core shell/flyouts::notify_center).
+    NotifyCenter,
     /// A dock tile's app, as its windows ask to be started (`launch_tile`: Edge's profile).
     LaunchTile(String),
     /// Pin / unpin this app (state.json).
@@ -222,6 +228,9 @@ impl Cmd {
         match self {
             Cmd::Activate(h) => core::activate(h),
             Cmd::Launch(a) => core::launch(a),
+            Cmd::QuickSettings(p) => zlagdock_core::shell::flyouts::quick_settings(p),
+            Cmd::Networks => zlagdock_core::shell::flyouts::networks(),
+            Cmd::NotifyCenter => zlagdock_core::shell::flyouts::notify_center(),
             Cmd::LaunchTile(a) => core::launch_tile(a),
             Cmd::TogglePin(a) => {
                 // By app, not by index: the list may have changed while the menu was open.
@@ -652,13 +661,18 @@ pub fn system_items(es: bool, s: System, out: bool, on: bool, panel: bool) -> Ve
         ],
         System::Keyboard => vec![row(t("Language & region settings", "Configuración de idioma y región"), icon::SETTINGS, launch("ms-settings:regionlanguage"))],
         System::Notifications => vec![
-            row(t("Open notification center", "Abrir el centro de notificaciones"), icon::OPEN, launch("ms-actioncenter:")),
+            row(t("Open notification center", "Abrir el centro de notificaciones"), icon::OPEN, Cmd::NotifyCenter),
             switch(t("Do not disturb", "No molestar"), icon::MOON, on, Cmd::Switch(Switch::Dnd, !on)),
             row(t("Notification settings", "Configuración de notificaciones"), icon::SETTINGS, launch("ms-settings:notifications")),
         ],
     };
     if panel && matches!(s, System::Volume | System::Network | System::Power | System::Bluetooth) {
-        m.insert(0, row(t("Open Quick settings", "Abrir Configuración rápida"), icon::OPEN, launch(s.flyout())));
+        m.insert(0, row(t("Open Quick settings", "Abrir Configuración rápida"), icon::OPEN, match s {
+            System::Volume => Cmd::QuickSettings("volume"),
+            System::Bluetooth => Cmd::QuickSettings("bluetooth"),
+            System::Network => Cmd::Networks,
+            _ => Cmd::QuickSettings(""),
+        }));
     }
     // Z LAG Dock's own: its options in Settings' Tray page (the icon's, and its panel's: the editor's
     // two tabs); then all but the microphone can
@@ -927,7 +941,7 @@ mod tests {
         // Out on the bar: back. The bell has no panel; the microphone's icon stays in the tray.
         // Its click opens its panel: Windows' Quick settings are here.
         let l = system_items(true, System::Volume, false, false, true);
-        assert!(matches!(&l[0], Item::Row(r) if r.label == "Abrir Configuración rápida" && r.cmd == Some(Cmd::Launch("ms-controlcenter:".into()))));
+        assert!(matches!(&l[0], Item::Row(r) if r.label == "Abrir Configuración rápida" && r.cmd == Some(Cmd::QuickSettings("volume"))));
         let l = system_items(true, System::Notifications, true, false, false);
         assert!(labels(&l).contains(&"Mover a la bandeja") && !labels(&l).contains(&"Personalizar panel…"));
         assert_eq!(labels(&system_items(true, System::Mic, false, false, false)).last(), Some(&"Personalizar icono…"));

@@ -245,6 +245,13 @@ impl TrayCtx {
     }
 }
 
+/// A color with its alpha scaled (the shell-transparency setting): the bar's background only,
+/// never its icons.
+fn faded(c: Color, a: f32) -> Color {
+    let a = a.clamp(0.0, 1.0);
+    Color::from_argb_u8((c.alpha() as f32 * a).round() as u8, c.red(), c.green(), c.blue())
+}
+
 pub struct Dock {
     pub mon: Monitor,
     pub ui: DockUi,
@@ -279,6 +286,9 @@ pub struct Dock {
     pub hidden: bool,
     /// A fullscreen app has the monitor.
     full: bool,
+    /// Just uncovered (the fullscreen/maximized app let go): stay up until this passes, so the
+    /// bar is given back at once instead of waiting for the pointer to find the screen's edge.
+    grace: Option<Instant>,
     /// It hides by itself (`autoHide`), and comes over fullscreen apps too (`autoHideFull`).
     auto: (bool, bool),
     tuck: Tuck,
@@ -374,6 +384,8 @@ pub struct Dock {
     // Glass: the window in virtual-screen px, what was last baked, newest bake.
     win_rect: RECT,
     glass: Glass,
+    /// How opaque the bar's background is (Settings → shell_transparency).
+    shell_alpha: f32,
     baked: Option<(RECT, Glass)>,
     /// What blurs or bends what's behind the window (glass.rs `real`), and whether the glass shows it.
     behind: Option<Backdrop>,
@@ -533,6 +545,7 @@ impl Dock {
             held: None,
             hidden: false,
             full: false,
+            grace: None,
             auto: (false, false),
             tuck: Tuck::default(),
             line: None,
@@ -587,6 +600,7 @@ impl Dock {
             reach: (Vec::new(), 0.0, (0.0, 0.0)),
             win_rect: RECT::default(),
             glass: s.glass.clone(),
+            shell_alpha: s.shell_transparency.clamp(0.0, 1.0),
             baked: None,
             behind: None,
             seen_through: false,
@@ -714,6 +728,7 @@ impl Dock {
         self.saved_order = laid_out(s).bubble_order.clone();
         self.split = (s.split_start && bubbles, s.split_tray && bubbles);
         self.glass = s.glass.clone();
+        self.shell_alpha = s.shell_transparency.clamp(0.0, 1.0);
         let pad_y = (self.icon * (self.max_scale - 1.0)).ceil() + 6.0 + if self.vert { LABEL_ROOM_V } else { LABEL_ROOM };
         let pad_y = pad_y.max(self.bar_h + HELD_GAP + 8.0); // and its shadow
         self.gap = gap;
@@ -737,7 +752,7 @@ impl Dock {
         let ui = &self.ui;
         let (tint, rim) = crate::bar::glass::colors(&s.glass);
         if self.baked.is_none() && ui.get_glass_image().size().width == 0 {
-            ui.set_tint(tint); // until the first glass is there
+            ui.set_tint(faded(tint, self.shell_alpha)); // until the first glass is there
         }
         ui.set_rim(rim);
         ui.set_glow(s.glass.glow);
@@ -816,12 +831,12 @@ impl Dock {
             if self.behind.as_ref().is_some_and(Backdrop::is_lens) {
                 self.ui.set_rim(Color::default()); // it lights its own
             }
-            self.ui.set_tint(crate::bar::glass::clear(&self.glass));
+            self.ui.set_tint(faded(crate::bar::glass::clear(&self.glass), self.shell_alpha));
             self.baked = Some(key);
             return;
         }
         if std::mem::take(&mut self.seen_through) {
-            self.ui.set_tint(crate::bar::glass::colors(&self.glass).0); // until it lands
+            self.ui.set_tint(faded(crate::bar::glass::colors(&self.glass).0, self.shell_alpha)); // until it lands
         }
         crate::bar::glass::bake(self.win_rect, self.mon.rect, self.glass.clone(), self.glass_seq.clone(), mine, self.ui.as_weak());
         self.baked = Some(key);
@@ -1447,6 +1462,14 @@ impl Dock {
             let [r, g, b] = crate::bar::glass::shade([s.r, s.g, s.b].map(|c| c as f32 / 255.0), &self.glass).map(|c| (c * 255.0) as u8);
             *d = slint::Rgba8Pixel { r, g, b, a: 255 };
         }
+        if self.shell_alpha < 1.0 {
+            let a = self.shell_alpha;
+            let f = |v: u8| (v as f32 * a).round() as u8;
+            for p in px.make_mut_slice().iter_mut() {
+                let q = *p;
+                *p = slint::Rgba8Pixel { r: f(q.r), g: f(q.g), b: f(q.b), a: f(q.a) };
+            }
+        }
         self.ui.set_glass_image(slint::Image::from_rgba8_premultiplied(px));
         self.ui.set_tint(Color::from_argb_u8(0, 0, 0, 0));
     }
@@ -1906,7 +1929,15 @@ impl Dock {
 
     /// A fullscreen app took / left this monitor.
     pub fn set_full(&mut self, full: bool) {
+        let was = self.covered();
         self.full = full;
+        if was && !self.covered() {
+            // The app let go of the monitor: take the bar back at once. The tuck would
+            // otherwise keep it gone until the pointer finds the edge again.
+            self.reveal();
+            self.grace = Some(Instant::now() + Duration::from_millis(2500));
+            return;
+        }
         if self.covered() || !self.auto.0 {
             self.set_hidden(self.covered());
         }
@@ -1928,6 +1959,9 @@ impl Dock {
             return None;
         }
         let (m, at) = (self.mon.rect, self.pos);
+        if self.grace.is_some_and(|g| now >= g) {
+            self.grace = None;
+        }
         let deep = ((self.bar_h + 2.0 * self.gap) * self.mon.scale).round() as i32;
         let line = taskbar::strip_of(m, at, 2);
         let near = {
@@ -1936,6 +1970,8 @@ impl Dock {
             unsafe { _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) };
             (r.left..r.right).contains(&p.x) && (r.top..r.bottom).contains(&p.y)
         };
+        // Just uncovered (`set_full`): stay up a while, the pointer anywhere or nowhere.
+        let near = near || self.grace.is_some_and(|g| now < g);
         let busy = busy || self.pointer.is_some() || self.arr.is_some() || self.ts.drag.is_some();
         let wait = self.tuck.step(near, busy, now, dt);
         // Off the edge of the screen; with another monitor right there it fades in its place instead.

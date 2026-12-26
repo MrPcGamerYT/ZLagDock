@@ -34,7 +34,7 @@ jobs:
         run: |
           $v = [string](Get-Item target/release/ZLagDock.exe).VersionInfo.FileVersion
           Write-Host "ZLagDock.exe FileVersion=$v"
-          if (-not $v.StartsWith('6.6.0')) { throw "expected 6.6.0.x, got $v" }
+          if (-not $v.StartsWith('6.7.0')) { throw "expected 6.7.0.x, got $v" }
 
       - uses: actions/upload-artifact@v4
         with:

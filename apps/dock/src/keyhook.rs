@@ -44,8 +44,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use zlagdock_core::shell::apps::{SENT, replace_start};
+use zlagdock_core::shell::apps::{SENT, is_own, replace_start};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_CHAR, MAPVK_VSC_TO_VK, MapVirtualKeyExW, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
     VK_SHIFT,
@@ -490,10 +489,9 @@ pub fn set_space(on: bool) {
 /// message to any window, fine inside the hook.
 pub fn pointer_on_dock() -> bool {
     use windows::Win32::Foundation::POINT;
-    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowThreadProcessId, WindowFromPoint};
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, WindowFromPoint};
     let mut p = POINT::default();
-    let mut pid = 0;
-    unsafe { GetCursorPos(&mut p).is_ok() && GetWindowThreadProcessId(WindowFromPoint(p), Some(&mut pid)) != 0 && pid == std::process::id() }
+    unsafe { GetCursorPos(&mut p).is_ok() && is_own(WindowFromPoint(p)) }
 }
 
 /// Space was pressed on a player since the last call.
@@ -514,7 +512,7 @@ fn sync() {
             let spawned = std::thread::Builder::new().name("keys".into()).spawn(move || unsafe {
                 let mut m = MSG::default();
                 _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE); // its queue, for PostThreadMessage
-                let inst = GetModuleHandleW(None).unwrap_or_default();
+                let inst = crate::platform::module();
                 let hook = || SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), Some(inst.into()), 0).ok();
                 let mut h = hook();
                 _ = tx.send(GetCurrentThreadId());

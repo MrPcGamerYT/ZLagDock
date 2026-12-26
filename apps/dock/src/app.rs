@@ -1294,9 +1294,7 @@ fn own_popup_elsewhere(dock: isize) -> bool {
         if fg.is_invalid() {
             return false;
         }
-        let mut pid = 0;
-        GetWindowThreadProcessId(fg, Some(&mut pid));
-        pid == std::process::id()
+        apps::is_own(fg)
             && MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST)
                 != MonitorFromWindow(HWND(dock as _), MONITOR_DEFAULTTONEAREST)
     }

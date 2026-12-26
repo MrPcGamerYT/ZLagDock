@@ -10,8 +10,12 @@ const MAX: u64 = 64 * 1024;
 
 /// From here on, write every panic (any thread's) to the log, then do what was done before.
 pub fn log_panics() {
-    let next = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
+    // Once per process: a hosted restart re-enters here, and re-wrapping would log each panic
+    // once per restart so far.
+    static DONE: std::sync::Once = std::sync::Once::new();
+    DONE.call_once(|| {
+        let next = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
         let t = unsafe { GetLocalTime() };
         let what = if std::env::args().any(|a| a == "--settings") { "Settings" } else { "bar" };
         let entry = format!(
@@ -20,9 +24,10 @@ pub fn log_panics() {
             crate::settings_app::general::VERSION,
             std::thread::current().name().unwrap_or("unnamed"),
         );
-        _ = append(&zlagdock_core::settings::dir().join("crash.log"), &entry);
-        next(info);
-    }));
+            _ = append(&zlagdock_core::settings::dir().join("crash.log"), &entry);
+            next(info);
+        }));
+    });
 }
 
 fn append(path: &Path, entry: &str) -> std::io::Result<()> {

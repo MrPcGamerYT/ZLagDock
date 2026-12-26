@@ -11,7 +11,6 @@
 use std::process::Command;
 use std::sync::OnceLock;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification};
 use windows::Win32::UI::Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -26,7 +25,11 @@ pub fn open_settings(section: Option<&str>) {
 
 /// Same, on one widget's page (`--settings widgets <id>`).
 pub fn open_settings_at(section: Option<&str>, widget: Option<&str>) {
-    let Ok(exe) = std::env::current_exe() else { return };
+    // Hosted inside Explorer there is no exe of our own: ZLagDock.exe beside the proxy DLL.
+    let exe = crate::exe_path();
+    if exe.as_os_str().is_empty() {
+        return;
+    }
     // We usually got the last input (the click): pass the right to take the foreground on, or
     // the window would open behind everything (the dock never activates).
     unsafe { _ = AllowSetForegroundWindow(ASFW_ANY) };
@@ -49,7 +52,7 @@ pub struct NotifyIcon(HWND);
 impl NotifyIcon {
     pub fn add() -> Option<Self> {
         unsafe {
-            let inst = GetModuleHandleW(None).ok()?;
+            let inst = crate::platform::module();
             let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst.into(), lpszClassName: zlagdock_core::shell::dock::CLASS, ..Default::default() };
             RegisterClassW(&wc);
             let h = CreateWindowExW(WS_EX_TOOLWINDOW, zlagdock_core::shell::dock::CLASS, w!("Z LAG Dock"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None).ok()?;
@@ -125,6 +128,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         WM_WTSSESSION_CHANGE if matches!(wp.0 as u32, WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT | WTS_REMOTE_DISCONNECT | WTS_SESSION_UNLOCK) => {
             crate::platform::push(h, crate::platform::Msg::Displays);
         }
+        WM_CREATE => zlagdock_core::shell::apps::mark_own(h.0 as isize),
+        WM_DESTROY => zlagdock_core::shell::apps::unmark_own(h.0 as isize),
         // "Quit Z LAG Dock" in Settings, `taskkill`: quit cleanly instead of losing just this window.
         WM_CLOSE => unsafe { PostQuitMessage(0) },
         _ => return unsafe { DefWindowProcW(h, msg, wp, lp) },

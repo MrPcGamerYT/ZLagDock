@@ -9,7 +9,7 @@ on:
         description: 'Version textbox: this becomes the release tag AND the real software version stamped into ZLagDock.exe and the installer (for example v6.6.0)'
         required: true
         type: string
-        default: 'v6.6.0'
+        default: 'v6.7.0'
 
 permissions:
   contents: write

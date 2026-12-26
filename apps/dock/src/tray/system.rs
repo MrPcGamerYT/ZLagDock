@@ -331,13 +331,14 @@ impl System {
         }
     }
 
-    /// Left click. `ms-controlcenter:` (ShellHost.exe) opens Quick Settings, as Windows 11's
-    /// own three icons do (its "volume" page, the sound output list, is the "outputs" click).
-    /// Bluetooth: Quick Settings on its Bluetooth page (ShellExperienceHost's `ms-actioncenter:`
-    /// takes `controlcenter/<page>`). The bell: the notification center (Win + N).
+    /// Left click. `ms-controlcenter:<page>` (ShellHost.exe) opens Quick Settings on that page,
+    /// as Windows 11's own icons do. The bell: the notification center (Win + N). Only the first
+    /// form: where it has no handler (Windows 11 23H2), `flyouts::quick_settings`'s quieter
+    /// tries (`ms-actioncenter:controlcenter/<page>`, Win+A) are what clicks use.
     pub fn flyout(self) -> &'static str {
         match self {
-            System::Bluetooth => "ms-actioncenter:controlcenter/bluetooth",
+            System::Bluetooth => "ms-controlcenter:bluetooth",
+            System::Volume => "ms-controlcenter:volume",
             System::Notifications => "ms-actioncenter:",
             _ => "ms-controlcenter:",
         }

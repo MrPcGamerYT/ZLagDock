@@ -828,7 +828,7 @@ mod tests {
     #[test]
     fn opts() {
         let d = parse(&Value::Null);
-        assert!(d.hover.head && d.hover.mute && d.hover.slider && d.hover.value && d.hover.devices && d.hover.apps && !d.hover.mic);
+        assert!(!d.hover.head && d.hover.mute && d.hover.slider && d.hover.value && d.hover.devices && d.hover.apps && !d.hover.mic);
         assert_eq!(parse(&json!({ "hover": 3 })), d);
         // Wrong types fall back key by key.
         let o = parse(&json!({ "hover": { "mic": true, "appsMax": 2, "wheelStep": 5, "slider": 1, "devices": false } }));
@@ -848,9 +848,10 @@ mod tests {
         assert!(o.flag("wheel") && o.str("text") == "none");
         assert_eq!(o.num("wheelStep"), 2.0);
         let h = o.obj("hover");
-        assert!(h.flag("head") && h.flag("mute") && h.flag("slider") && h.flag("value") && h.flag("devices") && h.flag("apps") && h.flag("appMute") && h.flag("appValue"));
-        // Off out of the box: the wheel over the panel (the icon's, above, stays on).
-        assert!(!h.flag("mic") && !h.flag("wheel"));
+        assert!(h.flag("mute") && h.flag("slider") && h.flag("value") && h.flag("devices") && h.flag("apps") && h.flag("appMute") && h.flag("appValue"));
+        // Off out of the box: the wheel over the panel (the icon's, above, stays on), and the
+        // header naming the output in use.
+        assert!(!h.flag("mic") && !h.flag("wheel") && !h.flag("head"));
         assert!(h.flag("link"));
         assert_eq!((h.num("appsMax"), h.num("wheelStep"), h.num("appsRows")), (0.0, 2.0, 4.0));
     }

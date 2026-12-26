@@ -1,7 +1,7 @@
 //! Open windows, app icons, and the clicks that act on them.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering, AtomicUsize};
 use std::time::Instant;
 use crate::bus::{Event, emit};
 use std::{collections::HashMap, sync::{Condvar, Mutex, Once}, thread, time::Duration};
@@ -647,6 +647,14 @@ fn open(app: &str, what: &str) {
 /// a slow disk, the UAC prompt): never on a UI thread.
 pub(super) fn shell(verb: PCWSTR, what: &str, args: &str) -> bool {
     shell_with(verb, what, args, 0).is_ok()
+}
+
+/// The shell's `open` on `what`, quietly: a link scheme only some Windows builds registered
+/// (Quick Settings' `ms-controlcenter:` on Windows 11 23H2) fails instead of asking for an app
+/// to open it with (SEE_MASK_FLAG_NO_UI). False: nobody took it; the caller tries the next form.
+pub(super) fn open_quiet(what: &str) -> bool {
+    use windows::Win32::UI::Shell::SEE_MASK_FLAG_NO_UI;
+    shell_with(w!("open"), what, "", SEE_MASK_FLAG_NO_UI).is_ok()
 }
 
 /// `shell` with more SEE_MASK_* flags, and why it couldn't.
@@ -1324,6 +1332,73 @@ pub(crate) fn png_url(w: u32, h: u32, rgba: &[u8]) -> Option<String> {
     Some(format!("data:image/png;base64,{}", STANDARD.encode(out)))
 }
 
+/// Z LAG Dock's own windows, by HWND: how "a window of ours" is told from the shell's own when
+/// the dock runs inside Explorer's process (its pid is then Explorer's, and tells nothing).
+static OWN: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+/// Running hosted inside the shell (the proxy DLL), not as ZLagDock.exe.
+static HOSTED: AtomicBool = AtomicBool::new(false);
+
+/// The dock runs inside the shell's process (see `apps/shim`): window ownership is by the
+/// [`is_own`] registry, never by pid.
+pub fn set_hosted(on: bool) {
+    HOSTED.store(on, Ordering::Relaxed);
+}
+
+/// Whether the dock runs inside the shell's process.
+pub fn hosted() -> bool {
+    HOSTED.load(Ordering::Relaxed)
+}
+
+/// The module Z LAG Dock's own windows and hooks belong to: this process's exe, or the proxy
+/// DLL's when hosted inside Explorer (set once by the shim's entry).
+static MODULE: AtomicUsize = AtomicUsize::new(0);
+
+/// Hosted inside the shell: the dock's code (window classes, hooks) lives in the DLL at `m`.
+pub fn set_host_module(m: usize) {
+    MODULE.store(m, Ordering::Relaxed);
+}
+
+/// The HINSTANCE for Z LAG Dock's own windows and hooks (the DLL's when hosted).
+pub fn module() -> windows::Win32::Foundation::HINSTANCE {
+    use windows::Win32::Foundation::HINSTANCE;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    let m = MODULE.load(Ordering::Relaxed);
+    if m != 0 {
+        HINSTANCE(m as *mut std::ffi::c_void)
+    } else {
+        unsafe { GetModuleHandleW(None).map(Into::into).unwrap_or_default() }
+    }
+}
+
+/// One of our windows was created (the dock's window procedures call this on WM_CREATE).
+pub fn mark_own(h: isize) {
+    let mut v = OWN.lock().unwrap();
+    if !v.contains(&h) {
+        v.push(h);
+    }
+}
+
+/// One of our windows is gone (WM_DESTROY): its handle may come back as somebody else's.
+pub fn unmark_own(h: isize) {
+    OWN.lock().unwrap().retain(|&x| x != h);
+}
+
+/// Window `h` is one of Z LAG Dock's: registered at creation, or (own process) by pid.
+pub fn is_own(h: HWND) -> bool {
+    if h.0.is_null() {
+        return false;
+    }
+    if OWN.lock().unwrap().contains(&(h.0 as isize)) {
+        return true;
+    }
+    if HOSTED.load(Ordering::Relaxed) {
+        return false;
+    }
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    pid != 0 && pid == std::process::id()
+}
+
 /// Docks and whether each is hidden for a fullscreen app.
 static DOCKS: Mutex<Vec<(isize, bool)>> = Mutex::new(Vec::new());
 /// Set by the window-event hooks (watch_start); wakes the watcher thread.
@@ -1419,9 +1494,7 @@ unsafe fn shell_focus(dock: HWND) -> bool {
         if MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) != MonitorFromWindow(dock, MONITOR_DEFAULTTONEAREST) {
             return false;
         }
-        let mut pid = 0;
-        GetWindowThreadProcessId(fg, Some(&mut pid));
-        pid == std::process::id()
+        is_own(fg)
             || START_OPEN.load(Ordering::SeqCst)
             || matches!(cls.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
             || flyouts::in_front().is_some()
@@ -1470,12 +1543,8 @@ unsafe fn fullscreen_in_front(dock: HWND) -> bool {
             return false;
         }
         let mut p = POINT::default();
-        if GetCursorPos(&mut p).is_ok() && MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) == mon {
-            let mut pid = 0;
-            GetWindowThreadProcessId(WindowFromPoint(p), Some(&mut pid));
-            if pid == std::process::id() {
-                return false; // re-checked when the pointer leaves (app.rs, Msg::Leave)
-            }
+        if GetCursorPos(&mut p).is_ok() && MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) == mon && is_own(WindowFromPoint(p)) {
+            return false; // re-checked when the pointer leaves (app.rs, Msg::Leave)
         }
         // An app with the focus on this monitor is the one in front, as for Windows' taskbar:
         // switching from a fullscreen game on this monitor to another app on this monitor shows the

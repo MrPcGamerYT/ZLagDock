@@ -10,7 +10,7 @@ exclude = ["vendor"] # patched crates (see [patch.crates-io] below), not ours to
 # (fat LTO in one unit took 5-9 min for the dock alone in CI, one thread).
 lto = "thin"
 opt-level = 3
-panic = "abort"
+panic = "unwind" # a panic inside Explorer (hosted dock) must unwind to its catch, never abort the shell
 strip = true
 
 # Quick builds to try a change on the live dock: release speed, no LTO, incremental.

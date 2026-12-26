@@ -253,7 +253,17 @@ impl Tray {
             Position::Right => RECT { top: m.top, bottom: m.bottom, left: b.left - 2 * (b.right - b.left), right: m.right },
         };
         let in_panel = self.panel.as_ref().filter(|pn| inside(&pn.rect, p));
-        if inside(&zone, p) && (in_panel.is_none() || pr.src != Src::Panel) {
+        // Dragged out of the hidden-icons panel: the panel stands over most of the dock zone, so
+        // landing back on the bar itself (a little past it) is the way in; the rest of the panel
+        // stays its own reorder, as before.
+        let bar_in = match pr.ctx.edge {
+            Position::Bottom => RECT { top: b.top - 10, ..*b },
+            Position::Top => RECT { bottom: b.bottom + 10, ..*b },
+            Position::Left => RECT { right: b.right + 10, ..*b },
+            Position::Right => RECT { left: b.left - 10, ..*b },
+        };
+        let back_in = pr.src == Src::Panel && (inside(&bar_in, p) || in_panel.is_none());
+        if inside(&zone, p) && (pr.src != Src::Panel || back_in) {
             // Before the first shown icon whose middle is right of the pointer, the dragged one aside
             // (by id: the pins also hold icons not shown now, so a count of shown ones is no index).
             let next = self
@@ -415,7 +425,7 @@ impl Tray {
             "settings" => open(s.settings()),
             "mixer" => open("ms-settings:apps-volume"),
             // Quick Settings' sound outputs page; a second click closes it (see below).
-            "outputs" if !qs_closed => open("ms-controlcenter:volume"),
+            "outputs" if !qs_closed => flyouts::quick_settings("volume"),
             // A program or link; none typed yet: nothing (not the default click).
             "custom" => {
                 if !command.trim().is_empty() {
@@ -450,7 +460,7 @@ impl Tray {
             "wifisettings" => open("ms-settings:network-wifi"),
             // Windows' Wi-Fi list (Windows 11: Quick Settings on its Wi-Fi page); a second click
             // closes it, as for the panel below.
-            "networks" if !qs_closed => open(crate::widgets::network::NETWORKS),
+            "networks" if !qs_closed => flyouts::networks(),
             "bluetooth" => {
                 std::thread::spawn(|| {
                     unsafe { _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) }; // WinRT radios
@@ -467,7 +477,7 @@ impl Tray {
             _ if s == System::Notifications && self.own_panel => crate::popups::notify::request(),
             _ if s == System::Notifications => {
                 if flyouts::pressed() != Some(Flyout::Notifications) {
-                    open(s.flyout());
+                    flyouts::notify_center();
                 }
             }
             k @ ("mute" | "micmute") => {
@@ -481,7 +491,13 @@ impl Tray {
             }
             // A second click: the press closed Windows' panel, don't open it again.
             _ if qs_closed => {}
-            _ => open(s.flyout()),
+            _ => match s {
+                System::Volume => flyouts::quick_settings("volume"),
+                System::Bluetooth => flyouts::quick_settings("bluetooth"),
+                System::Network => flyouts::networks(),
+                System::Mic => flyouts::quick_settings("volume"),
+                _ => flyouts::quick_settings(""),
+            },
         }
     }
 
