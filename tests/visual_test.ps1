@@ -91,6 +91,11 @@ public static class ZT {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out R r);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+    [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
+    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
     [DllImport("user32.dll")] static extern void mouse_event(int f, int x, int y, int d, int e);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int c);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
@@ -158,6 +163,22 @@ public static class ZT {
             R r; string s = w.ToInt64() + " " + (IsWindowVisible(w) ? "vis" : "hid");
             if (GetWindowRect(w, out r)) s += " " + (r.Ri - r.L) + "x" + (r.B - r.T) + " @" + r.L + "," + r.T;
             list.Add(s); return true;
+        }, IntPtr.Zero);
+        return list.ToArray();
+    }
+    public static void Move(int x, int y) { SetCursorPos(x, y); }
+    // Visible top-level windows: "*hwnd class 'title' WxH@L,T Z T" (* = foreground, Z = maximized, T = topmost).
+    public static string[] TopDump() {
+        var list = new System.Collections.Generic.List<string>();
+        IntPtr fg = GetForegroundWindow();
+        EnumWindows(delegate(IntPtr w, IntPtr l) {
+            if (!IsWindowVisible(w)) return true;
+            R r; if (!GetWindowRect(w, out r)) return true;
+            var cls = new System.Text.StringBuilder(128); GetClassName(w, cls, 128);
+            var ttl = new System.Text.StringBuilder(128); GetWindowText(w, ttl, 128);
+            string s = (w == fg ? "*" : "") + w.ToInt64() + " " + cls + " '" + ttl + "' " + (r.Ri - r.L) + "x" + (r.B - r.T) + "@" + r.L + "," + r.T + (IsZoomed(w) ? " Z" : "") + ((GetWindowLong(w, -20) & 8) != 0 ? " T" : "");
+            list.Add(s);
+            return list.Count < 40;
         }, IntPtr.Zero);
         return list.ToArray();
     }
@@ -259,6 +280,16 @@ if (-not $bar) {
     $clog = Join-Path $settingsDir 'crash.log'
     $crash = if (Test-Path $clog) { ((Get-Content $clog -Tail 3) -join ' | ') -replace '\s+', ' ' } else { 'no crash.log' }
     Record 'dock-bar-found' $false ("pid={0} exit={1} windows=[{2}] crash={3}" -f $dock.Id, $exit, $wins, $crash)
+    $sfile = Join-Path $settingsDir 'settings.json'
+    if (Test-Path $sfile) {
+        $raw = (Get-Content $sfile -Raw) -replace '\s+', ' '
+        Record 'diag-settings' $false $raw.Substring(0, [Math]::Min(300, $raw.Length))
+    } else { Record 'diag-settings' $false 'no settings.json' }
+    Record 'diag-top' $false (([ZT]::TopDump()) -join ' ; ')
+    [ZT]::Move(512, 760); Start-Sleep -Seconds 2
+    Record 'diag-hover-bottom' ([bool](Get-Bar $dock.Id)) 'cursor in bottom strip for 2s'
+    [ZT]::Move(60, 60); Start-Sleep -Seconds 2
+    Record 'diag-leave' ([bool](Get-Bar $dock.Id)) 'cursor at 60,60 for 2s'
     Save-Screen '00-no-dock'
     Stop-Process -Id $dock.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $marker.Id -Force -ErrorAction SilentlyContinue; Stop-Process -Id $trayApp.Id -Force -ErrorAction SilentlyContinue; Complete-Test
 }
