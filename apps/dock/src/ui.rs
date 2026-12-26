@@ -30,7 +30,7 @@ pub fn set_panel_look(s: &zlagdock_core::settings::Settings) {
     let accent = crate::widgets::util::accent(s);
     let flat = flat(s);
     *LOOK.lock().unwrap() = Look {
-        alpha: s.panel_opacity.clamp(0.8, 1.0),
+        alpha: (s.panel_opacity.clamp(0.8, 1.0) * s.shell_transparency).clamp(0.0, 1.0),
         // Square corners in the flat look, whatever the bar's.
         radius: if flat { 0.0 } else { (s.radius * 0.64).clamp(0.0, 16.0) },
         dark_on_accent: dark_on(accent.red(), accent.green(), accent.blue()),

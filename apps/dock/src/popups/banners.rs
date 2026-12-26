@@ -424,7 +424,7 @@ impl Banners {
             return;
         }
         let w = self.win.get_or_insert_with(|| open(d, s));
-        let (row, item) = banner(&n, apps, w.scale, w.icon, Instant::now() + stay(s.notify_banner_style == "win8"));
+        let (row, item) = banner(&n, apps, w.scale, w.icon, if s.banner_template == "compact" { 300.0 } else { W }, Instant::now() + stay(s.notify_banner_style == "win8"));
         self.items.push(item);
         w.rows.push(row);
     }
@@ -478,11 +478,14 @@ fn open(d: &Dock, s: &Settings) -> Win {
     let win7 = s.notify_banner_style == "win7";
     // Windows 8.1's toast: always the top right (the corner setting doesn't apply), flat.
     let win8 = s.notify_banner_style == "win8";
+    // The design template (Settings → Notifications → Banners): compact narrows the toast,
+    // windows10 brings it to the bottom-right corner like Windows 10's.
+    let compact = s.banner_template == "compact";
     use zlagdock_core::settings::Position;
     let bar_top = s.position == Position::Top;
-    let bottom = if win7 { !bar_top } else if win8 { false } else { !s.notify_corner.starts_with("top") };
+    let bottom = if win7 { !bar_top } else if win8 { false } else if s.banner_template == "windows10" { true } else { !s.notify_corner.starts_with("top") };
     // Windows 7's balloon comes out of the tray: at the left beside a bar at the left edge.
-    let left = (!win7 && !win8 && s.notify_corner.ends_with("left")) || (win7 && s.position == Position::Left);
+    let left = (!win7 && !win8 && s.banner_template != "windows10" && s.notify_corner.ends_with("left")) || (win7 && s.position == Position::Left);
     if win7 {
         ui.global::<crate::ui::Panel>().set_radius(4.0);
     }
@@ -493,7 +496,7 @@ fn open(d: &Dock, s: &Settings) -> Win {
     ui.set_bottom(bottom);
     ui.set_left(left);
     // No shadow, no margin in 8.1's: the window is the toast.
-    let (margin, pad, wide) = if win8 { (MARGIN8, 0.0, W8) } else { (MARGIN, PAD, W) };
+    let (margin, pad, wide) = if win8 { (MARGIN8, 0.0, W8) } else { (MARGIN, PAD, if compact { 300.0 } else { W }) };
     ui.set_pad(pad);
     let rows = Rc::new(VecModel::default());
     ui.set_rows(ModelRc::from(rows.clone()));
@@ -539,7 +542,7 @@ fn open(d: &Dock, s: &Settings) -> Win {
 }
 
 /// A notification's banner (its row and its item), out of place until its next frame.
-fn banner(n: &Note, apps: &mut Apps, scale: f32, icon_px: f32, until: Instant) -> (Banner, Item) {
+fn banner(n: &Note, apps: &mut Apps, scale: f32, icon_px: f32, bw: f32, until: Instant) -> (Banner, Item) {
     let key = if n.aumid.is_empty() { String::new() } else { format!("shell:AppsFolder\\{}", n.aumid) };
     let px = (icon_px * scale).round() as u32;
     let icon = if key.is_empty() { Image::default() } else { apps.icon(&key) };
@@ -553,7 +556,7 @@ fn banner(n: &Note, apps: &mut Apps, scale: f32, icon_px: f32, until: Instant) -
     // The picture at the card's width (its padding off).
     let (pic, ratio) = match &e.pic {
         Some(p) => {
-            let w = ((W - 28.0) * scale).round() as u32;
+            let w = ((bw - 28.0) * scale).round() as u32;
             let h = ((p.1 as f32 * w as f32 / p.0 as f32).round() as u32).max(1);
             (Image::from_rgba8(resample::resize(&p.2, p.0, p.1, w, h)), p.1 as f32 / p.0 as f32)
         }

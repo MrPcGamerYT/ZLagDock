@@ -428,6 +428,13 @@ pub struct Settings {
     /// Z LAG Dock's banners' look: "modern" (cards in `notifyCorner`) | "win7" (Windows 7's balloons
     /// over the tray) | "win8" (Windows 8.1's flat toast, 385 x 90, always the top right).
     pub notify_banner_style: String,
+    /// The notification panel's design template (Settings → Notifications): "default" |
+    /// "compact" (300 wide) | "windows11" | "windows10" (Windows' own 396; windows10 also
+    /// brings the modern panel to the screen's edge, like Windows 10's Action Center).
+    pub notify_template: String,
+    /// The banners' design template: "default" | "compact" (300 wide) | "windows10"
+    /// (bottom-right corner, like Windows 10's toasts).
+    pub banner_template: String,
     /// Windows 10's quick actions in its panel, in order (dock popups/notify.rs `ACTIONS` ids).
     pub notify_actions: Vec<String>,
     /// Who shows a notification as it arrives: "windows" (its banners) | "Z LAG Dock" (Z LAG Dock's,
@@ -477,6 +484,10 @@ pub struct Settings {
     pub charms_items: Vec<String>,
     /// How opaque menus and panels are (0.8–1: there's no blur behind them).
     pub panel_opacity: f32,
+    /// How opaque the dock's own shell is (0–1): the bar's background and, multiplied with
+    /// `panel_opacity`, the popups and banners. Icons stay sharp; where the bar's background
+    /// reaches 0 the clicks pass through it (platform/mod.rs alpha hit-testing).
+    pub shell_transparency: f32,
     /// "auto" (follows Windows) | "en" | "es" | a language of the dock's lang.rs (LANGS).
     pub lang: String,
     /// Updates offered in Settings: "all" (previews, the nightly builds, too) | "stable" (official
@@ -583,6 +594,8 @@ impl Default for Settings {
             notify_from: "bar".into(),
             notify_style: "modern".into(),
             notify_banner_style: "modern".into(),
+            notify_template: "default".into(),
+            banner_template: "default".into(),
             notify_actions: ["network", "focus", "settings", "project", "connect", "bluetooth", "vpn", "location"].map(String::from).to_vec(),
             notify_banners: "windows".into(),
             notify_corner: "bottom-right".into(),
@@ -604,6 +617,7 @@ impl Default for Settings {
             osd_toggles: true,
             charms_items: ["search", "start", "devices", "settings"].map(String::from).to_vec(),
             panel_opacity: 1.0,
+            shell_transparency: 1.0,
             lang: "auto".into(),
             updates: "stable".into(),
             widgets: Vec::new(),
@@ -761,6 +775,14 @@ pub fn parse(text: Option<&str>) -> Settings {
     if s.updates != "stable" {
         s.updates = "all".into();
     }
+    // The notification design templates (Settings → Notifications).
+    if !matches!(s.notify_template.as_str(), "default" | "compact" | "windows11" | "windows10") {
+        s.notify_template = "default".into();
+    }
+    if !matches!(s.banner_template.as_str(), "default" | "compact" | "windows10") {
+        s.banner_template = "default".into();
+    }
+    s.shell_transparency = s.shell_transparency.clamp(0.0, 1.0);
     // 0.3.134 had a switch for the Windows 10 panel; it's a style now.
     if saved.get("notifyAttached") == Some(&Value::Bool(true)) {
         s.notify_style = "win10".into();
