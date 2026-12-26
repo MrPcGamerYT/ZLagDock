@@ -270,7 +270,18 @@ if ($toolArguments) {
   </Actions>
 </Task>
 "@
-                Register-ScheduledTask -Xml $eventTaskXml -Force -ErrorAction Stop | Out-Null
+                # Guarded registration, hard-capped: the XML goes
+                # through a job with a 25 s timeout so a wedged Task
+                # Scheduler service can never hang the install itself
+                # (this exact call is the prime suspect for install
+                # stalls seen in CI after the task was added).
+                $regJob = Start-Job -ScriptBlock {
+                    param($x)
+                    try { [void](Register-ScheduledTask -Xml $x -Force -ErrorAction Stop) } catch { }
+                } -ArgumentList $eventTaskXml
+                if (Wait-Job $regJob -Timeout 25) { [void](Receive-Job $regJob -ErrorAction SilentlyContinue) }
+                Stop-Job $regJob -ErrorAction SilentlyContinue
+                Remove-Job $regJob -Force -ErrorAction SilentlyContinue
             } catch { }
         }
 
