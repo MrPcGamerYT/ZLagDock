@@ -677,7 +677,7 @@ impl Default for Settings {
 /// (`folder_close_on_launch` was on by default for its first hours). 4: the Keep awake widget is its
 /// tray icon taken out onto the bar (`awake_icon`). 5: the clock's panel starts with the time, the
 /// date and the week too (`fuller_clock`), and the AI usage panel says what's left.
-pub const SCHEMA: u32 = 8;
+pub const SCHEMA: u32 = 7;
 
 impl Settings {
     /// Previews (nightly builds) are offered as updates, not only stable releases.
@@ -881,9 +881,6 @@ pub fn parse(text: Option<&str>) -> Settings {
                 }
             }
         }
-    }
-    if !(schema >= 8.0) && !s.widgets.iter().any(|w| w.kind == "media") {
-        s.widgets.push(WidgetInstance { id: "media-default".into(), kind: "media".into(), place: Place::Bubble, group: None, opts: json!({ "idle": "hide" }) });
     }
     back_in_tray(&mut s);
     one_per_icon(&mut s);

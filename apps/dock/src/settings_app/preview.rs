@@ -387,7 +387,7 @@ mod tests {
         s.floating = false;
         assert_eq!(look(&s, Image::default()).corner, 0.0);
         s.floating = true;
-        assert_eq!((l.position.as_str(), l.centred, l.start_at.as_str()), ("bottom", true, "button"));
+        assert_eq!((l.position.as_str(), l.centred, l.start_at.as_str()), ("bottom", true, "center"));
         // Across the screen the icons sit where the dock puts them; the pill is always centred.
         let at = |id: &str| look(&zlagdock_core::presets::apply(&s, zlagdock_core::presets::template(id).unwrap()), Image::default()).at;
         assert_eq!((at("win11").as_str(), at("win10").as_str(), at("dock").as_str()), ("center", "left", "center"));

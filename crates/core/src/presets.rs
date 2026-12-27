@@ -535,6 +535,10 @@ pub fn apply_theme(s: &Settings, th: &Theme, color: Option<&str>, defaults: &dyn
             w.opts = Value::Object(o);
         }
     }
+    // A fresh install's now-playing widget gives way to one the template brings.
+    if th.widgets.iter().any(|w| w.kind == "media") {
+        out.widgets.retain(|w| !(w.id == "media-default" && w.kind == "media"));
+    }
     // Fixed ids: the same template gives the same widgets (no new bubble each time it's previewed).
     for tw in &th.widgets {
         out.widgets.push(WidgetInstance {
