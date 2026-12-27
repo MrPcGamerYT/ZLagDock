@@ -666,7 +666,7 @@ try { foreach ($e in $exps) { $mm2 = @(($e.Modules | Where-Object { $_.ModuleNam
 $crashTail2 = 'none'
 try { $clp2 = Join-Path $env:APPDATA 'ZLagDock\crash.log'; if (Test-Path $clp2) { $crashTail2 = ((Get-Content $clp2 -Tail 3) -join ' / ') } } catch { $crashTail2 = 'read threw' }
 $evLine = 'no event'
-try { $evLine = ((Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000 } -MaxEvents 20 -ErrorAction Stop | Where-Object { $_.Message -match 'explorer\.exe' } | Select-Object -First 1 | ForEach-Object { ($_.Message -split "`n" | Select-Object -First 3) -join ' ' }).Trim() } catch { $evLine = 'no eventlog entry' }
+try { $evLine = [string]((Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000 } -MaxEvents 20 -ErrorAction Stop | Where-Object { $_.Message -match 'explorer\.exe' } | Select-Object -First 1 | ForEach-Object { ($_.Message -split "`n" | Select-Object -First 3) -join ' ' })); $evLine = $evLine.Trim() } catch { $evLine = 'no eventlog entry' }
 $expNow = ((@(Get-Process explorer -ErrorAction SilentlyContinue) | ForEach-Object { $_.Id }) -join ',')
 Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; restart: {4}; crashNow: [{11}]; ev: [{12}]; expNow: [{13}]; stockSSODL: [{10}]; widgets: {5}; {6}; hklm: {7}; mods tl[{8}] en[{9}]" -f $loadProbe, $shimExp, $diagMain, $ccRes, $restartPath, $wl2, $regShort, $hklmRes, $expMods, $enumMods, $stockMods, $crashTail2, $evLine, $expNow)
 Save-Screen '10-hosted-in-explorer'
