@@ -1448,7 +1448,7 @@ impl Dock {
         self.layer.holes(&gaps);
         if gaps != self.gaps_shown {
             self.gaps_shown = gaps.clone();
-            crate::widgets::diaglog(&format!("gaps x{}: [{}]", gaps.len(), gaps.iter().take(3).map(|r| format!("{}-{},{}-{} ", r.left, r.right, r.top, r.bottom)).collect::<String>()));
+            crate::widgets::diaglog(&format!("gaps x{} tid={:?}: [{}]", gaps.len(), std::thread::current().id(), gaps.iter().take(3).map(|r| format!("{}-{},{}-{} ", r.left, r.right, r.top, r.bottom)).collect::<String>()));
         }
         // Rest centres relative to the row centre (what the magnifier works in); a split Start sits in its bubble.
         let start_cx = start_x + self.tile / 2.0;

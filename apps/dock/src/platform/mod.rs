@@ -471,6 +471,7 @@ unsafe extern "system" fn layered_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             if HOLES.with_borrow(|v| v.iter().any(|(w, r)| *w == h.0 as isize && x >= r.left && x < r.right && y >= r.top && y < r.bottom))
                 || HOLE1.with_borrow(|v| v.iter().any(|(w, r)| *w == h.0 as isize && x >= r.left && x < r.right && y >= r.top && y < r.bottom))
             {
+                spite(&format!("nchittest at {x},{y} tid={:?}: HOLE -> transparent", std::thread::current().id()));
                 return LRESULT(HTTRANSPARENT as isize);
             }
             // A marked solid (the dock's pill): the click is this window's even where its
@@ -482,6 +483,9 @@ unsafe extern "system" fn layered_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             // click belongs to whatever is behind, only what's drawn is clicked.
             if alpha_at(h.0 as isize, x, y).is_some_and(|a| a < 16) {
                 return LRESULT(HTTRANSPARENT as isize);
+            }
+            if HOLES.with_borrow(|v| v.iter().any(|(w, _)| *w == h.0 as isize)) || SOLIDS.with_borrow(|v| v.iter().any(|w| w.0 == h.0 as isize)) {
+                spite(&format!("nchittest at {x},{y} tid={:?}: fallthrough holes={} solids={}", std::thread::current().id(), HOLES.with_borrow(|v| v.iter().filter(|(w, _)| *w == h.0 as isize).count()), SOLIDS.with_borrow(|v| v.iter().filter(|w| w.0 == h.0 as isize).count())));
             }
         }
         // `set_cursor`'s shape over the content (else DefWindowProc: the class's arrow).
@@ -1117,6 +1121,9 @@ impl Layered {
 
     /// Show it this far from its place, this much of it: the same way, nothing drawn again.
     pub fn shift(&mut self, off: POINT, alpha: u8) {
+        if off != self.off || alpha != self.alpha {
+            crate::widgets::diaglog(&format!("shift: off={} {} a={}", off.x, off.y, alpha));
+        }
         if std::mem::replace(&mut self.off, off) != off && !self.hwnd.is_invalid() {
             let at = self.shown_at();
             let h = self.hwnd.0 as isize;
@@ -1432,10 +1439,12 @@ impl Drop for EdgeLine {
 /// `Layered::fade` on box `(x, y, w, h)` of `buf`, just drawn, `width` px a row.
 /// Temporary: throttled diag (the visual test reads the tail; remove with the other diag logging).
 fn spite(tag: &str) {
-    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static LAST_R: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static LAST_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let last = if tag.starts_with("nchittest") { &LAST_N } else { &LAST_R };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    if now >= LAST.load(std::sync::atomic::Ordering::Relaxed) + 3 {
-        LAST.store(now, std::sync::atomic::Ordering::Relaxed);
+    if now >= last.load(std::sync::atomic::Ordering::Relaxed) + 3 {
+        last.store(now, std::sync::atomic::Ordering::Relaxed);
         crate::widgets::diaglog(tag);
     }
 }

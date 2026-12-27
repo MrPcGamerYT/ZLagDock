@@ -98,6 +98,8 @@ public static class ZT {
     [DllImport("kernel32.dll", SetLastError = true)] public static extern IntPtr GetProcAddress(IntPtr h, string n);
     [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(int x, int y);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtrW(IntPtr h, int n);
     [DllImport("user32.dll")] static extern void mouse_event(int f, int x, int y, int d, int e);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int c);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
@@ -140,6 +142,13 @@ public static class ZT {
         if (GetWindowRect(new IntPtr(hwnd), out r)) return r.L + " " + r.T + " " + r.Ri + " " + r.B;
         return "";
     }
+    public static string Wfp(int x, int y) {
+        IntPtr w = WindowFromPoint(x, y);
+        if (w == IntPtr.Zero) return "none";
+        int p; GetWindowThreadProcessId(w, out p);
+        return w.ToInt64() + " " + Cls(w) + " pid=" + p;
+    }
+    public static string Exs(long h) { return "0x" + GetWindowLongPtrW(new IntPtr(h), -20).ToInt64().ToString("X"); }
     // "hwnd L T R B" of the widest visible non-shell window of pid anywhere, or "".
     public static string AnyWin(int pid) {
         string best = ""; int bw = 0;
@@ -396,9 +405,11 @@ if ($main -and $sound) {
         [ZT]::Click(60, 60); Start-Sleep -Milliseconds 200
     }
     Save-Screen '02-gap-click-through'
-    $all9 = 'threw'
+    $all9 = 'threw'; $wfp9 = 'threw'; $ex9 = ''
     try { $aj9 = ([ZT]::AllOf($dock.Id) -join '; '); $all9 = $aj9.Substring(0, [Math]::Min(320, $aj9.Length)) } catch { }
-    Record 'gap-click-through' $anyThrough ("gap sweep (x:T=marker got it) [{0}]; mainR={1} soundL={2}; wins=[{3}]" -f ($sweep -join ' '), $main.R, $sound.L, $all9)
+    try { $wfp9 = [ZT]::Wfp($main.R + 12, $bar.PillY) } catch { }
+    try { $vis9 = @(([ZT]::AllOf($dock.Id)) | Where-Object { $_ -match ' vis ' } | ForEach-Object { ($_ -split ' ')[0] }); foreach ($h9 in $vis9) { $ex9 += $h9 + ':' + [ZT]::Exs([long]$h9) + ' ' } } catch { $ex9 = 'threw' }
+    Record 'gap-click-through' $anyThrough ("gap sweep (x:T=marker got it) [{0}]; mainR={1} soundL={2}; wfp=[{4}] exs=[{5}]; wins=[{3}]" -f ($sweep -join ' '), $main.R, $sound.L, $all9, $wfp9, $ex9)
     $pillX = [int]($main.L + $main.W * 0.4)
     [ZT]::Click($pillX, $gapY); Start-Sleep -Seconds 1
     Save-Screen '03-pill-click-held'
@@ -413,15 +424,15 @@ if ($main -and $sound) {
 $panel = Open-Panel
 $prof2c = @()
 foreach ($off2 in @(45, 65, 75, 85, 95)) { $prof2c += @(Get-Segments ($bar.T + $off2)).Count }
-$bwVis = 'none'
-try { $bw2 = Get-Bar $dock.Id; if ($bw2) { $bwVis = [ZT]::IsWindowVisible($bw2.Hwnd) } } catch { $bwVis = 'threw' }
+$bwVis = 'none'; $bwRect = 'none'
+try { $bw2 = Get-Bar $dock.Id; if ($bw2) { $bwVis = [ZT]::IsWindowVisible($bw2.Hwnd); $bwRect = "{0},{1}-{2},{3}" -f $bw2.L, $bw2.T, $bw2.R, $bw2.B } } catch { $bwVis = 'threw' }
 $mz1 = 'threw'
 try { $mz1 = [ZT]::IsZoomed($marker.MainWindowHandle) } catch { $mz1 = 'threw' }
 $stTail = 'none'
 try {
     $dlp9 = Join-Path $env:TEMP 'zlagdock-diag.log'
     if (Test-Path $dlp9) {
-        $stl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) st:*" } | Select-Object -Last 8) -replace '^pid=\d+ ', '')
+        $stl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) st:*" -or $_ -like "pid=$($dock.Id) render:*" -or $_ -like "pid=$($dock.Id) shift:*" } | Select-Object -Last 8) -replace '^pid=\d+ ', '')
         $gtl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) gaps*" } | Select-Object -Last 1) -replace '^pid=\d+ ', '')
         $stTail = ($stl -join ' | ')
         if ($gtl.Count) { $stTail += ' | ' + $gtl[0] }
@@ -429,7 +440,7 @@ try {
 } catch { $stTail = 'threw' }
 $hovC = @()
 try { [ZT]::Move(450, $bar.PillY); Start-Sleep -Seconds 2; foreach ($off3 in @(75, 85)) { $hovC += @(Get-Segments ($bar.T + $off3)).Count } } catch { $hovC = @('threw') }
-Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] hov2=[{5}] st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail, ($hovC -join ',')))
+Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] hov2=[{5}] bw={6} st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail, ($hovC -join ','), $bwRect))
 Save-Screen '04-hidden-panel-open'
 [ZT]::Move(60, 60); Start-Sleep -Milliseconds 1200
 $wFull = Row-W
@@ -683,6 +694,27 @@ if (Test-Path $shimLogPath) {
 }
 $stockMods = ''
 try { foreach ($e in $exps) { $mm2 = @(($e.Modules | Where-Object { $_.ModuleName -match 'WPDSh|stobject' } | ForEach-Object { $_.ModuleName }) -join ';'); if ($mm2) { $stockMods += "pid $($e.Id): $mm2 " } } } catch { $stockMods = 'enum threw' }
+$regBack = 'na'
+try {
+    $adm9 = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $q9 = @()
+    foreach ($pair in @(
+        @('HKCU SSOdef', "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid"),
+        @('HKCU Delay', 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad'),
+        @('HKLM Delay', 'HKLM\Software\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad'),
+        @('HKLM SSOdef', "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid"),
+        @('HKCU CLSIDdef', "HKCU\Software\Classes\CLSID\$clsid\InprocServer32"),
+        @('HKLM CLSIDdef', "HKLM\Software\Classes\CLSID\$clsid\InprocServer32"))) {
+        if ($pair[0] -like '*def') {
+            $out9 = ((& reg query $pair[1] /ve 2>&1) -join ' ')
+            if ($out9 -match 'ZLagDockShim\.dll') { $q9 += $pair[0] + '=dll' } else { $q9 += $pair[0] + '=MISS' }
+        } else {
+            $out9 = ((& reg query $pair[1] /v ZLagDock 2>&1) -join ' ')
+            if ($out9 -match 'ZLagDock\s+REG_SZ\s+(\S+)') { $q9 += $pair[0] + '=' + $Matches[1].Substring(0, [Math]::Min(14, $Matches[1].Length)) } else { $q9 += $pair[0] + '=MISS' }
+        }
+    }
+    $regBack = "adm=$adm9 " + ($q9 -join ' ')
+} catch { $regBack = 'threw' }
 $crashTail2 = 'none'
 try { $clp2 = Join-Path $env:APPDATA 'ZLagDock\crash.log'; if (Test-Path $clp2) { $crashTail2 = ((Get-Content $clp2 -Tail 3) -join ' / ') } } catch { $crashTail2 = 'read threw' }
 $evLine = 'no wer folders'
@@ -696,7 +728,7 @@ try {
     }
 } catch { $hostDiag = 'threw' }
 $expNow = ((@(Get-Process explorer -ErrorAction SilentlyContinue) | ForEach-Object { $_.Id }) -join ',')
-Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; restart: {4}; crashNow: [{11}]; wer: [{12}]; expNow: [{13}]; stockSSODL: [{10}]; tl: [{14}]; diagg: [{15}]; widgets: {5}; {6}; hklm: {7}" -f $loadProbe, $shimExp, $diagMain, $ccRes, $restartPath, $wl2, $regShort, $hklmRes, $expMods, $enumMods, $stockMods, $crashTail2, $evLine, $expNow, ($expTl -join ' '), $hostDiag)
+Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; restart: {4}; crashNow: [{11}]; wer: [{12}]; expNow: [{13}]; stockSSODL: [{10}]; tl: [{14}]; diagg: [{15}]; widgets: {5}; {6}; hklm: {7}; reg: [{16}]" -f $loadProbe, $shimExp, $diagMain, $ccRes, $restartPath, $wl2, $regShort, $hklmRes, $expMods, $enumMods, $stockMods, $crashTail2, $evLine, $expNow, ($expTl -join ' '), $hostDiag, $regBack)
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null
