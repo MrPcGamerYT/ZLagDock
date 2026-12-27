@@ -1074,6 +1074,9 @@ impl Layered {
                 region.iter().for_each(|(o, s)| fade_ends(buf, w, (o.x, o.y, s.width as i32, s.height as i32), self.fade));
             }
             let (o, s) = (region.bounding_box_origin(), region.bounding_box_size());
+            if self.full {
+                spite(&format!("draw: region {}x{} @{},{}", s.width, s.height, o.x, o.y));
+            }
             if s.width == 0 {
                 if self.full {
                     spite("render: empty region on a full draw");
