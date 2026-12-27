@@ -371,6 +371,11 @@ pub(crate) fn push(h: HWND, m: Msg) {
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
+/// Alpha below which a pixel counts as see-through: no click, no hover. [`Layered::clear_faint`]
+/// makes such pixels fully transparent before they reach the screen, so Windows lets the pointer
+/// through to the app behind itself.
+const HIT_ALPHA: u8 = 16;
+
 thread_local! {
     /// The window a button was pressed on, until it's let go.
     static HELD: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
@@ -479,7 +484,7 @@ unsafe extern "system" fn layered_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             // click belongs to whatever is behind, only what's drawn is clicked.
             let mut p = POINT { x, y };
             unsafe { _ = ScreenToClient(h, &mut p) };
-            if alpha_at(h.0 as isize, p.x, p.y).is_some_and(|a| a < 16) {
+            if alpha_at(h.0 as isize, p.x, p.y).is_some_and(|a| a < HIT_ALPHA) {
                 return LRESULT(HTTRANSPARENT as isize);
             }
         }
@@ -1193,16 +1198,36 @@ impl Layered {
                         // Windows only delivers WM_NCHITTEST for a pixel whose alpha is not treated
                         // as fully transparent; the faintest single bit was too little on some builds,
                         // so the marked solids never got their HTCLIENT and the bar stayed
-                        // click-through. 16 matches the alpha hit-test cut-off below.
-                        px.a = px.a.max(16);
+                        // click-through. HIT_ALPHA matches the alpha hit-test cut-off below.
+                        px.a = px.a.max(HIT_ALPHA);
                     }
                 }
             }
         });
     }
 
+    /// Clear pixels that are (nearly) invisible (alpha below [`HIT_ALPHA`]) to fully transparent.
+    ///
+    /// A layered window lets the pointer through its alpha-0 pixels itself, to any window behind
+    /// it, whatever process owns it. Pixels with a little alpha (a hit area's 1/255, a faint
+    /// shadow or glow) do reach `WM_NCHITTEST`, and `HTTRANSPARENT` there only skips to windows of
+    /// the same thread: the click would be lost instead of reaching the app behind. Zeroing them
+    /// keeps that space really click-through.
+    fn clear_faint(&mut self) {
+        if self.bits.is_null() {
+            return;
+        }
+        let buf = unsafe { std::slice::from_raw_parts_mut(self.bits, (self.size.cx * self.size.cy) as usize) };
+        for p in buf.iter_mut() {
+            if p.a < HIT_ALPHA {
+                *p = Bgra::background();
+            }
+        }
+    }
+
     /// The buffer to the screen, changed inside `dirty` (all of it when it's new, or the window moved).
     fn push(&mut self, dirty: RECT) {
+        self.clear_faint();
         self.stamp_solids();
         let (src, at) = (POINT::default(), self.shown_at());
         let blend = self.blend();

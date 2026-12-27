@@ -49,7 +49,8 @@ export component DockUi inherits Window {
     in property <length> bar-y;
     in property <length> bar-w;
     in property <length> bar-h;
-    // Left end of the first bubble and width of them all: the hit area is this plus 40 px each side.
+    // Left end of the first bubble and width of them all (dock.rs geometry; nothing is drawn for
+    // it: only the bubbles' own drawn glass takes the pointer, the space around stays click-through).
     in property <length> hit-x;
     in property <length> hit-w;
     // Where the content of the split-off bubbles starts (bubble x + padding); Start, the tray and widget cards place their
@@ -145,29 +146,11 @@ export component DockUi inherits Window {
     in property <bool> sd-flush; // attached bar: at the screen's edge
     in property <bool> sd-hot;
 
-    // Shell mode: the whole reserved strip, edge to edge, is the dock's (alpha 1), so a click
-    // on its empty parts doesn't reach the desktop behind. 0 high with --dev-overlay.
+    // Shell mode: the reserved strip (0 high with --dev-overlay). Kept for Rust's geometry only:
+    // nothing is drawn there, so its empty parts stay click-through to whatever is behind (the
+    // desktop, a maximized app). Only the bubbles' own glass takes the pointer.
     in property <length> strip-y;
     in property <length> strip-h: 0px;
-    Rectangle {
-        x: vert ? strip-y : 0px;
-        y: vert ? 0px : strip-y;
-        width: vert ? strip-h : root.width;
-        height: vert ? root.height : strip-h;
-        background: #00000001;
-    }
-    // Alpha-1 hit area: layered windows are click-through where alpha is 0.
-    // Without the magnifier nothing rises out of the bar: the hover ends at its edge (input.rs
-    // `off_bar`) and the label above stays outside; with it, 10 px of approach.
-    property <length> hit-c: top ? 0 : (hover && magnify ? 0 : bar-y - (magnify ? 10px : 0px));
-    property <length> hit-d: top ? (hover && magnify ? cross : bar-y + bar-h + (magnify ? 10px : 0px)) : cross - hit-c;
-    Rectangle {
-        x: vert ? hit-c : hit-x - 40px;
-        y: vert ? hit-x - 40px : hit-c;
-        width: vert ? hit-d : hit-w + 80px;
-        height: vert ? hit-w + 80px : hit-d;
-        background: #00000001;
-    }
     // Neon: each bubble's glow, drawn under it (its opaque glass covers the inside). The window
     // has room around the bar for it: the label strip above, the floating gap below.
     for b in bubbles: Rectangle {
