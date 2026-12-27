@@ -251,13 +251,13 @@ public class TrayApp {
 $trayApp = Start-Process $trayExe -PassThru
 Start-Sleep -Seconds 2
 
-# --- dock (dev-overlay: no shell takeover on the runner) ---
+# --- dock (shell mode: the tray must be live for glyphs, drags and bubbles) ---
 $settingsDir = Join-Path $env:APPDATA 'ZLagDock'
 New-Item -ItemType Directory -Path $settingsDir -Force | Out-Null
 # hideMode never while the icon/click checks run: the marker is maximized-and-focused much of
 # the time, and in smart mode that alone tucks the bar before anything can be photographed.
 [IO.File]::WriteAllText((Join-Path $settingsDir 'settings.json'), '{"schema":7,"onboarded":true,"hideMode":"never","expandWidgets":true}', (New-Object Text.UTF8Encoding $false))
-$dock = Start-Process $Exe -ArgumentList '--dev-overlay' -PassThru
+$dock = Start-Process $Exe -PassThru
 
 function Get-Bar([int]$Pid_) {
     $s = [ZT]::BarWin($Pid_)
@@ -527,7 +527,6 @@ reg add $sso /ve /d $dll /f | Out-Null
 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /ve /d $dll /f | Out-Null
 reg add $sso /v ThreadingModel /d Apartment /f | Out-Null
 reg add $delay /v ZLagDock /d $clsid /f | Out-Null
-New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad' -Name $clsid -Value $dll -Force | Out-Null
 reg add $clsidKey /ve /d $dll /f | Out-Null
 reg add $clsidKey /v ThreadingModel /d Apartment /f | Out-Null
 reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' /v 'Z LAG Dock' /d "`"$Exe`" --autostart" /f | Out-Null
@@ -551,7 +550,12 @@ Inspect 'diag-shimfile' ("dll={0} exists={1}; bin dlls: {2}" -f $dll, (Test-Path
 Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
 for ($i = 0; $i -lt 10 -and (Get-Process explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 1 }
 Start-Process explorer.exe
-Start-Sleep -Seconds 12
+for ($i = 0; $i -lt 12; $i++) {
+    Start-Sleep -Seconds 5
+    $expNow = @(Get-Process explorer -ErrorAction SilentlyContinue)
+    $slNow = Join-Path $env:TEMP 'zlagdock-shim.log'
+    if ($expNow.Count -eq 1 -and (Test-Path $slNow) -and ((Get-Content $slNow -Raw) -match ("pid=" + $expNow[0].Id + " "))) { break }
+}
 $exps = @(Get-Process explorer -ErrorAction SilentlyContinue)
 $noExe = @(Get-Process ZLagDock -ErrorAction SilentlyContinue).Count -eq 0
 Record 'hosted-no-exe-process' $noExe ("ZLagDock processes: {0}" -f @(Get-Process ZLagDock -ErrorAction SilentlyContinue).Count)

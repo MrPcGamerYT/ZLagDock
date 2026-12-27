@@ -232,7 +232,6 @@ param([switch]$Stable, [switch]$Yes, [switch]$Uninstall)
                 Set-ItemProperty $com '(Default)' $shimDll
                 Set-ItemProperty $com ThreadingModel Apartment
                 Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad' ZLagDock $clsid
-                Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad' $clsid $shimDll
             }
         }
         Write-Host ''
