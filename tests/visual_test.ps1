@@ -430,6 +430,8 @@ if ($main -and $sound) {
 }
 
 # --- 3: drag the tray app in, out, and back in ---
+$prof1c = @()
+foreach ($off1 in @(45, 65, 75, 85, 95)) { $prof1c += @(Get-Segments ($bar.T + $off1)).Count }
 $panel = Open-Panel
 $prof2c = @()
 foreach ($off2 in @(45, 65, 75, 85, 95)) { $prof2c += @(Get-Segments ($bar.T + $off2)).Count }
@@ -453,7 +455,10 @@ try {
         if ($pll.Count) { $stTail += ' | ' + ($pll -join ' | ') }
         if ($pul.Count) { $stTail += ' | ' + ($pul -join ' | ') }
         if ($drl.Count) { $stTail += ' | ' + ($drl -join ' | ') }
-        if ($gtl.Count) { $stTail += ' | ' + ($gtl -join ' | ') }
+        $allp = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) push: hw*" }))
+        $fpl = @()
+        for ($ip = 0; $ip -lt $allp.Count; $ip++) { if ($allp[$ip] -match 'opaque=(\d+)' -and [int]$Matches[1] -lt 600) { if ($ip -gt 0) { $fpl += ($allp[$ip - 1] -replace '^pid=\d+ ', '') }; $fpl += ($allp[$ip] -replace '^pid=\d+ ', ''); break } }
+        if ($fpl.Count) { $stTail += ' | firstlow: ' + ($fpl -join ' | ') }
     }
 } catch { $stTail = 'threw' }
 $zw9 = 'none'
@@ -462,7 +467,7 @@ $mw9 = 'none'
 try { $mw9 = [ZT]::AnyWin($marker.Id) } catch { $mw9 = 'threw' }
 $hovC = @()
 try { [ZT]::Move(450, $bar.PillY); Start-Sleep -Seconds 2; foreach ($off3 in @(75, 85)) { $hovC += @(Get-Segments ($bar.T + $off3)).Count } } catch { $hovC = @('threw') }
-Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] hov2=[{5}] bw={6} plc={7} zw=[{8}] mw={9} st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail, ($hovC -join ','), $bwRect, $plc9, $zw9, $mw9))
+Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] hov2=[{5}] bw={6} plc={7} zw=[{8}] mw={9} prof1c=[{10}] st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail, ($hovC -join ','), $bwRect, $plc9, $zw9, $mw9, ($prof1c -join ',')))
 Save-Screen '04-hidden-panel-open'
 [ZT]::Move(60, 60); Start-Sleep -Milliseconds 1200
 $wFull = Row-W
