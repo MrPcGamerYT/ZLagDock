@@ -2125,7 +2125,7 @@ impl Dock {
         let cy = ((self.bar_y + self.bar_h / 2.0) * sc) as i32;
         let at = |i: usize| self.bubbles.row_data(i).map_or(0, |b| self.layer.alpha_at(((b.x + b.w / 2.0) * sc) as i32, cy));
         let ord = match &self.behind {
-            Some(b) => unsafe { GetWindow(self.layer.hwnd, GW_HWNDNEXT).is_ok_and(|n| n == b.hwnd()) } as u8,
+            Some(b) => (unsafe { GetWindow(self.layer.hwnd, GW_HWNDNEXT) }.is_ok_and(|n| n == b.hwnd())) as u8,
             None => 9,
         };
         let s = format!("st: sm={} au={}{} hid={} cov={} ful={} mx={} ptr={} arr={} pan={:.0} a={} melt={} cast={} wh={} gone={} t={:.2} rows={} bub={}({:.0},{:.0},{:.0}) tls={} tintA={} gimg={} beh={} sa={} up={:.2}/{:.2}/{:.2} grw={} por={:.2} s0={} s1={} ord={}",
