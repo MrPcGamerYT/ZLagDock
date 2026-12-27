@@ -364,7 +364,7 @@ function Open-Panel {
     foreach ($off in @(30, 50, 70, 90, 110, 130, 150, 170)) {
         [ZT]::Click($right - $off, $bar.PillY); Start-Sleep -Seconds 1
         $wins = [ZT]::WindowsOf($dock.Id) | ForEach-Object { $a = $_ -split ' '; [pscustomobject]@{ H = [long]$a[0]; W = [int]$a[1]; Ht = [int]$a[2] } }
-        $cand = $wins | Where-Object { $_.H -ne $bar.Hwnd -and $_.Ht -ge 140 -and $_.W -ge 100 -and $_.W -le 700 } | Select-Object -First 1
+        $cand = $wins | Where-Object { $_.H -ne $bar.Hwnd -and $_.Ht -ge 80 -and $_.W -ge 100 -and $_.W -le 700 } | Select-Object -First 1
         if ($cand) { return $cand }
         [ZT]::Click(60, 60) # marker: dismiss whatever opened
     }
@@ -382,10 +382,20 @@ $main = Get-MainSeg
 $sound = Get-SoundSeg $main
 Record 'status-icons-outside-tray' ([bool]$sound) ("segments at pill row: {0}" -f ((@(Get-Segments $bar.PillY) | ForEach-Object { "$($_.L)-$($_.R)" }) -join ' '))
 if ($main -and $sound) {
-    $gapX = [int](($main.R + $sound.L) / 2); $gapY = $bar.PillY
+    $gapX = [int](($main.R + $sound.L) / 2); $gapY = $bar.PillY; $gapBest = 1000000
+    for ($off = 35; $off -le 105; $off += 2) {
+        $segs = @(Get-Segments ($bar.T + $off))
+        if ($segs.Count -ge 2 -and $segs[0].W -gt 100) {
+            $g = $segs[1].L - $segs[0].R
+            if ($g -lt $gapBest) { $gapBest = $g; $gapY = $bar.T + $off; $gapX = [int](($segs[0].R + $segs[1].L) / 2) }
+        }
+    }
     [ZT]::Click($gapX, $gapY); Start-Sleep -Seconds 1
+    $gapCenterGot = Near (Read-Clicks) $gapX $gapY 8
+    [ZT]::Click($gapX - 6, $gapY); Start-Sleep -Seconds 1
+    [ZT]::Click($gapX + 6, $gapY); Start-Sleep -Seconds 1
     Save-Screen '02-gap-click-through'
-    Record 'gap-click-through' (Near (Read-Clicks) $gapX $gapY 8) ("click {0},{1} (between main pill and sound bubble); marker got: {2}" -f $gapX, $gapY, ((Read-Clicks | ForEach-Object { "$($_.X),$($_.Y)" }) -join ' '))
+    Record 'gap-click-through' $gapCenterGot ("click {0},{1} (narrowest gap {2}px between main pill and sound bubble); marker got: {3}" -f $gapX, $gapY, $gapBest, ((Read-Clicks | ForEach-Object { "$($_.X),$($_.Y)" }) -join ' '))
     $pillX = [int]($main.L + $main.W * 0.4)
     [ZT]::Click($pillX, $gapY); Start-Sleep -Seconds 1
     Save-Screen '03-pill-click-held'
@@ -411,7 +421,10 @@ if ($panel) {
     $b = Get-Bar $dock.Id; if ($b) { $bar = $b; $bar.PillY = $b.T + $pillOff }
     $draggedIn = (Row-W) -gt $wFull + 12
 }
-Record 'tray-app-dragged-in' $draggedIn ("pill row width {0} -> {1}" -f $wFull, (Row-W))
+$segNow = @(Get-Segments $bar.PillY).Count
+$bnow = Get-Bar $dock.Id
+$brect = if ($bnow) { "$($bnow.L),$($bnow.T)-$($bnow.R),$($bnow.B)" } else { 'none' }
+Record 'tray-app-dragged-in' $draggedIn ("pill row width {0} -> {1}; segsNow={2} barNow={3}" -f $wFull, (Row-W), $segNow, $brect)
 Save-Screen '05-tray-app-on-bar'
 $main = Get-MainSeg
 $draggedOut = $false
@@ -490,7 +503,7 @@ if ($np -and $np.MainWindowHandle -ne 0) {
     Start-Sleep -Seconds 2
     Save-Screen '09-restored-smart-back'
     $smartBack = $false
-    for ($i = 0; $i -lt 10 -and -not $smartBack; $i++) { Start-Sleep -Milliseconds 700; $smartBack = [bool](Get-Bar $dock.Id) }
+    for ($i = 0; $i -lt 20 -and -not $smartBack; $i++) { Start-Sleep -Milliseconds 700; $smartBack = [bool](Get-Bar $dock.Id) }
     Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue
 } else {
     Save-Screen '08-maximized-smart'
@@ -547,6 +560,17 @@ foreach ($rk in @($sso, $delay, $clsidKey)) { $regq += ((& reg query $rk 2>&1) -
 Inspect 'diag-reg' (($regq -join ' ; ').Substring(0, [Math]::Min(700, ($regq -join ' ; ').Length)))
 $binFiles = ((Get-ChildItem $bin -Filter '*.dll' | ForEach-Object { $_.Name }) -join ',')
 Inspect 'diag-shimfile' ("dll={0} exists={1}; bin dlls: {2}" -f $dll, (Test-Path $dll), $binFiles.Substring(0, [Math]::Min(300, $binFiles.Length)))
+$hklmRes = 'skipped'
+try {
+    & reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /ve /d $dll /f 2>$null | Out-Null
+    $e1 = $LASTEXITCODE
+    & reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid\InprocServer32" /ve /d $dll /f 2>$null | Out-Null
+    & reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid\InprocServer32" /v ThreadingModel /d Apartment /f 2>$null | Out-Null
+    & reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad" /v ZLagDock /d $clsid /f 2>$null | Out-Null
+    & reg add "HKLM\Software\Classes\CLSID\$clsid\InprocServer32" /ve /d $dll /f 2>$null | Out-Null
+    & reg add "HKLM\Software\Classes\CLSID\$clsid\InprocServer32" /v ThreadingModel /d Apartment /f 2>$null | Out-Null
+    $hklmRes = "first-exit=$e1"
+} catch { $hklmRes = 'threw: ' + $_.Exception.Message }
 Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
 for ($i = 0; $i -lt 10 -and (Get-Process explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 1 }
 Start-Process explorer.exe
@@ -600,7 +624,7 @@ try { $aw = [ZT]::AnyWin($PID); if ($aw) { $pp = $aw -split ' '; if (([int]$pp[4
 $regShort = ''
 try {
     $q1 = ((& reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /ve 2>&1) -join ' ')
-    $regShort = "ssoDef=[$q1]"
+    $regShort = "ssoDefHasDll=$(($q1 -match [regex]::Escape($dll)))"
 } catch { $regShort = 'reg query threw' }
 $wl2 = '<unread>'
 try {
@@ -617,10 +641,13 @@ if (Test-Path $shimLogPath) {
     $se = @(Get-Content $shimLogPath | Where-Object { $_ -like "pid=$expId *" })
     $shimExp = "explorer($expId) shimlog x{0}: [{1}]" -f $se.Count, (($se | Select-Object -Last 3) -join ' | ')
 }
-Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; psbar: {4}; widgets: {5}; {6}; mods tl[{7}] en[{8}]" -f $loadProbe, $shimExp, $diagMain, $ccRes, $(if ($psbar) { $psbar } else { 'none' }), $wl2, $regShort, $expMods, $enumMods)
+Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; psbar: {4}; widgets: {5}; {6}; hklm: {7}; mods tl[{8}] en[{9}]" -f $loadProbe, $shimExp, $diagMain, $ccRes, $(if ($psbar) { $psbar } else { 'none' }), $wl2, $regShort, $hklmRes, $expMods, $enumMods)
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null
+reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f 2>$null | Out-Null
+reg delete "HKLM\Software\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad" /v ZLagDock /f 2>$null | Out-Null
+reg delete "HKLM\Software\Classes\CLSID\$clsid" /f 2>$null | Out-Null
 reg delete $delay /v ZLagDock /f | Out-Null
 reg delete $delay /v $clsid /f | Out-Null
 reg delete 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' /v 'Z LAG Dock' /f | Out-Null
