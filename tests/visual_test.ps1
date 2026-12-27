@@ -396,7 +396,9 @@ if ($main -and $sound) {
         [ZT]::Click(60, 60); Start-Sleep -Milliseconds 200
     }
     Save-Screen '02-gap-click-through'
-    Record 'gap-click-through' $anyThrough ("gap sweep (x:T=marker got it) [{0}]; mainR={1} soundL={2}" -f ($sweep -join ' '), $main.R, $sound.L)
+    $all9 = 'threw'
+    try { $aj9 = ([ZT]::AllOf($dock.Id) -join '; '); $all9 = $aj9.Substring(0, [Math]::Min(320, $aj9.Length)) } catch { }
+    Record 'gap-click-through' $anyThrough ("gap sweep (x:T=marker got it) [{0}]; mainR={1} soundL={2}; wins=[{3}]" -f ($sweep -join ' '), $main.R, $sound.L, $all9)
     $pillX = [int]($main.L + $main.W * 0.4)
     [ZT]::Click($pillX, $gapY); Start-Sleep -Seconds 1
     Save-Screen '03-pill-click-held'
@@ -419,13 +421,15 @@ $stTail = 'none'
 try {
     $dlp9 = Join-Path $env:TEMP 'zlagdock-diag.log'
     if (Test-Path $dlp9) {
-        $stl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) st:*" } | Select-Object -Last 4) -replace '^pid=\d+ ', '')
+        $stl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) st:*" } | Select-Object -Last 8) -replace '^pid=\d+ ', '')
         $gtl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) gaps*" } | Select-Object -Last 1) -replace '^pid=\d+ ', '')
         $stTail = ($stl -join ' | ')
         if ($gtl.Count) { $stTail += ' | ' + $gtl[0] }
     }
 } catch { $stTail = 'threw' }
-Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail))
+$hovC = @()
+try { [ZT]::Move(450, $bar.PillY); Start-Sleep -Seconds 2; foreach ($off3 in @(75, 85)) { $hovC += @(Get-Segments ($bar.T + $off3)).Count } } catch { $hovC = @('threw') }
+Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] hov2=[{5}] st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail, ($hovC -join ',')))
 Save-Screen '04-hidden-panel-open'
 [ZT]::Move(60, 60); Start-Sleep -Milliseconds 1200
 $wFull = Row-W
@@ -614,9 +618,7 @@ for ($i = 0; $i -lt 24; $i++) {
         $slNow = Join-Path $env:TEMP 'zlagdock-shim.log'
         $raw9 = ''
         try { if (Test-Path $slNow) { $raw9 = Get-Content $slNow -Raw } } catch { }
-        $aw9 = ''
-        try { $aw9 = [ZT]::AnyWin($expNow[0].Id) } catch { }
-        if (($raw9 -match ("pid=" + $expNow[0].Id + '(\s|$)')) -or $aw9) { break }
+        if ($raw9 -match ("pid=" + $expNow[0].Id + '(\s|$)')) { break }
     }
 }
 $exps = @(Get-Process explorer -ErrorAction SilentlyContinue)
@@ -689,7 +691,7 @@ $hostDiag = 'none'
 try {
     $dlp7 = Join-Path $env:TEMP 'zlagdock-diag.log'
     if (Test-Path $dlp7) {
-        $hd7 = @((Get-Content $dlp7 | Where-Object { $_ -like '*hosted:*' } | Select-Object -Last 3) -replace '^pid=\d+ ', '')
+        $hd7 = @((Get-Content $dlp7 | Where-Object { $_ -like '*hosted:*' -and $_ -notlike "pid=$PID *" } | Select-Object -Last 3) -replace '^pid=\d+ ', '')
         if ($hd7.Count) { $hostDiag = ($hd7 -join ' | ') }
     }
 } catch { $hostDiag = 'threw' }

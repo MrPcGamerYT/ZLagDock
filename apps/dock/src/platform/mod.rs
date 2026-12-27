@@ -1021,6 +1021,7 @@ impl Layered {
             self.lost = true;
             let at = k.cast(buf, (w as usize, h as usize), c, new, dirty);
             if at.is_none() && !self.full {
+                spite("render: cast produced nothing");
                 return false;
             }
             self.push(at.unwrap_or_default());
@@ -1031,6 +1032,7 @@ impl Layered {
             buf.fill(Bgra::background());
             self.full = true;
             self.melted = true;
+            spite("render: surface lost, full redraw");
         }
         self.melt.retain(|m| m.1 >= 1.0);
         let again = (self.whole && !self.melt.is_empty()) || self.melted;
@@ -1052,8 +1054,12 @@ impl Layered {
                 region.iter().for_each(|(o, s)| fade_ends(buf, w, (o.x, o.y, s.width as i32, s.height as i32), self.fade));
             }
             let (o, s) = (region.bounding_box_origin(), region.bounding_box_size());
-            if s.width == 0 && !self.full {
-                return;
+            if s.width == 0 {
+                if self.full {
+                    spite("render: empty region on a full draw");
+                } else {
+                    return;
+                }
             }
             at = Some(RECT { left: o.x, top: o.y, right: o.x + s.width as i32, bottom: o.y + s.height as i32 });
         });
@@ -1424,6 +1430,16 @@ impl Drop for EdgeLine {
 }
 
 /// `Layered::fade` on box `(x, y, w, h)` of `buf`, just drawn, `width` px a row.
+/// Temporary: throttled diag (the visual test reads the tail; remove with the other diag logging).
+fn spite(tag: &str) {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if now >= LAST.load(std::sync::atomic::Ordering::Relaxed) + 3 {
+        LAST.store(now, std::sync::atomic::Ordering::Relaxed);
+        crate::widgets::diaglog(tag);
+    }
+}
+
 fn fade_ends(buf: &mut [Bgra], width: i32, (x, y, w, h): (i32, i32, i32, i32), (px, left, right): (f32, f32, f32)) {
     let keep = |far: i32, by: f32| 1.0 - by * (1.0 - far as f32 / px).max(0.0);
     let high = buf.len() as i32 / width;
