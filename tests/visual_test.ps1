@@ -430,6 +430,16 @@ if ($main -and $sound) {
 }
 
 # --- 3: drag the tray app in, out, and back in ---
+try {
+    $sb9 = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    if ($marker.MainWindowHandle -ne 0) {
+        [ZT]::ShowWindow($marker.MainWindowHandle, 9) | Out-Null
+        [ZT]::SetWindowPos($marker.MainWindowHandle, [IntPtr]::Zero, 0, 0, $sb9.Width, $sb9.Height, 0x44) | Out-Null
+    }
+} catch { }
+Start-Sleep -Milliseconds 700
+$preProbe = 'none'
+try { [ZT]::Move(512, $bar.PillY); Start-Sleep -Milliseconds 700; $preProbe = "wfp={0} segs={1}" -f ([ZT]::Wfp(512, $bar.PillY)), @(Get-Segments $bar.PillY).Count } catch { $preProbe = 'threw' }
 $prof1c = @()
 foreach ($off1 in @(45, 65, 75, 85, 95)) { $prof1c += @(Get-Segments ($bar.T + $off1)).Count }
 $panel = Open-Panel
@@ -481,6 +491,8 @@ $zw9 = 'none'
 try { $zw9 = (@(([ZT]::AllOf($dock.Id)) | Where-Object { $_ -match ' vis ' }) -join '; ') } catch { $zw9 = 'threw' }
 $mw9 = 'none'
 try { $mw9 = [ZT]::AnyWin($marker.Id) } catch { $mw9 = 'threw' }
+$mwR = 'none'
+try { if ($marker.MainWindowHandle -ne 0) { $mwR = [ZT]::RectOf($marker.MainWindowHandle) } } catch { $mwR = 'threw' }
 $wfpC = 'none'
 try { $wfpC = [ZT]::Wfp(512, $bar.T + 85) } catch { $wfpC = 'threw' }
 $exsC = 'none'
@@ -496,7 +508,7 @@ try {
     $px9 = (($pts9 | ForEach-Object { $p9 = $bmp9.GetPixel($_[0], $_[1]); "{0},{1}={2:X2}{3:X2}{4:X2}" -f $_[0], $_[1], $p9.R, $p9.G, $p9.B }) -join ' ')
     $g9.Dispose(); $bmp9.Dispose()
 } catch { $px9 = 'threw' }
-Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] hov2=[{5}] bw={6} plc={7} zw=[{8}] mw={9} prof1c=[{10}] px=[{12}] firstlow=[{11}] beh2=[{13}] wfpC=[{14}] exsC=[{16}] unhide=[{15}] st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail, ($hovC -join ','), $bwRect, $plc9, $zw9, $mw9, ($prof1c -join ','), $fl9, $px9, $bh9, $wfpC, $uh9, $exsC))
+Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] hov2=[{5}] bw={6} plc={7} zw=[{8}] mw={9} prof1c=[{10}] px=[{12}] firstlow=[{11}] beh2=[{13}] wfpC=[{14}] exsC=[{16}] pre=[{17}] mwR=[{18}] st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail, ($hovC -join ','), $bwRect, $plc9, $zw9, $mw9, ($prof1c -join ','), $fl9, $px9, $bh9, $wfpC, $uh9, $exsC, $preProbe, $mwR))
 Save-Screen '04-hidden-panel-open'
 [ZT]::Move(60, 60); Start-Sleep -Milliseconds 1200
 $wFull = Row-W
@@ -623,7 +635,7 @@ try {
         $mine0 = @(Get-Content $dlp0 | Where-Object { $_ -like "pid=$($dock.Id) *" })
         $sg0 = @($mine0 | Where-Object { $_ -like '*set_glyphs*' }).Count
         $dmj = (($mine0 | Select-Object -Last 2) -join ' | ')
-        if ($dmj.Length -gt 260) { $dmj = $dmj.Substring($dmj.Length - 260) }
+        if ($dmj.Length -gt 150) { $dmj = $dmj.Substring($dmj.Length - 150) }
         $diagMainEarly = "main-dock set_glyphs x{0}: [{1}]" -f $sg0, $dmj
     }
 } catch { $diagMainEarly = 'diag capture threw: ' + $_.Exception.Message }
@@ -638,7 +650,7 @@ $sso = "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObje
 $delay = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad'
 $clsidKey = "HKCU\Software\Classes\CLSID\$clsid\InprocServer32"
 if (Test-Path "$sso\InprocServer32") { Remove-Item "$sso\InprocServer32" -Recurse -Force }
-reg add $sso /ve /d "Z LAG Dock" /f | Out-Null
+reg add $sso /ve /d $dll /f | Out-Null
 reg add $sso /v AutoStart /d "" /f | Out-Null
 reg add $delay /v ZLagDock /d $clsid /f | Out-Null
 reg add $delay /v $clsid /d "" /f | Out-Null
@@ -664,7 +676,7 @@ $binFiles = ((Get-ChildItem $bin -Filter '*.dll' | ForEach-Object { $_.Name }) -
 Inspect 'diag-shimfile' ("dll={0} exists={1}; bin dlls: {2}" -f $dll, (Test-Path $dll), $binFiles.Substring(0, [Math]::Min(300, $binFiles.Length)))
 $hklmRes = 'skipped'
 try {
-    & reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /ve /d "Z LAG Dock" /f 2>$null | Out-Null
+    & reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /ve /d $dll /f 2>$null | Out-Null
     $e1 = $LASTEXITCODE
     & reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /v AutoStart /d "" /f 2>$null | Out-Null
     & reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad" /v ZLagDock /d $clsid /f 2>$null | Out-Null
@@ -752,8 +764,16 @@ if (Test-Path $shimLogPath) {
     $se = @(Get-Content $shimLogPath | Where-Object { $_ -notlike "pid=$PID *" })
     $shimExp = "explorer shimlog x{0}: [{1}]" -f $se.Count, (($se | Select-Object -Last 3) -join ' | ')
 }
+$firstDllName = ''
+try {
+    $hk0 = @((& reg query 'HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects' 2>&1) | ForEach-Object { if ($_ -match 'ShellServiceObjects\\(\{[0-9A-Fa-f-]+\})') { $Matches[1] } })
+    if ($hk0.Count) {
+        $cd0 = (((& reg query "HKLM\Software\Classes\CLSID\$($hk0[0])\InprocServer32" /ve 2>&1) -join ' ') -replace '\s+', ' ')
+        if ($cd0 -match '(\S+\.dll)') { $firstDllName = Split-Path $Matches[1] -Leaf }
+    }
+} catch { }
 $stockMods = ''
-try { foreach ($e in $exps) { $mm2 = @(($e.Modules | Where-Object { $_.ModuleName -match 'WPDSh|stobject|webcheck' } | ForEach-Object { $_.ModuleName }) -join ';'); if ($mm2) { $stockMods += "pid $($e.Id): $mm2 " } } } catch { $stockMods = 'enum threw' }
+try { foreach ($e in $exps) { $mm2 = @(($e.Modules | Where-Object { $_.ModuleName -match ('WPDSh|stobject|webcheck|' + [regex]::Escape($firstDllName)) } | ForEach-Object { $_.ModuleName }) -join ';'); if ($mm2) { $stockMods += "pid $($e.Id): $mm2 " } } } catch { $stockMods = 'enum threw' }
 $regBack = 'na'
 try {
     $adm9 = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -780,7 +800,7 @@ try {
 $delayAll = 'na'
 try { $da9 = ((& reg query 'HKLM\Software\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad' 2>&1) -join '; '); $delayAll = $da9.Substring(0, [Math]::Min(110, $da9.Length)) } catch { $delayAll = 'threw' }
 $crashTail2 = 'none'
-try { $clp2 = Join-Path $env:APPDATA 'ZLagDock\crash.log'; if (Test-Path $clp2) { $crashTail2 = ((Get-Content $clp2 -Tail 3) -join ' / ') } } catch { $crashTail2 = 'read threw' }
+try { $clp2 = Join-Path $env:APPDATA 'ZLagDock\crash.log'; if (Test-Path $clp2) { $crashTail2 = ((Get-Content $clp2 -Tail 3) -join ' / '); if ($crashTail2.Length -gt 110) { $crashTail2 = $crashTail2.Substring($crashTail2.Length - 110) } } } catch { $crashTail2 = 'read threw' }
 $evLine = 'no wer folders'
 try { $wf9 = @((Get-ChildItem 'C:\ProgramData\Microsoft\Windows\WER\ReportArchive' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'explorer' } | Select-Object -First 2 -ExpandProperty Name)) + @((Get-ChildItem 'C:\ProgramData\Microsoft\Windows\WER\ReportQueue' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'explorer' } | Select-Object -First 2 -ExpandProperty Name)); if ($wf9.Count) { $evLine = ($wf9 -join ',') } } catch { $evLine = 'wer threw' }
 $hostDiag = 'none'
