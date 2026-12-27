@@ -1303,6 +1303,15 @@ impl Layered {
         }
     }
 
+    /// Leave the pointer inside each of `rects` (screen px) to the window behind this one.
+    pub fn holes(&self, rects: &[RECT]) {
+        let h = self.hwnd.0 as isize;
+        HOLES.with_borrow_mut(|v| {
+            v.retain(|x| x.0 != h);
+            v.extend(rects.iter().filter(|r| r.right > r.left && r.bottom > r.top).map(|&r| (h, r)));
+        });
+    }
+
     /// Leave the pointer inside `r` (screen px) to Z LAG Dock's window behind this one; None: nowhere.
     pub fn hole(&self, r: Option<RECT>) {
         let h = self.hwnd.0 as isize;

@@ -362,7 +362,7 @@ function Open-Panel {
     $script:panelSeenList = @()
     $main = Get-MainSeg
     $right = if ($main) { $main.R } else { $bar.R }
-    foreach ($off in @(30, 50, 70, 90, 110, 130, 150, 170)) {
+    foreach ($off in @(30, 50, 70, 90, 110, 130, 150, 170, 190, 210, 230)) {
         [ZT]::Click($right - $off, $bar.PillY); Start-Sleep -Seconds 1
         $wins = [ZT]::WindowsOf($dock.Id) | ForEach-Object { $a = $_ -split ' '; [pscustomobject]@{ H = [long]$a[0]; W = [int]$a[1]; Ht = [int]$a[2] } }
         $script:panelSeenList += @($wins | Where-Object { $_.H -ne $bar.Hwnd } | ForEach-Object { "$($_.W)x$($_.Ht)" })
@@ -408,7 +408,20 @@ if ($main -and $sound) {
 
 # --- 3: drag the tray app in, out, and back in ---
 $panel = Open-Panel
-Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} segs={1}" -f (-not $dock.HasExited), @(Get-Segments $bar.PillY).Count))
+$prof2 = @()
+foreach ($off2 in @(45, 65, 75, 85, 95)) { $prof2 += ("y{0}:" -f $off2) + ((@(Get-Segments ($bar.T + $off2)) | ForEach-Object { "$($_.L)-$($_.R)" }) -join ' ') }
+$bwVis = 'none'
+try { $bw2 = Get-Bar $dock.Id; if ($bw2) { $bwVis = [ZT]::IsWindowVisible($bw2.Hwnd) } } catch { $bwVis = 'threw' }
+$pxC = 'threw'
+try {
+    $bb = New-Object System.Drawing.Bitmap 1024, ($bar.PillY + 1)
+    $gg = [System.Drawing.Graphics]::FromImage($bb)
+    $gg.CopyFromScreen(0, 0, 0, 0, $bb.Size)
+    $pc = $bb.GetPixel(450, $bar.PillY)
+    $pxC = "{0},{1},{2}" -f $pc.R, $pc.G, $pc.B
+    $gg.Dispose(); $bb.Dispose()
+} catch { $pxC = 'threw' }
+Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} px450={2} prof2[{3}]" -f (-not $dock.HasExited), $bwVis, $pxC, ($prof2 -join ' ; ')))
 Save-Screen '04-hidden-panel-open'
 [ZT]::Move(60, 60); Start-Sleep -Milliseconds 1200
 $wFull = Row-W
@@ -512,7 +525,9 @@ if ($np -and $np.MainWindowHandle -ne 0) {
 Record 'smart-hides-when-maximized' $smartHidden 'bar window gone while Notepad maximized+focused'
 $crashTail1 = 'none'
 try { $clp = Join-Path $env:APPDATA 'ZLagDock\crash.log'; if (Test-Path $clp) { $crashTail1 = ((Get-Content $clp -Tail 2) -join ' / ') } } catch { $crashTail1 = 'read threw' }
-Record 'smart-returns-on-restore' $smartBack ("back={0}; anywin=[{1}]; barwin=[{2}]; alive={3}; crash=[{4}]" -f $smartBack, [ZT]::AnyWin($dock.Id), [ZT]::BarWin($dock.Id), (-not $dock.HasExited), $crashTail1)
+$maWin = 'marker?'
+try { $maWin = [ZT]::AnyWin($marker.Id) } catch { $maWin = 'threw' }
+Record 'smart-returns-on-restore' $smartBack ("back={0}; anywin=[{1}]; barwin=[{2}]; alive={3}; crash=[{4}]; markerWin=[{5}]" -f $smartBack, [ZT]::AnyWin($dock.Id), [ZT]::BarWin($dock.Id), (-not $dock.HasExited), $crashTail1, $maWin)
 Inspect 'crash-resilience' '205 lock sites poison-tolerant; tray drag cannot panic on stale slots; hosted dock auto-restarts 2s after a panic (code-inspected; no live panic trigger exists to screenshot)'
 
 # --- 6: hosted proxy DLL in explorer.exe, no exe process ---
@@ -648,7 +663,12 @@ if (Test-Path $shimLogPath) {
 }
 $stockMods = ''
 try { foreach ($e in $exps) { $mm2 = @(($e.Modules | Where-Object { $_.ModuleName -match 'WPDSh|stobject' } | ForEach-Object { $_.ModuleName }) -join ';'); if ($mm2) { $stockMods += "pid $($e.Id): $mm2 " } } } catch { $stockMods = 'enum threw' }
-Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; restart: {4}; stockSSODL: [{10}]; widgets: {5}; {6}; hklm: {7}; mods tl[{8}] en[{9}]" -f $loadProbe, $shimExp, $diagMain, $ccRes, $restartPath, $wl2, $regShort, $hklmRes, $expMods, $enumMods, $stockMods)
+$crashTail2 = 'none'
+try { $clp2 = Join-Path $env:APPDATA 'ZLagDock\crash.log'; if (Test-Path $clp2) { $crashTail2 = ((Get-Content $clp2 -Tail 3) -join ' / ') } } catch { $crashTail2 = 'read threw' }
+$evLine = 'no event'
+try { $evLine = ((Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000 } -MaxEvents 20 -ErrorAction Stop | Where-Object { $_.Message -match 'explorer\.exe' } | Select-Object -First 1 | ForEach-Object { ($_.Message -split "`n" | Select-Object -First 3) -join ' ' }).Trim() } catch { $evLine = 'no eventlog entry' }
+$expNow = ((@(Get-Process explorer -ErrorAction SilentlyContinue) | ForEach-Object { $_.Id }) -join ',')
+Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; restart: {4}; crashNow: [{11}]; ev: [{12}]; expNow: [{13}]; stockSSODL: [{10}]; widgets: {5}; {6}; hklm: {7}; mods tl[{8}] en[{9}]" -f $loadProbe, $shimExp, $diagMain, $ccRes, $restartPath, $wl2, $regShort, $hklmRes, $expMods, $enumMods, $stockMods, $crashTail2, $evLine, $expNow)
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null

@@ -1424,6 +1424,19 @@ impl Dock {
         // between bubbles draw nothing and stay click-through, as they should.
         let solids: Vec<RECT> = self.placed.iter().map(|p| self.screen_rect(p.x, self.bar_y, p.x + p.w, self.bar_y + self.bar_h)).collect();
         self.layer.solid_rects(&solids);
+        // The gaps between bubbles are holes, whatever is drawn there (a bubble's shadow falls
+        // into them): the pointer goes to the window behind, as it should between bubbles.
+        let vert = matches!(self.pos, Position::Left | Position::Right);
+        let mut by = solids.clone();
+        if vert { by.sort_by_key(|r| r.top); } else { by.sort_by_key(|r| r.left); }
+        let gaps: Vec<RECT> = by.windows(2).filter_map(|w| {
+            if vert {
+                (w[1].top > w[0].bottom).then_some(RECT { left: w[0].left.min(w[1].left), top: w[0].bottom, right: w[0].right.max(w[1].right), bottom: w[1].top })
+            } else {
+                (w[1].left > w[0].right).then_some(RECT { left: w[0].right, top: w[0].top.min(w[1].top), right: w[1].left, bottom: w[0].bottom.max(w[1].bottom) })
+            }
+        }).collect();
+        self.layer.holes(&gaps);
         // Rest centres relative to the row centre (what the magnifier works in); a split Start sits in its bubble.
         let start_cx = start_x + self.tile / 2.0;
         // Scrolled apps move by the scroll; Start (row 0) stays.
