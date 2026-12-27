@@ -955,6 +955,7 @@ impl Layered {
             self.scale = scale;
             self.win.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
             self.full = true;
+            crate::widgets::diaglog("place: scale change");
         }
         if size != self.size || self.dib.is_none() {
             let bmi = BITMAPINFO {
@@ -968,6 +969,7 @@ impl Layered {
                 unsafe { _ = DeleteObject(HGDIOBJ(old.0)) };
             }
             (self.bits, self.size, self.caster) = (bits as *mut Bgra, size, None);
+            crate::widgets::diaglog(&format!("place: realloc {}x{}", size.cx, size.cy));
             self.laid.clear();
             self.win.set_size(slint::PhysicalSize::new(size.cx as u32, size.cy as u32));
             self.full = true;
@@ -975,6 +977,7 @@ impl Layered {
         if pos != self.pos {
             self.pos = pos;
             self.full = true;
+            crate::widgets::diaglog(&format!("place: pos {} {}", pos.x, pos.y));
         }
         self.win.request_redraw();
     }
@@ -1039,7 +1042,12 @@ impl Layered {
             spite("render: surface lost, full redraw");
         }
         self.melt.retain(|m| m.1 >= 1.0);
-        let again = (self.whole && !self.melt.is_empty()) || self.melted;
+        // A fresh (reallocated/moved) buffer holds nothing: Slint must repaint all of it
+        // into it, not just the damage it thinks is already there (`full`).
+        let again = (self.whole && !self.melt.is_empty()) || self.melted || self.full;
+        if self.full {
+            spite("draw: full window, new buffer");
+        }
         self.melted = self.whole && !self.melt.is_empty();
         if again {
             self.win.request_redraw();

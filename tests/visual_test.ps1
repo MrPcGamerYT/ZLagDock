@@ -413,8 +413,9 @@ if ($main -and $sound) {
     try {
         $dlp8 = Join-Path $env:TEMP 'zlagdock-diag.log'
         if (Test-Path $dlp8) {
-            $nhl = @((Get-Content $dlp8 | Where-Object { $_ -like "pid=$($dock.Id) nchittest:*" -or $_ -like "pid=$($dock.Id) gaps*" } | Select-Object -Last 3) -replace '^pid=\d+ ', '')
-            if ($nhl.Count) { $nh9 = ($nhl -join ' | ') }
+            $ncl = @((Get-Content $dlp8 | Where-Object { $_ -like "pid=$($dock.Id) nchittest:*" } | Select-Object -Last 2) -replace '^pid=\d+ ', '')
+            $gpl = @((Get-Content $dlp8 | Where-Object { $_ -like "pid=$($dock.Id) gaps*" } | Select-Object -Last 1) -replace '^pid=\d+ ', '')
+            $nh9 = (($ncl + $gpl) -join ' | ')
         }
     } catch { $nh9 = 'threw' }
     Record 'gap-click-through' $anyThrough ("gap sweep (x:T=marker got it) [{0}]; mainR={1} soundL={2}; wfp=[{4}] exs=[{5}]; nh:[{6}]; wins=[{3}]" -f ($sweep -join ' '), $main.R, $sound.L, $all9, $wfp9, $ex9, $nh9)
@@ -441,7 +442,7 @@ try {
     $dlp9 = Join-Path $env:TEMP 'zlagdock-diag.log'
     if (Test-Path $dlp9) {
         $stl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) st:*" } | Select-Object -Last 5) -replace '^pid=\d+ ', '')
-        $rxl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) render:*" -or $_ -like "pid=$($dock.Id) shift:*" -or $_ -like "pid=$($dock.Id) rn:*" -or $_ -like "pid=$($dock.Id) push:*" -or $_ -like "pid=$($dock.Id) dockrender:*" } | Select-Object -Last 3) -replace '^pid=\d+ ', '')
+        $rxl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) render:*" -or $_ -like "pid=$($dock.Id) shift:*" -or $_ -like "pid=$($dock.Id) rn:*" -or $_ -like "pid=$($dock.Id) push:*" -or $_ -like "pid=$($dock.Id) dockrender:*" -or $_ -like "pid=$($dock.Id) place:*" -or $_ -like "pid=$($dock.Id) draw:*" -or $_ -like "pid=$($dock.Id) nchittest:*" } | Select-Object -Last 4) -replace '^pid=\d+ ', '')
         if ($rxl.Count) { $stl += $rxl }
         $gtl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) gaps*" } | Select-Object -Last 2) -replace '^pid=\d+ ', '')
         $stTail = ($stl -join ' | ')
@@ -703,7 +704,7 @@ if (Test-Path $shimLogPath) {
     $shimExp = "explorer shimlog x{0}: [{1}]" -f $se.Count, (($se | Select-Object -Last 3) -join ' | ')
 }
 $stockMods = ''
-try { foreach ($e in $exps) { $mm2 = @(($e.Modules | Where-Object { $_.ModuleName -match 'WPDSh|stobject' } | ForEach-Object { $_.ModuleName }) -join ';'); if ($mm2) { $stockMods += "pid $($e.Id): $mm2 " } } } catch { $stockMods = 'enum threw' }
+try { foreach ($e in $exps) { $mm2 = @(($e.Modules | Where-Object { $_.ModuleName -match 'WPDSh|stobject|webcheck' } | ForEach-Object { $_.ModuleName }) -join ';'); if ($mm2) { $stockMods += "pid $($e.Id): $mm2 " } } } catch { $stockMods = 'enum threw' }
 $regBack = 'na'
 try {
     $adm9 = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -714,7 +715,8 @@ try {
         @('HKLM Delay', 'HKLM\Software\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad'),
         @('HKLM SSOdef', "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid"),
         @('HKCU CLSIDdef', "HKCU\Software\Classes\CLSID\$clsid\InprocServer32"),
-        @('HKLM CLSIDdef', "HKLM\Software\Classes\CLSID\$clsid\InprocServer32"))) {
+        @('HKLM CLSIDdef', "HKLM\Software\Classes\CLSID\$clsid\InprocServer32"),
+        @('HKLM SSOIPdef', "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid\InprocServer32"))) {
         if ($pair[0] -like '*def') {
             $out9 = ((& reg query $pair[1] /ve 2>&1) -join ' ')
             if ($out9 -match 'ZLagDockShim\.dll') { $q9 += $pair[0] + '=dll' } else { $q9 += $pair[0] + '=MISS' }
@@ -723,6 +725,7 @@ try {
             if ($out9 -match 'ZLagDock\s+REG_SZ\s+(\S+)') { $q9 += $pair[0] + '=' + $Matches[1].Substring(0, [Math]::Min(14, $Matches[1].Length)) } else { $q9 += $pair[0] + '=MISS' }
         }
     }
+    foreach ($tmq in @("HKLM\Software\Classes\CLSID\$clsid\InprocServer32", "HKCU\Software\Classes\CLSID\$clsid\InprocServer32")) { $tmo = ((& reg query $tmq /v ThreadingModel 2>&1) -join ' '); $q9 += $(if ($tmo -match 'Apartment') { 'TM=Apt' } else { 'TM=MISS' }) }
     $regBack = "adm=$adm9 " + ($q9 -join ' ')
 } catch { $regBack = 'threw' }
 $delayAll = 'na'
