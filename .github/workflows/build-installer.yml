@@ -1,0 +1,61 @@
+name: Build installer
+
+on:
+  push:
+    branches: ['freebuff/*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        shell: pwsh
+        run: |
+          $out = cargo test -p zlagdock-core -p zlagdock-dock 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -ne 0) { exit $code }
+
+      - name: Build ZLagDock.exe
+        run: cargo build --release -p zlagdock-dock
+
+      - name: Build ZLagDockShim.dll
+        run: cargo build --release -p zlagdock-shim
+
+      - name: Version gate
+        shell: pwsh
+        run: |
+          $v = [string](Get-Item target/release/ZLagDock.exe).VersionInfo.FileVersion
+          Write-Host "ZLagDock.exe FileVersion=$v"
+          if (-not $v.StartsWith('6.8.0')) { throw "expected 6.8.0.x, got $v" }
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $m = "${env:ProgramFiles(x86)}\\NSIS\\makensis.exe"
+          if (-not (Test-Path $m)) { choco install nsis -y --no-progress; $m = "${env:ProgramFiles(x86)}\\NSIS\\makensis.exe" }
+          New-Item -ItemType Directory -Force target/release/bundle/nsis | Out-Null
+          $ver = (Select-String -Path apps/dock/Cargo.toml -Pattern '^version\\s*=\\s*"(.*)"').Matches.Groups[1].Value
+          & $m -V3 "-DVERSION=$ver" installer/installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed with $LASTEXITCODE" }
+          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw 'installer was not produced' }
+          Copy-Item $setup.FullName target/release/bundle/nsis/ZLagDockSetup.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZLagDock-installer
+          path: |
+            target/release/bundle/nsis/ZLagDockSetup.exe
+            target/release/ZLagDock.exe
+            target/release/zlagdock_shim.dll
+          if-no-files-found: error
