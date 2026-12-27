@@ -454,6 +454,16 @@ try {
         $plc9 = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) place:*" })).Count
         $pll = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) place:*" } | Select-Object -Last 2) -replace '^pid=\d+ ', '')
         $gtl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) gaps*" } | Select-Object -Last 2) -replace '^pid=\d+ ', '')
+        $uh9 = 'none'
+        try {
+            $all9x = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) *" }))
+            $lastHid = -1
+            for ($ix = 0; $ix -lt $all9x.Count; $ix++) { if ($all9x[$ix] -match 'hid=1') { $lastHid = $ix } }
+            if ($lastHid -ge 0) {
+                $end9 = [Math]::Min($all9x.Count - 1, $lastHid + 5)
+                $uh9 = (($all9x[($lastHid + 1)..$end9] | ForEach-Object { $_ -replace '^pid=\d+ ', '' }) -join ' | ')
+            } else { $uh9 = 'no hid=1 line' }
+        } catch { $uh9 = 'threw' }
         $stTail = ($stl -join ' | ')
         if ($pll.Count) { $stTail += ' | ' + ($pll -join ' | ') }
         if ($pul.Count) { $stTail += ' | ' + ($pul -join ' | ') }
@@ -472,7 +482,9 @@ try { $zw9 = (@(([ZT]::AllOf($dock.Id)) | Where-Object { $_ -match ' vis ' }) -j
 $mw9 = 'none'
 try { $mw9 = [ZT]::AnyWin($marker.Id) } catch { $mw9 = 'threw' }
 $wfpC = 'none'
-try { $wfpC = [ZT]::Wfp(512, $bar.T + 65) } catch { $wfpC = 'threw' }
+try { $wfpC = [ZT]::Wfp(512, $bar.T + 85) } catch { $wfpC = 'threw' }
+$exsC = 'none'
+try { $visC = @(([ZT]::AllOf($dock.Id)) | Where-Object { $_ -match ' vis ' } | ForEach-Object { ($_ -split ' ')[0] }); $exsC = (($visC | ForEach-Object { $_ + ':' + [ZT]::Exs([long]$_) }) -join ' ') } catch { $exsC = 'threw' }
 $hovC = @()
 try { [ZT]::Move(450, $bar.PillY); Start-Sleep -Seconds 2; foreach ($off3 in @(75, 85)) { $hovC += @(Get-Segments ($bar.T + $off3)).Count } } catch { $hovC = @('threw') }
 $px9 = 'none'
@@ -484,7 +496,7 @@ try {
     $px9 = (($pts9 | ForEach-Object { $p9 = $bmp9.GetPixel($_[0], $_[1]); "{0},{1}={2:X2}{3:X2}{4:X2}" -f $_[0], $_[1], $p9.R, $p9.G, $p9.B }) -join ' ')
     $g9.Dispose(); $bmp9.Dispose()
 } catch { $px9 = 'threw' }
-Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] hov2=[{5}] bw={6} plc={7} zw=[{8}] mw={9} prof1c=[{10}] px=[{12}] firstlow=[{11}] beh2=[{13}] wfpC=[{14}] st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail, ($hovC -join ','), $bwRect, $plc9, $zw9, $mw9, ($prof1c -join ','), $fl9, $px9, $bh9, $wfpC))
+Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] hov2=[{5}] bw={6} plc={7} zw=[{8}] mw={9} prof1c=[{10}] px=[{12}] firstlow=[{11}] beh2=[{13}] wfpC=[{14}] exsC=[{16}] unhide=[{15}] st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail, ($hovC -join ','), $bwRect, $plc9, $zw9, $mw9, ($prof1c -join ','), $fl9, $px9, $bh9, $wfpC, $uh9, $exsC))
 Save-Screen '04-hidden-panel-open'
 [ZT]::Move(60, 60); Start-Sleep -Milliseconds 1200
 $wFull = Row-W
@@ -610,7 +622,9 @@ try {
     if (Test-Path $dlp0) {
         $mine0 = @(Get-Content $dlp0 | Where-Object { $_ -like "pid=$($dock.Id) *" })
         $sg0 = @($mine0 | Where-Object { $_ -like '*set_glyphs*' }).Count
-        $diagMainEarly = "main-dock set_glyphs x{0}: [{1}]" -f $sg0, (($mine0 | Select-Object -Last 3) -join ' | ')
+        $dmj = (($mine0 | Select-Object -Last 2) -join ' | ')
+        if ($dmj.Length -gt 260) { $dmj = $dmj.Substring($dmj.Length - 260) }
+        $diagMainEarly = "main-dock set_glyphs x{0}: [{1}]" -f $sg0, $dmj
     }
 } catch { $diagMainEarly = 'diag capture threw: ' + $_.Exception.Message }
 Remove-Item (Join-Path $env:TEMP 'zlagdock-diag.log') -ErrorAction SilentlyContinue
@@ -783,27 +797,25 @@ try {
     $dlq = ((& reg query 'HKLM\Software\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad' 2>&1) -join "`n")
     $gl = @()
     foreach ($ln in ($dlq -split "`n")) { if ($ln -match '^\s+(\S+)\s+REG_SZ\s+(\{[0-9A-Fa-f-]+\})') { $g1 = $Matches[2]; if ($g1 -notlike '{7C3A9E52*') { $gl += $g1 } } }
-    $l1 = (((& reg query 'HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects' 2>&1) -join ' ') -replace '\s+', ' ')
-    $l2 = (((& reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects' 2>&1) -join ' ') -replace '\s+', ' ')
-    $parts = @("HKLMSSO=[$l1] HKCUSSO=[$l2]")
-    foreach ($g in $gl) {
-        $s1 = (((& reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$g" 2>&1) -join ' ') -replace '\s+', ' ')
-        if ($s1 -match 'ERROR') { continue }
-        $s2 = (((& reg query "HKCU\Software\Classes\CLSID\$g\InprocServer32" 2>&1) -join ' ') -replace '\s+', ' ')
-        $parts += "stockHKCU $g SSO=[$s1] CLSID=[$s2]"
-        break
+    $hk = @((& reg query 'HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects' 2>&1) | ForEach-Object { if ($_ -match 'ShellServiceObjects\\(\{[0-9A-Fa-f-]+\})') { $Matches[1] } })
+    $parts = @("HKLMn=$($hk.Count)")
+    if ($hk.Count) {
+        $g0 = $hk[0]
+        $s1 = (((& reg query "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$g0" 2>&1) -join ' ') -replace '\s+', ' ')
+        $s2 = (((& reg query "HKLM\Software\Classes\CLSID\$g0\InprocServer32" 2>&1) -join ' ') -replace '\s+', ' ')
+        $parts += "first=$g0 SSO=[$s1] CLSID=[$s2]"
     }
     $stockReg = (($parts -join ' ;; ') -replace '\s+', ' ')
-    if ($stockReg.Length -gt 340) { $stockReg = $stockReg.Substring(0, 340) }
+    if ($stockReg.Length -gt 300) { $stockReg = $stockReg.Substring(0, 300) }
 } catch { $stockReg = 'threw' }
 $ourSso = 'na'
 try {
     $o1 = (((& reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" 2>&1) -join ' ') -replace '\s+', ' ')
     $o2 = (((& reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" 2>&1) -join ' ') -replace '\s+', ' ')
     $ourSso = "SSO=[$o1] DELAY=[$o2]"
-    if ($ourSso.Length -gt 200) { $ourSso = $ourSso.Substring(0, 200) }
+    if ($ourSso.Length -gt 170) { $ourSso = $ourSso.Substring(0, 170) }
 } catch { $ourSso = 'threw' }
-Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; restart: {4}; crashNow: [{11}]; wer: [{12}]; expNow: [{13}]; stockSSODL: [{10}]; tl: [{14}]; diagg: [{15}]; widgets: {5}; {6}; hklm: {7}; reg: [{16}]; stockreg: [{18}] oursso: [{19}] delayAll: [{17}]" -f $loadProbe, $shimExp, $diagMain, $ccRes, $restartPath, $wl2, $regShort, $hklmRes, $expMods, $enumMods, $stockMods, $crashTail2, $evLine, $expNow, ($expTl -join ' '), $hostDiag, $regBack, $delayAll, $stockReg, $ourSso)
+Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; restart: {4}; crashNow: [{11}]; wer: [{12}]; expNow: [{13}]; stockSSODL: [{10}]; tl: [{14}]; diagg: [{15}]; widgets: {5}; {6}; hklm: {7}; stockreg: [{18}] oursso: [{19}] reg: [{16}]; delayAll: [{17}]" -f $loadProbe, $shimExp, $diagMain, $ccRes, $restartPath, $wl2, $regShort, $hklmRes, $expMods, $enumMods, $stockMods, $crashTail2, $evLine, $expNow, ($expTl -join ' '), $hostDiag, $regBack, $delayAll, $stockReg, $ourSso)
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null
