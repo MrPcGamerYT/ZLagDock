@@ -443,7 +443,7 @@ $stTail = 'none'; $fl9 = 'none'; $bh9 = 'none'
 try {
     $dlp9 = Join-Path $env:TEMP 'zlagdock-diag.log'
     if (Test-Path $dlp9) {
-        $stl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) st:*" } | Select-Object -Last 3) -replace '^pid=\d+ ', '')
+        $stl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) st:*" } | Select-Object -Last 2) -replace '^pid=\d+ ', '')
         $allst = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) st:*" }) -replace '^pid=\d+ ', '')
         $bh9 = 'none'
         for ($ib = 0; $ib -lt $allst.Count; $ib++) { if ($allst[$ib] -match 'beh=2') { if ($ib -gt 0) { $bh9 = $allst[$ib - 1] + ' >> ' }; $bh9 += $allst[$ib]; break } }
@@ -675,6 +675,7 @@ for ($i = 0; $i -lt 24; $i++) {
         $raw9 = ''
         try { if (Test-Path $slNow) { $raw9 = Get-Content $slNow -Raw } } catch { }
         if ($raw9 -match ("pid=" + $expNow[0].Id + '(\s|$)')) { break }
+        try { $tm9 = ((& tasklist /M ZLagDockShim.dll 2>$null) -join ' '); if ($tm9 -match ("explorer\.exe\s+" + $expNow[0].Id + '\s')) { $expTl += ("mod@{0}s" -f [int]((Get-Date) - $tlT0).TotalSeconds) } } catch { }
     }
 }
 $exps = @(Get-Process explorer -ErrorAction SilentlyContinue)
@@ -782,15 +783,16 @@ try {
     $dlq = ((& reg query 'HKLM\Software\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad' 2>&1) -join "`n")
     $gl = @()
     foreach ($ln in ($dlq -split "`n")) { if ($ln -match '^\s+(\S+)\s+REG_SZ\s+(\{[0-9A-Fa-f-]+\})') { $g1 = $Matches[2]; if ($g1 -notlike '{7C3A9E52*') { $gl += $g1 } } }
-    $parts = @()
+    $l1 = (((& reg query 'HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects' 2>&1) -join ' ') -replace '\s+', ' ')
+    $l2 = (((& reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects' 2>&1) -join ' ') -replace '\s+', ' ')
+    $parts = @("HKLMSSO=[$l1] HKCUSSO=[$l2]")
     foreach ($g in $gl) {
-        $s1 = (((& reg query "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$g" 2>&1) -join ' ') -replace '\s+', ' ')
+        $s1 = (((& reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$g" 2>&1) -join ' ') -replace '\s+', ' ')
         if ($s1 -match 'ERROR') { continue }
-        $s2 = (((& reg query "HKLM\Software\Classes\CLSID\$g\InprocServer32" 2>&1) -join ' ') -replace '\s+', ' ')
-        $parts += "$g SSO=[$s1] CLSID=[$s2]"
+        $s2 = (((& reg query "HKCU\Software\Classes\CLSID\$g\InprocServer32" 2>&1) -join ' ') -replace '\s+', ' ')
+        $parts += "stockHKCU $g SSO=[$s1] CLSID=[$s2]"
         break
     }
-    if (-not $parts.Count) { $parts += 'no stock SSO key found' }
     $stockReg = (($parts -join ' ;; ') -replace '\s+', ' ')
     if ($stockReg.Length -gt 340) { $stockReg = $stockReg.Substring(0, 340) }
 } catch { $stockReg = 'threw' }

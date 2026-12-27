@@ -2103,6 +2103,10 @@ impl Dock {
             self.layer.show(!hidden);
             if !hidden {
                 self.layer_over_behind();
+                // Showing again: the hidden window's surface is gone from the screen, however
+                // intact its DIB is — repaint and push it whole, or only the next damaged
+                // rect (a clock digit) ever comes back.
+                self.layer.invalidate();
             }
         }
         self.stlog();
