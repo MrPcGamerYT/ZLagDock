@@ -504,6 +504,15 @@ Stop-Process -Id $dock.Id -Force -ErrorAction SilentlyContinue
 Stop-Process -Id $trayApp.Id -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 Remove-Item (Join-Path $env:TEMP 'zlagdock-shim.log') -ErrorAction SilentlyContinue
+$diagMainEarly = 'no diag log file'
+try {
+    $dlp0 = Join-Path $env:TEMP 'zlagdock-diag.log'
+    if (Test-Path $dlp0) {
+        $mine0 = @(Get-Content $dlp0 | Where-Object { $_ -like "pid=$($dock.Id) *" })
+        $sg0 = @($mine0 | Where-Object { $_ -like '*set_glyphs*' }).Count
+        $diagMainEarly = "main-dock set_glyphs x{0}: [{1}]" -f $sg0, (($mine0 | Select-Object -Last 3) -join ' | ')
+    }
+} catch { $diagMainEarly = 'diag capture threw: ' + $_.Exception.Message }
 Remove-Item (Join-Path $env:TEMP 'zlagdock-diag.log') -ErrorAction SilentlyContinue
 $bin = Split-Path $Exe -Parent
 $shimSrc = Join-Path $bin 'ZLagDockShim.dll'
@@ -518,7 +527,7 @@ reg add $sso /ve /d $dll /f | Out-Null
 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /ve /d $dll /f | Out-Null
 reg add $sso /v ThreadingModel /d Apartment /f | Out-Null
 reg add $delay /v ZLagDock /d $clsid /f | Out-Null
-New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad' -Name $clsid -Value '' -Force | Out-Null
+New-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad' -Name $clsid -Value $dll -Force | Out-Null
 reg add $clsidKey /ve /d $dll /f | Out-Null
 reg add $clsidKey /v ThreadingModel /d Apartment /f | Out-Null
 reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' /v 'Z LAG Dock' /d "`"$Exe`" --autostart" /f | Out-Null
@@ -597,14 +606,8 @@ try {
 } catch { $wl2 = 'settings read threw: ' + $_.Exception.Message }
 $enumMods = ''
 try { foreach ($e in $exps) { $mm = @(($e.Modules | Where-Object { $_.FileName -like '*Lag*' } | ForEach-Object { $_.FileName }) -join ';'); if ($mm) { $enumMods += "pid $($e.Id): $mm " } } } catch { $enumMods = 'enum threw' }
-$diagLogPath = Join-Path $env:TEMP 'zlagdock-diag.log'
-$diagMain = 'no diag log file'
-$shimExp = 'no shim log file'
-if (Test-Path $diagLogPath) {
-    $mine = @(Get-Content $diagLogPath | Where-Object { $_ -like "pid=$($dock.Id) *" })
-    $sg = @($mine | Where-Object { $_ -like '*set_glyphs*' }).Count
-    $diagMain = "main-dock set_glyphs x{0}: [{1}]" -f $sg, (($mine | Select-Object -Last 3) -join ' | ')
-}
+$diagMain = $diagMainEarly
+$shimExp = 'no shim log file' 
 if (Test-Path $shimLogPath) {
     $expId = $exps[0].Id
     $se = @(Get-Content $shimLogPath | Where-Object { $_ -like "pid=$expId *" })

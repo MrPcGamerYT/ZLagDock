@@ -292,7 +292,7 @@ fn register() -> bool {
         && set_at(&server, "", &dll)
         && set_at(&server, "ThreadingModel", "Apartment")
         && set_at(DELAY, "ZLagDock", &clsid_braced())
-        && set_at(DELAY, &clsid_braced(), "")
+        && set_at(DELAY, &clsid_braced(), &dll)
         && set_at(&clsid, "", &dll)
         && set_at(&clsid, "ThreadingModel", "Apartment");
     shimlog(if ok { "register ok" } else { "register FAILED" });
