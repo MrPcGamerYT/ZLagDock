@@ -457,10 +457,12 @@ try {
     }
 } catch { $stTail = 'threw' }
 $zw9 = 'none'
-try { $zw9 = (@(([ZT]::AllOf($dock.Id)) | Where-Object { $_ -match ' vis ' } | ForEach-Object { ($_ -split ' ')[0] + ':' + [ZT]::Exs([long](($_ -split ' ')[0])) }) -join ' ') } catch { $zw9 = 'threw' }
+try { $zw9 = (@(([ZT]::AllOf($dock.Id)) | Where-Object { $_ -match ' vis ' }) -join '; ') } catch { $zw9 = 'threw' }
+$mw9 = 'none'
+try { $mw9 = [ZT]::AnyWin($marker.Id) } catch { $mw9 = 'threw' }
 $hovC = @()
 try { [ZT]::Move(450, $bar.PillY); Start-Sleep -Seconds 2; foreach ($off3 in @(75, 85)) { $hovC += @(Get-Segments ($bar.T + $off3)).Count } } catch { $hovC = @('threw') }
-Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] hov2=[{5}] bw={6} plc={7} zw=[{8}] st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail, ($hovC -join ','), $bwRect, $plc9, $zw9))
+Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] hov2=[{5}] bw={6} plc={7} zw=[{8}] mw={9} st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail, ($hovC -join ','), $bwRect, $plc9, $zw9, $mw9))
 Save-Screen '04-hidden-panel-open'
 [ZT]::Move(60, 60); Start-Sleep -Milliseconds 1200
 $wFull = Row-W

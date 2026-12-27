@@ -1274,21 +1274,7 @@ impl Layered {
     fn push(&mut self, dirty: RECT) {
         self.stamp_solids();
         self.stamp_holes();
-        if !self.bits.is_null() {
-            static LASTP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let nowp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            if nowp >= LASTP.load(std::sync::atomic::Ordering::Relaxed) + 1 {
-                LASTP.store(nowp, std::sync::atomic::Ordering::Relaxed);
-                let mut m = 0u8;
-                let mut i = 0usize;
-                while i < (self.size.cx.max(0) * self.size.cy.max(0)) as usize {
-                    m = m.max(unsafe { (*self.bits.add(i)).a });
-                    i += 257;
-                }
-                let dst = self.shown_at();
-                crate::widgets::diaglog(&format!("push: hw={} {}x{} full={} dirty={}x{} dst={},{} maxalpha={m}", self.hwnd.0 as isize, self.size.cx, self.size.cy, self.full as u8, dirty.right - dirty.left, dirty.bottom - dirty.top, dst.x, dst.y));
-            }
-        }
+        let was_full = self.full;
         let (src, at) = (POINT::default(), self.shown_at());
         let blend = self.blend();
         let info = UPDATELAYEREDWINDOWINFO {
@@ -1302,10 +1288,28 @@ impl Layered {
             prcDirty: if self.full { std::ptr::null() } else { &dirty },
             ..Default::default()
         };
-        if !unsafe { UpdateLayeredWindowIndirect(self.hwnd, &info) }.as_bool() {
+        let ok = unsafe { UpdateLayeredWindowIndirect(self.hwnd, &info) }.as_bool();
+        if !ok {
             spite("push: UpdateLayeredWindowIndirect failed");
         }
         self.full = false;
+        if !self.bits.is_null() {
+            static LASTP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let nowp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            if nowp >= LASTP.load(std::sync::atomic::Ordering::Relaxed) + 1 {
+                LASTP.store(nowp, std::sync::atomic::Ordering::Relaxed);
+                let mut op = 0u32;
+                let mut i = 0usize;
+                while i < (self.size.cx.max(0) * self.size.cy.max(0)) as usize {
+                    if unsafe { (*self.bits.add(i)).a } >= 128 {
+                        op += 1;
+                    }
+                    i += 7;
+                }
+                let dst = self.shown_at();
+                crate::widgets::diaglog(&format!("push: hw={} {}x{} full={} dirty={}x{} dst={},{} ok={} err={} opaque={op}", self.hwnd.0 as isize, self.size.cx, self.size.cy, was_full as u8, dirty.right - dirty.left, dirty.bottom - dirty.top, dst.x, dst.y, ok as u8, if ok { 0 } else { std::io::Error::last_os_error().raw_os_error().unwrap_or(-1) }));
+            }
+        }
     }
 
     pub fn show(&self, on: bool) {
