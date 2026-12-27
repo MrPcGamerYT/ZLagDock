@@ -445,6 +445,8 @@ try {
         $rxl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) render:*" -or $_ -like "pid=$($dock.Id) shift:*" -or $_ -like "pid=$($dock.Id) rn:*" -or $_ -like "pid=$($dock.Id) push:*" -or $_ -like "pid=$($dock.Id) dockrender:*" -or $_ -like "pid=$($dock.Id) place:*" -or $_ -like "pid=$($dock.Id) draw:*" -or $_ -like "pid=$($dock.Id) nchittest:*" } | Select-Object -Last 4) -replace '^pid=\d+ ', '')
         if ($rxl.Count) { $stl += $rxl }
         $plc9 = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) place:*" })).Count
+        $pll = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) place:*" } | Select-Object -Last 2) -replace '^pid=\d+ ', '')
+        if ($pll.Count) { $stTail += ' | ' + ($pll -join ' | ') }
         $gtl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) gaps*" } | Select-Object -Last 2) -replace '^pid=\d+ ', '')
         $stTail = ($stl -join ' | ')
         if ($gtl.Count) { $stTail += ' | ' + ($gtl -join ' | ') }

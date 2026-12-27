@@ -1891,6 +1891,12 @@ impl Dock {
         self.waves();
         let (rate, now) = (self.rate(), std::time::Instant::now());
         self.owed = rate < self.mon.hz && self.layer.win.has_active_animations() && self.drawn.is_some_and(|t| (now - t).as_secs_f32() < 0.8 / rate as f32);
+        // Nothing has drawn for a while though the bar is up: the surface may be blank while
+        // Slint believes it current (a reallocated buffer it never repainted). Say so once
+        // with a full repaint instead of staying invisible until something damages it.
+        if self.drawn.is_none_or(|t| now.duration_since(t) > Duration::from_secs(2)) {
+            self.layer.invalidate();
+        }
         if !self.owed {
             if self.layer.render() {
                 self.drawn = Some(now);

@@ -1233,8 +1233,44 @@ impl Layered {
     }
 
     /// The buffer to the screen, changed inside `dirty` (all of it when it's new, or the window moved).
+    /// The mirror of `stamp_solids`: inside a hole the surface is fully transparent, so the
+    /// pointer (Windows hit-tests layered windows by alpha alone; WM_NCHITTEST is not sent)
+    /// passes to whatever is behind, shadow or not.
+    fn stamp_holes(&mut self) {
+        if self.bits.is_null() {
+            return;
+        }
+        let (h, at, w, ht) = (self.hwnd.0 as isize, self.pos, self.size.cx, self.size.cy);
+        let zero = |r: &RECT| {
+            for y in (r.top - at.y).max(0)..(r.bottom - at.y).min(ht) {
+                for x in (r.left - at.x).max(0)..(r.right - at.x).min(w) {
+                    let px = unsafe { &mut *self.bits.add((y * w + x) as usize) };
+                    px.a = 0;
+                }
+            }
+        };
+        HOLES.with_borrow(|v| {
+            for (_, r) in v.iter().filter(|x| x.0 == h) {
+                zero(r);
+            }
+        });
+        HOLE1.with_borrow(|v| {
+            for (_, r) in v.iter().filter(|x| x.0 == h) {
+                zero(r);
+            }
+        });
+    }
+
+    /// The next picture covers the whole window again (a watchdog's remedy for a surface
+    /// Slint believes is current but isn't).
+    pub fn invalidate(&mut self) {
+        self.full = true;
+        self.win.request_redraw();
+    }
+
     fn push(&mut self, dirty: RECT) {
         self.stamp_solids();
+        self.stamp_holes();
         let (src, at) = (POINT::default(), self.shown_at());
         let blend = self.blend();
         let info = UPDATELAYEREDWINDOWINFO {
