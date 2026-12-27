@@ -300,6 +300,8 @@ pub fn ring_px(icon: f32, line: bool) -> f32 {
 /// Temporary trace (removed once the taken-out glyph flow is proven in the visual test):
 /// appends one line to %TEMP%\zlagdock-diag.log.
 pub(crate) fn diaglog(msg: &str) {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::var_os("TEMP").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("."));
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("zlagdock-diag.log")) {
         use std::io::Write;

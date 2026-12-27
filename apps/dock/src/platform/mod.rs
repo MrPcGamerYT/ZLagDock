@@ -319,6 +319,9 @@ thread_local! {
     static HOVERED: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
     /// Where on screen a layered window leaves the pointer to Z LAG Dock's window behind it.
     static HOLES: RefCell<Vec<(isize, RECT)>> = const { RefCell::new(Vec::new()) };
+    /// The one hole per window `hole()` manages, apart from `HOLES`: the two callers (the bar's
+    /// bubble gaps, a widget panel over the bar) must not erase each other's.
+    static HOLE1: RefCell<Vec<(isize, RECT)>> = const { RefCell::new(Vec::new()) };
     /// Where a layered window keeps the pointer even where it draws (nearly) nothing: the
     /// dock's own pill, whose glass can fade past the hit test's alpha cut.
     static SOLIDS: RefCell<Vec<(isize, RECT)>> = const { RefCell::new(Vec::new()) };
@@ -465,7 +468,9 @@ unsafe extern "system" fn layered_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_NCHITTEST => {
             let (x, y) = ((lp.0 & 0xffff) as i16 as i32, ((lp.0 >> 16) & 0xffff) as i16 as i32);
-            if HOLES.with_borrow(|v| v.iter().any(|(w, r)| *w == h.0 as isize && x >= r.left && x < r.right && y >= r.top && y < r.bottom)) {
+            if HOLES.with_borrow(|v| v.iter().any(|(w, r)| *w == h.0 as isize && x >= r.left && x < r.right && y >= r.top && y < r.bottom))
+                || HOLE1.with_borrow(|v| v.iter().any(|(w, r)| *w == h.0 as isize && x >= r.left && x < r.right && y >= r.top && y < r.bottom))
+            {
                 return LRESULT(HTTRANSPARENT as isize);
             }
             // A marked solid (the dock's pill): the click is this window's even where its
@@ -1315,7 +1320,7 @@ impl Layered {
     /// Leave the pointer inside `r` (screen px) to Z LAG Dock's window behind this one; None: nowhere.
     pub fn hole(&self, r: Option<RECT>) {
         let h = self.hwnd.0 as isize;
-        HOLES.with_borrow_mut(|v| {
+        HOLE1.with_borrow_mut(|v| {
             v.retain(|x| x.0 != h);
             v.extend(r.map(|r| (h, r)));
         });

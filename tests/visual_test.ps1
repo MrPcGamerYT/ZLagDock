@@ -97,6 +97,7 @@ public static class ZT {
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibrary(string p);
     [DllImport("kernel32.dll", SetLastError = true)] public static extern IntPtr GetProcAddress(IntPtr h, string n);
     [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] static extern void mouse_event(int f, int x, int y, int d, int e);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int c);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
@@ -312,7 +313,7 @@ try {
     $sj = $sraw | ConvertFrom-Json
     $wl = '<no widgets>'
     if ($sj.widgets) { $wl = (@($sj.widgets) | ForEach-Object { "$($_.kind)/$($_.place)" }) -join ',' }
-    Inspect 'diag-settingsfile' ("widgets: {0}; expandWidgets={1} floating={2} fullWidth={3} schema={4}" -f $wl, $sj.expandWidgets, $sj.floating, $sj.fullWidth, $sj.schema)
+    Inspect 'diag-settingsfile' ("widgets: {0}; expandWidgets={1} floating={2} fullWidth={3} schema={4} hideMode={5}" -f $wl, $sj.expandWidgets, $sj.floating, $sj.fullWidth, $sj.schema, $sj.hideMode)
 } catch { Inspect 'diag-settingsfile' ("settings file read threw: " + $_.Exception.Message) }
 # The pill is drawn inside a taller window (magnification space above it): find the row that
 # actually crosses the pills (several segments) instead of trusting a height fraction.
@@ -408,20 +409,23 @@ if ($main -and $sound) {
 
 # --- 3: drag the tray app in, out, and back in ---
 $panel = Open-Panel
-$prof2 = @()
-foreach ($off2 in @(45, 65, 75, 85, 95)) { $prof2 += ("y{0}:" -f $off2) + ((@(Get-Segments ($bar.T + $off2)) | ForEach-Object { "$($_.L)-$($_.R)" }) -join ' ') }
+$prof2c = @()
+foreach ($off2 in @(45, 65, 75, 85, 95)) { $prof2c += @(Get-Segments ($bar.T + $off2)).Count }
 $bwVis = 'none'
 try { $bw2 = Get-Bar $dock.Id; if ($bw2) { $bwVis = [ZT]::IsWindowVisible($bw2.Hwnd) } } catch { $bwVis = 'threw' }
-$pxC = 'threw'
+$mz1 = 'threw'
+try { $mz1 = [ZT]::IsZoomed($marker.MainWindowHandle) } catch { $mz1 = 'threw' }
+$stTail = 'none'
 try {
-    $bb = New-Object System.Drawing.Bitmap 1024, ($bar.PillY + 1)
-    $gg = [System.Drawing.Graphics]::FromImage($bb)
-    $gg.CopyFromScreen(0, 0, 0, 0, $bb.Size)
-    $pc = $bb.GetPixel(450, $bar.PillY)
-    $pxC = "{0},{1},{2}" -f $pc.R, $pc.G, $pc.B
-    $gg.Dispose(); $bb.Dispose()
-} catch { $pxC = 'threw' }
-Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} px450={2} prof2[{3}]" -f (-not $dock.HasExited), $bwVis, $pxC, ($prof2 -join ' ; ')))
+    $dlp9 = Join-Path $env:TEMP 'zlagdock-diag.log'
+    if (Test-Path $dlp9) {
+        $stl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) st:*" } | Select-Object -Last 4) -replace '^pid=\d+ ', '')
+        $gtl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) gaps*" } | Select-Object -Last 1) -replace '^pid=\d+ ', '')
+        $stTail = ($stl -join ' | ')
+        if ($gtl.Count) { $stTail += ' | ' + $gtl[0] }
+    }
+} catch { $stTail = 'threw' }
+Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail))
 Save-Screen '04-hidden-panel-open'
 [ZT]::Move(60, 60); Start-Sleep -Milliseconds 1200
 $wFull = Row-W
@@ -493,7 +497,12 @@ if ($sound) {
 # The marker back to a normal window first (maximized and focused it would itself count as the
 # maximized app), and the hide mode to smart in the live settings file (the dock watches it):
 # from here only Notepad can tuck the bar.
-if ($marker.MainWindowHandle -ne 0) { [ZT]::ShowWindow($marker.MainWindowHandle, 9) | Out-Null }
+if ($marker.MainWindowHandle -ne 0) {
+    [ZT]::ShowWindow($marker.MainWindowHandle, 9) | Out-Null
+    Start-Sleep -Milliseconds 700
+    [ZT]::SetWindowPos($marker.MainWindowHandle, [IntPtr]::Zero, 80, 80, 340, 260, 0x44) | Out-Null
+    Start-Sleep -Milliseconds 500
+}
 $sf = Join-Path $settingsDir 'settings.json'
 $j = Get-Content $sf -Raw | ConvertFrom-Json
 $j | Add-Member -NotePropertyName hideMode -NotePropertyValue 'smart' -Force
@@ -502,7 +511,7 @@ Start-Sleep -Seconds 3
 $note = Start-Process notepad.exe -PassThru
 Start-Sleep -Seconds 3
 $np = Get-Process notepad -ErrorAction SilentlyContinue | Select-Object -First 1
-$smartHidden = $false; $smartBack = $false
+$smartHidden = $false; $smartBack = $false; $npZoom1 = 'na'
 if ($np -and $np.MainWindowHandle -ne 0) {
     [ZT]::ShowWindow($np.MainWindowHandle, 3) | Out-Null # SW_MAXIMIZE
     [ZT]::SetForegroundWindow($np.MainWindowHandle) | Out-Null
@@ -513,7 +522,8 @@ if ($np -and $np.MainWindowHandle -ne 0) {
     $smartHidden = -not (Get-Bar $dock.Id)
     [ZT]::ShowWindow($np.MainWindowHandle, 9) | Out-Null # SW_RESTORE
     Start-Sleep -Seconds 1
-    [ZT]::Click(60, 60)
+    try { $npr = ([ZT]::RectOf($np.MainWindowHandle) -split ' '); [ZT]::Click([int](([int]$npr[0] + [int]$npr[2]) / 2), [int](([int]$npr[1] + [int]$npr[3]) / 2)) } catch { }
+    try { $npZoom1 = [ZT]::IsZoomed($np.MainWindowHandle) } catch { }
     Start-Sleep -Seconds 2
     Save-Screen '09-restored-smart-back'
     $smartBack = $false
@@ -525,9 +535,9 @@ if ($np -and $np.MainWindowHandle -ne 0) {
 Record 'smart-hides-when-maximized' $smartHidden 'bar window gone while Notepad maximized+focused'
 $crashTail1 = 'none'
 try { $clp = Join-Path $env:APPDATA 'ZLagDock\crash.log'; if (Test-Path $clp) { $crashTail1 = ((Get-Content $clp -Tail 2) -join ' / ') } } catch { $crashTail1 = 'read threw' }
-$maWin = 'marker?'
-try { $maWin = [ZT]::AnyWin($marker.Id) } catch { $maWin = 'threw' }
-Record 'smart-returns-on-restore' $smartBack ("back={0}; anywin=[{1}]; barwin=[{2}]; alive={3}; crash=[{4}]; markerWin=[{5}]" -f $smartBack, [ZT]::AnyWin($dock.Id), [ZT]::BarWin($dock.Id), (-not $dock.HasExited), $crashTail1, $maWin)
+$maWin = 'marker?'; $maZoom = 'threw'
+try { $maWin = [ZT]::AnyWin($marker.Id); $maZoom = [ZT]::IsZoomed($marker.MainWindowHandle) } catch { }
+Record 'smart-returns-on-restore' $smartBack ("back={0}; anywin=[{1}]; barwin=[{2}]; alive={3}; crash=[{4}]; markerWin=[{5}]; npz={6}; mz={7}" -f $smartBack, [ZT]::AnyWin($dock.Id), [ZT]::BarWin($dock.Id), (-not $dock.HasExited), $crashTail1, $maWin, $npZoom1, $maZoom)
 Inspect 'crash-resilience' '205 lock sites poison-tolerant; tray drag cannot panic on stale slots; hosted dock auto-restarts 2s after a panic (code-inspected; no live panic trigger exists to screenshot)'
 
 # --- 6: hosted proxy DLL in explorer.exe, no exe process ---
@@ -595,11 +605,19 @@ Start-Sleep -Seconds 2
 for ($i = 0; $i -lt 8 -and -not (Get-Process explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 3 }
 $restartPath = if (Get-Process explorer -ErrorAction SilentlyContinue) { 'winlogon' } else { 'manual' }
 if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
-for ($i = 0; $i -lt 12; $i++) {
+$expTl = @(); $tlLast = 0; $tlT0 = Get-Date
+for ($i = 0; $i -lt 24; $i++) {
     Start-Sleep -Seconds 5
     $expNow = @(Get-Process explorer -ErrorAction SilentlyContinue)
-    $slNow = Join-Path $env:TEMP 'zlagdock-shim.log'
-    if ($expNow.Count -eq 1 -and (Test-Path $slNow) -and ((Get-Content $slNow -Raw) -match ("pid=" + $expNow[0].Id + " "))) { break }
+    if ($expNow.Count -eq 1) {
+        if ($expNow[0].Id -ne $tlLast) { $expTl += ("{0}s:p{1}" -f [int]((Get-Date) - $tlT0).TotalSeconds, $expNow[0].Id); $tlLast = $expNow[0].Id }
+        $slNow = Join-Path $env:TEMP 'zlagdock-shim.log'
+        $raw9 = ''
+        try { if (Test-Path $slNow) { $raw9 = Get-Content $slNow -Raw } } catch { }
+        $aw9 = ''
+        try { $aw9 = [ZT]::AnyWin($expNow[0].Id) } catch { }
+        if (($raw9 -match ("pid=" + $expNow[0].Id + '(\s|$)')) -or $aw9) { break }
+    }
 }
 $exps = @(Get-Process explorer -ErrorAction SilentlyContinue)
 $noExe = @(Get-Process ZLagDock -ErrorAction SilentlyContinue).Count -eq 0
@@ -665,10 +683,18 @@ $stockMods = ''
 try { foreach ($e in $exps) { $mm2 = @(($e.Modules | Where-Object { $_.ModuleName -match 'WPDSh|stobject' } | ForEach-Object { $_.ModuleName }) -join ';'); if ($mm2) { $stockMods += "pid $($e.Id): $mm2 " } } } catch { $stockMods = 'enum threw' }
 $crashTail2 = 'none'
 try { $clp2 = Join-Path $env:APPDATA 'ZLagDock\crash.log'; if (Test-Path $clp2) { $crashTail2 = ((Get-Content $clp2 -Tail 3) -join ' / ') } } catch { $crashTail2 = 'read threw' }
-$evLine = 'no event'
-try { $evLine = [string]((Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000 } -MaxEvents 20 -ErrorAction Stop | Where-Object { $_.Message -match 'explorer\.exe' } | Select-Object -First 1 | ForEach-Object { ($_.Message -split "`n" | Select-Object -First 3) -join ' ' })); $evLine = $evLine.Trim() } catch { $evLine = 'no eventlog entry' }
+$evLine = 'no wer folders'
+try { $wf9 = @((Get-ChildItem 'C:\ProgramData\Microsoft\Windows\WER\ReportArchive' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'explorer' } | Select-Object -First 2 -ExpandProperty Name)) + @((Get-ChildItem 'C:\ProgramData\Microsoft\Windows\WER\ReportQueue' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'explorer' } | Select-Object -First 2 -ExpandProperty Name)); if ($wf9.Count) { $evLine = ($wf9 -join ',') } } catch { $evLine = 'wer threw' }
+$hostDiag = 'none'
+try {
+    $dlp7 = Join-Path $env:TEMP 'zlagdock-diag.log'
+    if (Test-Path $dlp7) {
+        $hd7 = @((Get-Content $dlp7 | Where-Object { $_ -like '*hosted:*' } | Select-Object -Last 3) -replace '^pid=\d+ ', '')
+        if ($hd7.Count) { $hostDiag = ($hd7 -join ' | ') }
+    }
+} catch { $hostDiag = 'threw' }
 $expNow = ((@(Get-Process explorer -ErrorAction SilentlyContinue) | ForEach-Object { $_.Id }) -join ',')
-Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; restart: {4}; crashNow: [{11}]; ev: [{12}]; expNow: [{13}]; stockSSODL: [{10}]; widgets: {5}; {6}; hklm: {7}; mods tl[{8}] en[{9}]" -f $loadProbe, $shimExp, $diagMain, $ccRes, $restartPath, $wl2, $regShort, $hklmRes, $expMods, $enumMods, $stockMods, $crashTail2, $evLine, $expNow)
+Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; restart: {4}; crashNow: [{11}]; wer: [{12}]; expNow: [{13}]; stockSSODL: [{10}]; tl: [{14}]; diagg: [{15}]; widgets: {5}; {6}; hklm: {7}" -f $loadProbe, $shimExp, $diagMain, $ccRes, $restartPath, $wl2, $regShort, $hklmRes, $expMods, $enumMods, $stockMods, $crashTail2, $evLine, $expNow, ($expTl -join ' '), $hostDiag)
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null

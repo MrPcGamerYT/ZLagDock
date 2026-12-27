@@ -94,8 +94,10 @@ pub fn hosted_entry(module: usize) -> i32 {
     set_exe_path(exe_beside());
     let ev = restart_event();
     loop {
+        crate::widgets::diaglog("hosted: entry start");
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| entry(vec!["ZLagDock".into(), "--autostart".into()], true)));
         let crashed = run.is_err();
+        crate::widgets::diaglog(if crashed { "hosted: entry crashed" } else { "hosted: entry returned" });
         if crashed {
             // The panic hook restores the shell as it unwinds; belt and braces if it died doing so.
             zlagdock_core::shell::tray::stop();

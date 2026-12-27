@@ -296,6 +296,10 @@ pub struct Dock {
     /// That maximized app, last polled; `maxcov_at` when to poll again.
     maxcov: bool,
     maxcov_at: Instant,
+    /// The last state line written to the temporary diag log (see `stlog`).
+    last_st: String,
+    /// The bubble gaps last registered as holes (for the diag log).
+    gaps_shown: Vec<RECT>,
     tuck: Tuck,
     /// Where the pointer calls it back, while it's away.
     line: Option<EdgeLine>,
@@ -555,6 +559,8 @@ impl Dock {
             smart: false,
             maxcov: false,
             maxcov_at: Instant::now(),
+            last_st: String::new(),
+            gaps_shown: Vec::new(),
             tuck: Tuck::default(),
             line: None,
             moving: true,
@@ -1429,14 +1435,21 @@ impl Dock {
         let vert = matches!(self.pos, Position::Left | Position::Right);
         let mut by = solids.clone();
         if vert { by.sort_by_key(|r| r.top); } else { by.sort_by_key(|r| r.left); }
+        // The drawn pill sits inside its placed rect, so the hole reaches that far into each
+        // side: placed rects that touch still leave a hole over the drawn gap between pills.
+        let m = (6.0 * self.mon.scale).round() as i32;
         let gaps: Vec<RECT> = by.windows(2).filter_map(|w| {
             if vert {
-                (w[1].top > w[0].bottom).then_some(RECT { left: w[0].left.min(w[1].left), top: w[0].bottom, right: w[0].right.max(w[1].right), bottom: w[1].top })
+                (w[1].top + m > w[0].bottom - m).then_some(RECT { left: w[0].left.min(w[1].left), top: w[0].bottom - m, right: w[0].right.max(w[1].right), bottom: w[1].top + m })
             } else {
-                (w[1].left > w[0].right).then_some(RECT { left: w[0].right, top: w[0].top.min(w[1].top), right: w[1].left, bottom: w[0].bottom.max(w[1].bottom) })
+                (w[1].left + m > w[0].right - m).then_some(RECT { left: w[0].right - m, top: w[0].top.min(w[1].top), right: w[1].left + m, bottom: w[0].bottom.max(w[1].bottom) })
             }
         }).collect();
         self.layer.holes(&gaps);
+        if gaps != self.gaps_shown {
+            self.gaps_shown = gaps.clone();
+            crate::widgets::diaglog(&format!("gaps x{}: [{}]", gaps.len(), gaps.iter().take(3).map(|r| format!("{}-{},{}-{} ", r.left, r.right, r.top, r.bottom)).collect::<String>()));
+        }
         // Rest centres relative to the row centre (what the magnifier works in); a split Start sits in its bubble.
         let start_cx = start_x + self.tile / 2.0;
         // Scrolled apps move by the scroll; Start (row 0) stays.
@@ -1996,6 +2009,7 @@ impl Dock {
             self.line = None;
             self.layer.shift(POINT::default(), 255);
             self.set_hidden((self.maxcov || self.covered()) && !on_bar);
+            self.stlog();
             return Some(Duration::from_millis(200));
         }
         if self.covered() || !self.auto.0 {
@@ -2003,6 +2017,7 @@ impl Dock {
             self.line = None;
             self.layer.shift(POINT::default(), 255);
             self.set_hidden(self.covered());
+            self.stlog();
             return None;
         }
         let (m, at) = (self.mon.rect, self.pos);
@@ -2040,6 +2055,7 @@ impl Dock {
         } else if self.line.is_none() && !self.layer.hwnd.is_invalid() {
             self.line = Some(EdgeLine::new(line));
         }
+        self.stlog();
         wait
     }
 
@@ -2067,6 +2083,20 @@ impl Dock {
                 b.show(!hidden);
             }
             self.layer.show(!hidden);
+        }
+        self.stlog();
+    }
+
+    /// Temporary: the tuck/visibility state, when anything in it changed (the visual test reads
+    /// the tail; remove with the other diag logging once the vanish it hunts is explained).
+    fn stlog(&mut self) {
+        let s = format!("st: sm={} au={}{} hid={} cov={} ful={} mx={} ptr={} arr={} pan={:.0} a={} melt={} gone={} t={:.2}",
+            self.smart as u8, self.auto.0 as u8, self.auto.1 as u8, self.hidden as u8, self.covered() as u8, self.full as u8,
+            self.maxcov as u8, self.pointer.is_some() as u8, self.arr.is_some() as u8, self.pan, self.layer.alpha,
+            self.layer.melt.len(), self.tuck.gone as u8, self.tuck.at());
+        if s != self.last_st {
+            self.last_st = s.clone();
+            crate::widgets::diaglog(&s);
         }
     }
 

@@ -81,6 +81,8 @@ pub unsafe extern "system" fn DllMain(hinst: HINSTANCE, reason: u32, _reserved: 
 /// Best-effort trace to %TEMP%\zlagdock-shim.log: Explorer swallows activation failures
 /// silently, so the visual test reads this to see how far loading got.
 fn shimlog(msg: &str) {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::var_os("TEMP").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("."));
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("zlagdock-shim.log")) {
         use std::io::Write;
