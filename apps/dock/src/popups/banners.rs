@@ -333,7 +333,7 @@ impl Banners {
         // anyway every few minutes. Banners would otherwise never come up. Cheap: it is a flag.
         if self.on && self.last_poll.is_none() {
             self.last_poll = Some(now);
-        } else if self.on && now.duration_since(self.last_poll.unwrap_or(now)) >= POLL {
+        } else if self.on && now.duration_since(self.last_poll.unwrap_or(now)) >= Self::POLL {
             self.last_poll = Some(now);
             if n == self.seen {
                 (self.seen, self.retry) = (n, None);
