@@ -187,24 +187,30 @@ fn save_original() {
 /// taskbar stayed on screen meanwhile. Installed before anything is hidden and waited for, so a
 /// taskbar Explorer shows right after hide() (still starting at logon) cannot slip past it.
 fn install_show_hook() {
-    static HOOK: std::sync::Once = std::sync::Once::new();
-    static mut READY: Option<std::sync::mpsc::Receiver<()>> = None;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Once;
+    
+    static HOOK: Once = Once::new();
+    static mut HOOK_READY: AtomicBool = AtomicBool::new(false);
+    
     HOOK.call_once(|| {
-        let (tx, rx) = std::sync::mpsc::channel();
-        unsafe { READY = Some(rx); }
         _ = std::thread::Builder::new().name("taskbar".into()).spawn(move || unsafe {
             SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_show), 0, 0, WINEVENT_OUTOFCONTEXT);
-            if let Some(tx) = unsafe { READY.take() } {
-                _ = tx.send(());
-            }
+            HOOK_READY.store(true, Ordering::Release);
             let mut m = MSG::default();
             while GetMessageW(&mut m, None, 0, 0).as_bool() {
                 DispatchMessageW(&m);
             }
         });
     });
-    if let Some(rx) = unsafe { READY.take() } {
-        let _ = rx.recv_timeout(Duration::from_millis(500));
+    
+    // Wait up to 500ms for the hook to be ready
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_millis(500) {
+        if unsafe { HOOK_READY.load(Ordering::Acquire) } {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
