@@ -383,11 +383,11 @@ pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
         // Let Explorer come up and load its shell service object (the proxy DLL) first: at logon
         // the task starts before the shim, and taking the mutex first is what left the exe as
         // the dock while the hosted instance gave up on the mutex.
-        autostart::wait_for_shell();
-        // Explorer's taskbar is up now: hide it at once, before the wait for the hosted dock. The
-        // hosted dock (when it answers) keeps it hidden; without this the stock taskbar sat on
-        // screen for the whole probe timeout at sign-in whenever the shim was slow or missing.
+        // Arm the taskbar hook before Explorer is up: the logon task can run before Explorer
+        // draws its taskbar, and hide() then catches it the moment it shows. The hosted dock (or
+        // this exe as the dock) keeps it hidden after.
         taskbar::hide();
+        autostart::wait_for_shell();
         let tries = if autostart::shim_registered(&exe) { 150 } else { 30 };
         if signal_host_wait(tries) {
             return 0; // a hosted dock is the instance (it ignores the signal while running)
