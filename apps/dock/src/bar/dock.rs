@@ -300,6 +300,8 @@ pub struct Dock {
     last_st: String,
     /// The bubble gaps last registered as holes (for the diag log).
     gaps_shown: Vec<RECT>,
+    /// Row count at the last render diaglog.
+    last_rows: usize,
     tuck: Tuck,
     /// Where the pointer calls it back, while it's away.
     line: Option<EdgeLine>,
@@ -561,6 +563,7 @@ impl Dock {
             maxcov_at: Instant::now(),
             last_st: String::new(),
             gaps_shown: Vec::new(),
+            last_rows: usize::MAX,
             tuck: Tuck::default(),
             line: None,
             moving: true,
@@ -1881,12 +1884,18 @@ impl Dock {
         if self.hidden {
             return;
         }
+        if self.wpos.row_count() != self.last_rows {
+            self.last_rows = self.wpos.row_count();
+            crate::widgets::diaglog(&format!("rn: rows={}", self.last_rows));
+        }
         self.waves();
         let (rate, now) = (self.rate(), std::time::Instant::now());
         self.owed = rate < self.mon.hz && self.layer.win.has_active_animations() && self.drawn.is_some_and(|t| (now - t).as_secs_f32() < 0.8 / rate as f32);
         if !self.owed {
             if self.layer.render() {
                 self.drawn = Some(now);
+            } else {
+                crate::platform::spite("dockrender: nothing drawn");
             }
             self.follow_glass();
         } else {

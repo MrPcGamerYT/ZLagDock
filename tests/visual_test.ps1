@@ -409,7 +409,15 @@ if ($main -and $sound) {
     try { $aj9 = ([ZT]::AllOf($dock.Id) -join '; '); $all9 = $aj9.Substring(0, [Math]::Min(320, $aj9.Length)) } catch { }
     try { $wfp9 = [ZT]::Wfp($main.R + 12, $bar.PillY) } catch { }
     try { $vis9 = @(([ZT]::AllOf($dock.Id)) | Where-Object { $_ -match ' vis ' } | ForEach-Object { ($_ -split ' ')[0] }); foreach ($h9 in $vis9) { $ex9 += $h9 + ':' + [ZT]::Exs([long]$h9) + ' ' } } catch { $ex9 = 'threw' }
-    Record 'gap-click-through' $anyThrough ("gap sweep (x:T=marker got it) [{0}]; mainR={1} soundL={2}; wfp=[{4}] exs=[{5}]; wins=[{3}]" -f ($sweep -join ' '), $main.R, $sound.L, $all9, $wfp9, $ex9)
+    $nh9 = 'none'
+    try {
+        $dlp8 = Join-Path $env:TEMP 'zlagdock-diag.log'
+        if (Test-Path $dlp8) {
+            $nhl = @((Get-Content $dlp8 | Where-Object { $_ -like "pid=$($dock.Id) nchittest:*" -or $_ -like "pid=$($dock.Id) gaps*" } | Select-Object -Last 3) -replace '^pid=\d+ ', '')
+            if ($nhl.Count) { $nh9 = ($nhl -join ' | ') }
+        }
+    } catch { $nh9 = 'threw' }
+    Record 'gap-click-through' $anyThrough ("gap sweep (x:T=marker got it) [{0}]; mainR={1} soundL={2}; wfp=[{4}] exs=[{5}]; nh:[{6}]; wins=[{3}]" -f ($sweep -join ' '), $main.R, $sound.L, $all9, $wfp9, $ex9, $nh9)
     $pillX = [int]($main.L + $main.W * 0.4)
     [ZT]::Click($pillX, $gapY); Start-Sleep -Seconds 1
     Save-Screen '03-pill-click-held'
@@ -432,10 +440,12 @@ $stTail = 'none'
 try {
     $dlp9 = Join-Path $env:TEMP 'zlagdock-diag.log'
     if (Test-Path $dlp9) {
-        $stl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) st:*" -or $_ -like "pid=$($dock.Id) render:*" -or $_ -like "pid=$($dock.Id) shift:*" } | Select-Object -Last 8) -replace '^pid=\d+ ', '')
-        $gtl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) gaps*" } | Select-Object -Last 1) -replace '^pid=\d+ ', '')
+        $stl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) st:*" } | Select-Object -Last 5) -replace '^pid=\d+ ', '')
+        $rxl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) render:*" -or $_ -like "pid=$($dock.Id) shift:*" -or $_ -like "pid=$($dock.Id) rn:*" -or $_ -like "pid=$($dock.Id) push:*" -or $_ -like "pid=$($dock.Id) dockrender:*" } | Select-Object -Last 3) -replace '^pid=\d+ ', '')
+        if ($rxl.Count) { $stl += $rxl }
+        $gtl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) gaps*" } | Select-Object -Last 2) -replace '^pid=\d+ ', '')
         $stTail = ($stl -join ' | ')
-        if ($gtl.Count) { $stTail += ' | ' + $gtl[0] }
+        if ($gtl.Count) { $stTail += ' | ' + ($gtl -join ' | ') }
     }
 } catch { $stTail = 'threw' }
 $hovC = @()
@@ -715,6 +725,8 @@ try {
     }
     $regBack = "adm=$adm9 " + ($q9 -join ' ')
 } catch { $regBack = 'threw' }
+$delayAll = 'na'
+try { $da9 = ((& reg query 'HKLM\Software\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad' 2>&1) -join '; '); $delayAll = $da9.Substring(0, [Math]::Min(240, $da9.Length)) } catch { $delayAll = 'threw' }
 $crashTail2 = 'none'
 try { $clp2 = Join-Path $env:APPDATA 'ZLagDock\crash.log'; if (Test-Path $clp2) { $crashTail2 = ((Get-Content $clp2 -Tail 3) -join ' / ') } } catch { $crashTail2 = 'read threw' }
 $evLine = 'no wer folders'
@@ -728,7 +740,7 @@ try {
     }
 } catch { $hostDiag = 'threw' }
 $expNow = ((@(Get-Process explorer -ErrorAction SilentlyContinue) | ForEach-Object { $_.Id }) -join ',')
-Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; restart: {4}; crashNow: [{11}]; wer: [{12}]; expNow: [{13}]; stockSSODL: [{10}]; tl: [{14}]; diagg: [{15}]; widgets: {5}; {6}; hklm: {7}; reg: [{16}]" -f $loadProbe, $shimExp, $diagMain, $ccRes, $restartPath, $wl2, $regShort, $hklmRes, $expMods, $enumMods, $stockMods, $crashTail2, $evLine, $expNow, ($expTl -join ' '), $hostDiag, $regBack)
+Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; restart: {4}; crashNow: [{11}]; wer: [{12}]; expNow: [{13}]; stockSSODL: [{10}]; tl: [{14}]; diagg: [{15}]; widgets: {5}; {6}; hklm: {7}; reg: [{16}]; delayAll: [{17}]" -f $loadProbe, $shimExp, $diagMain, $ccRes, $restartPath, $wl2, $regShort, $hklmRes, $expMods, $enumMods, $stockMods, $crashTail2, $evLine, $expNow, ($expTl -join ' '), $hostDiag, $regBack, $delayAll)
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null

@@ -1232,7 +1232,9 @@ impl Layered {
             prcDirty: if self.full { std::ptr::null() } else { &dirty },
             ..Default::default()
         };
-        unsafe { _ = UpdateLayeredWindowIndirect(self.hwnd, &info) };
+        if !unsafe { UpdateLayeredWindowIndirect(self.hwnd, &info) }.as_bool() {
+            spite("push: UpdateLayeredWindowIndirect failed");
+        }
         self.full = false;
     }
 
@@ -1438,7 +1440,7 @@ impl Drop for EdgeLine {
 
 /// `Layered::fade` on box `(x, y, w, h)` of `buf`, just drawn, `width` px a row.
 /// Temporary: throttled diag (the visual test reads the tail; remove with the other diag logging).
-fn spite(tag: &str) {
+pub(crate) fn spite(tag: &str) {
     static LAST_R: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static LAST_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let last = if tag.starts_with("nchittest") { &LAST_N } else { &LAST_R };
