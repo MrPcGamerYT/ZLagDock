@@ -32,6 +32,9 @@ SetCompressor /SOLID lzma
   !define SHIM "..\target\release\zlagdock_shim.dll"
 !endif
 !define SHIMCLSID "{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}"
+; Installed under its version: Explorer keeps the loaded DLL mapped and it can't be overwritten, so
+; an update writes a new file and a restarted Explorer loads it (autostart.rs finds the newest).
+!define SHIMFILE "ZLagDockShim-${VERSION}.dll"
 
 !define PRODUCTNAME "Z LAG Dock"
 !define MANUFACTURER "Z LAG Dock"
@@ -84,6 +87,9 @@ Var ZLagDockRunSaved
 Var ZLagDockAutostart
 Var DeleteAppDataCheckbox
 Var DeleteAppDataCheckboxState
+; Start with Windows / the proxy shim are written, and Explorer was restarted to load the shim.
+Var ShimOn
+Var ShimRestarted
 
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
@@ -136,8 +142,30 @@ LangString deleteAppData ${LANG_SPANISHINTERNATIONAL} "Eliminar también los aju
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}" "AutoStart" ""
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" "ZLagDock" "${SHIMCLSID}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" "${SHIMCLSID}" ""
-  WriteRegStr HKCU "Software\Classes\CLSID\${SHIMCLSID}\InprocServer32" "" "$INSTDIR\ZLagDockShim.dll"
+  WriteRegStr HKCU "Software\Classes\CLSID\${SHIMCLSID}\InprocServer32" "" "$INSTDIR\${SHIMFILE}"
   WriteRegStr HKCU "Software\Classes\CLSID\${SHIMCLSID}\InprocServer32" "ThreadingModel" "Apartment"
+!macroend
+
+; Restart Explorer so it loads the (new) proxy shim and the dock runs inside it: no ZLagDock.exe
+; process is left running. Windows usually restarts Explorer by itself; wait for its taskbar a few
+; seconds and start it when it doesn't come back on its own.
+!macro RestartExplorer
+  nsExec::Exec 'taskkill /F /IM explorer.exe'
+  Pop $0
+  StrCpy $1 0
+  ${Do}
+    Sleep 300
+    FindWindow $0 "Shell_TrayWnd" ""
+    ${If} $0 <> 0
+      ${Break}
+    ${EndIf}
+    IntOp $1 $1 + 1
+    ${If} $1 >= 10
+      Exec 'explorer.exe'
+      ${Break}
+    ${EndIf}
+  ${Loop}
+  Sleep 500
 !macroend
 
 ; Gives shortcut `lnk` Z LAG Dock's AppUserModelId: Windows shows Z LAG Dock's notifications under it.
@@ -208,12 +236,32 @@ LangString deleteAppData ${LANG_SPANISHINTERNATIONAL} "Eliminar también los aju
   ${Loop}
   nsExec::Exec 'taskkill /F /IM ZLagDock-settings.exe'
   Pop $0
+  ; The dock hosted inside Explorer has no ZLagDock.exe of its own: close it through its notify
+  ; window so it gives the shell back before the files are replaced.
+  FindWindow $0 "Z LAG Dock-notify" ""
+  ${If} $0 <> 0
+    SendMessage $0 16 0 0
+    StrCpy $1 0
+    ${Do}
+      Sleep 100
+      FindWindow $0 "Z LAG Dock-notify" ""
+      ${If} $0 = 0
+        ${Break}
+      ${EndIf}
+      IntOp $1 $1 + 1
+      ${If} $1 >= 20
+        ${Break}
+      ${EndIf}
+    ${Loop}
+  ${EndIf}
   ${If} ${FileExists} "$INSTDIR\ZLagDock.exe"
     ExecWait '"$INSTDIR\ZLagDock.exe" --restore-taskbar'
   ${EndIf}
 !macroend
 
 Function .onInit
+  StrCpy $ShimOn 0
+  StrCpy $ShimRestarted 0
   ReadRegStr $ZLagDockRunSaved HKCU "${RUNKEY}" "${PRODUCTNAME}"
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
@@ -238,7 +286,7 @@ Section Install
   !insertmacro ZLAGDOCK_CLOSE
 
   File "/oname=${MAINBINARYNAME}.exe" "${DOCK}"
-  File "/oname=ZLagDockShim.dll" "${SHIM}"
+  File "/oname=${SHIMFILE}" "${SHIM}"
 
   ; What the Tauri-built Z LAG Dock left: its Settings exe and that exe's WebView2 data (settings.json
   ; and the rest live in %APPDATA%\Z LAG Dock and stay).
@@ -290,6 +338,7 @@ Section Install
   ${If} $ZLagDockRunSaved != ""
     WriteRegStr HKCU "${RUNKEY}" "${PRODUCTNAME}" '"$INSTDIR\ZLagDock.exe" --autostart'
     !insertmacro ShimRegister
+    StrCpy $ShimOn 1
   ${ElseIf} $UpdateMode <> 1
     ; A fresh silent or passive install has no finish page: start with Windows (the finish page's
     ; default) and the proxy shim are written here. An interactive install's finish page decides.
@@ -297,6 +346,19 @@ Section Install
     ${OrIf} ${Silent}
       WriteRegStr HKCU "${RUNKEY}" "${PRODUCTNAME}" '"$INSTDIR\ZLagDock.exe" --autostart'
       !insertmacro ShimRegister
+      StrCpy $ShimOn 1
+    ${EndIf}
+  ${EndIf}
+
+  ; Silent, passive and update installs have no finish page to do it: restart Explorer now so it
+  ; loads the new proxy shim (the dock then runs inside Explorer, with no process of its own).
+  ${If} $ShimOn = 1
+  ${AndIf} $ShimRestarted <> 1
+    ${If} $UpdateMode = 1
+    ${OrIf} $PassiveMode = 1
+    ${OrIf} ${Silent}
+      !insertmacro RestartExplorer
+      StrCpy $ShimRestarted 1
     ${EndIf}
   ${EndIf}
 
@@ -318,7 +380,13 @@ Function .onInstSuccess
 FunctionEnd
 
 Function RunZLagDock
-  Exec '"$INSTDIR\${MAINBINARYNAME}.exe"'
+  ; With the proxy shim: --autostart wakes the dock hosted in Explorer (or gives its shim time to
+  ; start it) and never opens Settings or becomes a second dock when it is already running.
+  ${If} $ShimOn = 1
+    Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --autostart'
+  ${Else}
+    Exec '"$INSTDIR\${MAINBINARYNAME}.exe"'
+  ${EndIf}
 FunctionEnd
 
 Function CreateStartShortcut
@@ -344,7 +412,14 @@ Function ZLagDockFinishLeave
   ${If} $0 = ${BST_CHECKED}
     WriteRegStr HKCU "${RUNKEY}" "${PRODUCTNAME}" '"$INSTDIR\ZLagDock.exe" --autostart'
     !insertmacro ShimRegister
+    StrCpy $ShimOn 1
+    ; Explorer has to (re)load the shim once: the dock then runs inside Explorer itself.
+    ${If} $ShimRestarted <> 1
+      !insertmacro RestartExplorer
+      StrCpy $ShimRestarted 1
+    ${EndIf}
   ${Else}
+    StrCpy $ShimOn 0
     DeleteRegValue HKCU "${RUNKEY}" "${PRODUCTNAME}"
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" "ZLagDock"
@@ -406,7 +481,7 @@ Section Uninstall
   ExecWait '"$INSTDIR\ZLagDock.exe" --restore-taskband'
 
   Delete "$INSTDIR\ZLagDock.exe"
-  Delete "$INSTDIR\ZLagDockShim.dll"
+  Delete "$INSTDIR\ZLagDockShim*.dll"
   Delete "$INSTDIR\ZLagDock-settings.exe"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
@@ -430,6 +505,14 @@ Section Uninstall
   ${EndIf}
 
   DeleteRegKey HKCU "${UNINSTKEY}"
+
+  ; A shim DLL still there is mapped into Explorer: restart it so it lets go, then delete.
+  ${If} ${FileExists} "$INSTDIR\ZLagDockShim*.dll"
+    !insertmacro RestartExplorer
+    Sleep 500
+    Delete "$INSTDIR\ZLagDockShim*.dll"
+  ${EndIf}
+  RMDir "$INSTDIR"
 
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1

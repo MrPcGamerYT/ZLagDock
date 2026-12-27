@@ -36,6 +36,9 @@ use zlagdock_core::shell::{autostart, debloat, taskbar};
 /// ZLagDock.exe beside the proxy DLL (set by [`hosted_entry`]).
 static EXE_PATH: OnceLock<PathBuf> = OnceLock::new();
 
+/// Set when the dock is on its way out for good: the UI watchdog stops.
+static EXITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Hosted: the exe beside the DLL that hosts us.
 pub fn set_exe_path(p: PathBuf) {
     _ = EXE_PATH.set(p);
@@ -123,11 +126,9 @@ pub fn hosted_entry(module: usize) -> i32 {
             }
         }
         if crashed {
-            // The panic hook restores the shell as it unwinds; belt and braces if it died doing so.
+            // Keep Windows' taskbar and notifications hidden while the dock comes back: only its
+            // tray is stopped (the panic hook does that too; belt and braces if it died doing so).
             zlagdock_core::shell::tray::stop();
-            taskbar::restore();
-            debloat::restore();
-            popups::banners::give_back();
         }
         unsafe {
             _ = ResetEvent(ev);
@@ -183,6 +184,7 @@ fn exe_beside() -> PathBuf {
 ///   --quit-after <s>     exit by itself
 ///   --config-dir <path>  read and write settings.json / state.json there instead of
 ///                        %APPDATA%\ZLagDock (dev/widgets: one of every widget)
+///   --respawn            internal: the watchdog started this after the old dock hung
 ///   --settings [page [item]]   Settings instead of the bar (settings_app): a process of its own
 ///
 /// One shell-mode dock per session (named mutex): a second start opens Settings and exits (with
@@ -217,9 +219,74 @@ fn mutex_taken(hosted: bool) -> bool {
     true
 }
 
+/// `ZLagDock.exe`'s main: run the dock, and after a panic bring it back by itself instead of
+/// exiting. That keeps the stock taskbar and notifications hidden and the single-instance mutex
+/// owned. A clean quit (WM_QUIT) returns its code. One-shot modes (`--settings`, restore) run once.
+pub fn exe_main(args: Vec<String>) -> i32 {
+    let once = args.iter().any(|a| matches!(a.as_str(), "--settings" | "--restore-taskbar" | "--restore-taskband"));
+    let mut backoff = 1000u64;
+    loop {
+        let started = std::time::Instant::now();
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| entry(args.clone(), false))) {
+            Ok(code) => return code,
+            Err(_) => {
+                if once {
+                    return 1;
+                }
+                // The panic hook wrote crash.log and stopped the tray; Windows' taskbar and
+                // notifications stay hidden. Back off so a dock that dies at once doesn't spin.
+                backoff = if started.elapsed() < std::time::Duration::from_secs(5) { (backoff * 2).min(30_000) } else { 1000 };
+                std::thread::sleep(std::time::Duration::from_millis(backoff));
+            }
+        }
+    }
+}
+
+/// Watch the UI thread of a standalone dock: a deadlock is not a panic, so nothing unwinds and
+/// the process stays with no bar and the single-instance mutex held (then a new start opens
+/// Settings or exits, and only Task Manager gets the dock back). After the thread misses two
+/// probes, log it, start a fresh dock process to take over, and exit this one.
+fn watch_ui() {
+    // Once per process: a restart after a panic runs `entry` again and must not add a second one.
+    static WATCH: std::sync::Once = std::sync::Once::new();
+    WATCH.call_once(|| {
+    _ = std::thread::Builder::new().name("watchdog".into()).spawn(|| {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, WM_NULL};
+        let mut misses = 0u32;
+        while !EXITING.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            if EXITING.load(Ordering::Relaxed) {
+                return;
+            }
+            let Ok(h) = (unsafe { FindWindowW(zlagdock_core::shell::dock::CLASS, None) }) else { continue };
+            let mut out = 0usize;
+            let ok = unsafe { SendMessageTimeoutW(h, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 4000, Some(&mut out)) }.0 != 0;
+            if ok {
+                misses = 0;
+                continue;
+            }
+            misses += 1;
+            if misses < 2 {
+                continue;
+            }
+            crate::crash::note("dock stopped answering (hung); restarting it");
+            let exe = exe_path();
+            if !exe.as_os_str().is_empty() {
+                _ = std::process::Command::new(&exe).arg("--respawn").spawn();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            std::process::exit(1);
+        }
+    });
+    });
+}
+
 pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
     let has = |f: &str| args.iter().any(|a| a == f);
     let num = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)?.parse::<f32>().ok());
+    let respawn = has("--respawn");
+    EXITING.store(false, Ordering::Relaxed);
     // Before anything reads or watches settings.
     if let Some(d) = args.iter().position(|a| a == "--config-dir").and_then(|i| args.get(i + 1)) {
         let d = PathBuf::from(d);
@@ -260,17 +327,40 @@ pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
         if signal_host_wait(tries) {
             return 0; // a hosted dock is the instance (it ignores the signal while running)
         }
-    } else if shell && !hosted && !has("--updated") && !has("--dev-overlay") && !host_running() && signal_host() {
-        // A plain start (Start menu) with the proxy host dormant in Explorer: wake that dock
-        // instead of running another exe. Running, the mutex below opens Settings.
-        return 0;
+    } else if shell && !hosted && !has("--dev-overlay") && !respawn {
+        if has("--updated") {
+            // After an update: wait for the dock to be up again (hosted in the restarted Explorer,
+            // or the one already running), then open Settings on what's new.
+            if !host_running() && autostart::shim_registered(&exe) {
+                _ = signal_host_wait(50);
+                for _ in 0..150 {
+                    if host_running() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+            if host_running() {
+                settings_proc::open_settings(None);
+                return 0;
+            }
+        } else if !host_running() {
+            // A plain start (Start menu, the installer) with the proxy host dormant or starting in
+            // Explorer: wake that dock, or give the shim a moment to start it, instead of running
+            // another exe. Running, the mutex below opens Settings.
+            let tries = if autostart::shim_registered(&exe) { 50 } else { 1 };
+            if signal_host_wait(tries) {
+                return 0;
+            }
+        }
     }
     // Held (leaked) until the process exits. Created in hosted mode too, so a plain second
     // start from the Start menu finds it and opens Settings instead of a second dock; a hosted
     // re-entry after a quit finds our own handle (already exists) and simply runs on.
-    let already = shell && mutex_taken(hosted);
+    // A respawned dock (the old one hung) waits for the mutex the dying process still holds.
+    let already = shell && mutex_taken(hosted || respawn);
     if already {
-        if !hosted && !has("--autostart") && !has("--logon") {
+        if !hosted && !respawn && !has("--autostart") && !has("--logon") {
             settings_proc::open_settings(None);
         }
         return 0;
@@ -284,15 +374,15 @@ pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
     zlagdock_core::presets::recover_peek();
     if shell {
         platform::SHELL.store(true, Ordering::Relaxed);
-        // Give the taskbar back even if we crash. Once: a hosted restart runs this again, and
-        // wrapping the hook each time nested another copy that ran the restore over and over.
+        // Installed once: a hosted restart runs this again, and wrapping the hook each time
+        // nested another copy. It only stops the tray; a crash keeps the stock taskbar hidden.
         SHELL_HOOK.call_once(|| {
             let default_hook = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |info| {
+                // Only the tray goes back: the dock restarts right after a panic (hosted_entry in
+                // Explorer, exe_main as its own process), and Windows' taskbar and notifications
+                // must stay hidden meanwhile. A clean quit restores them below.
                 zlagdock_core::shell::tray::stop();
-                taskbar::restore();
-                debloat::restore(); // Windows' Start, search... as they were
-                popups::banners::give_back();
                 default_hook(info);
             }));
         });
@@ -321,10 +411,14 @@ pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
         quit_after: num("--quit-after"),
     });
     let icon = settings_proc::NotifyIcon::add(); // after App::new: in shell mode the tray is ours by then
+    if shell && !hosted && icon.is_some() {
+        watch_ui(); // a hung UI thread (not a panic) gets a fresh process instead of Task Manager
+    }
     if shell {
         intro::start(has("--updated"));
     }
     app::run(app); // until WM_QUIT; drops the docks (and their appbars)
+    EXITING.store(true, Ordering::Relaxed); // a clean quit: the watchdog stops
     drop(icon); // before the tray goes back to Explorer
     if shell {
         zlagdock_core::shell::tray::stop();

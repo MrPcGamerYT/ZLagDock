@@ -116,10 +116,7 @@ pub fn ensure_task(exe: &Path) {
 /// loads it at shell start and the shim starts the dock. No-op when the DLL isn't there
 /// (an install from before it existed) or already registered.
 fn shim_register(exe: &Path) {
-    let dll = exe.with_file_name("ZLagDockShim.dll");
-    if !dll.exists() {
-        return;
-    }
+    let Some(dll) = shim_path(exe) else { return };
     let dll = dll.display().to_string();
     // Every form Explorer looks for, rewritten always (an install that moved must not keep
     // pointing at the old folder): the shell-service-object key itself (its name and
@@ -139,9 +136,33 @@ fn shim_register(exe: &Path) {
 /// The proxy shim for `exe` is installed and registered, so Explorer will load it at shell
 /// start: the dock can then wait for the hosted instance instead of taking over as an exe.
 pub fn shim_registered(exe: &Path) -> bool {
-    exe.with_file_name("ZLagDockShim.dll").exists()
+    shim_path(exe).is_some()
         && get_at(&format!("{SSO}\\{SHIM_CLSID}"), "AutoStart").is_some()
         && get_at(&format!("Software\\Classes\\CLSID\\{SHIM_CLSID}\\InprocServer32"), "").is_some()
+}
+
+/// The proxy shim DLL beside `exe`: `ZLagDockShim.dll`, or a versioned `ZLagDockShim-<version>.dll`
+/// (the installer writes a new file on every update, since Explorer keeps the loaded one mapped),
+/// the newest one there is.
+fn shim_path(exe: &Path) -> Option<std::path::PathBuf> {
+    let dir = exe.parent()?;
+    let mut best: Option<(std::time::SystemTime, std::path::PathBuf)> = None;
+    if let Ok(list) = std::fs::read_dir(dir) {
+        for e in list.flatten() {
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            if name.starts_with("zlagdockshim") && name.ends_with(".dll") {
+                let t = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                if best.as_ref().is_none_or(|(bt, _)| t > *bt) {
+                    best = Some((t, e.path()));
+                }
+            }
+        }
+    }
+    if let Some((_, p)) = best {
+        return Some(p);
+    }
+    let plain = exe.with_file_name("ZLagDockShim.dll");
+    plain.exists().then_some(plain)
 }
 
 fn shim_unregister() {

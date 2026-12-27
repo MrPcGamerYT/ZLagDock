@@ -30,6 +30,18 @@ pub fn log_panics() {
     });
 }
 
+/// Note something that is not a panic (the watchdog: the UI thread stopped answering).
+pub fn note(text: &str) {
+    let t = unsafe { GetLocalTime() };
+    let entry = format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}  Z LAG Dock {}{}\n{text}\n\n",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond,
+        crate::settings_app::general::VERSION,
+        if std::env::args().any(|a| a == "--settings") { " (Settings)" } else { " (bar)" },
+    );
+    _ = append(&zlagdock_core::settings::dir().join("crash.log"), &entry);
+}
+
 fn append(path: &Path, entry: &str) -> std::io::Result<()> {
     let full = std::fs::metadata(path).is_ok_and(|m| m.len() > MAX);
     let mut o = std::fs::OpenOptions::new();

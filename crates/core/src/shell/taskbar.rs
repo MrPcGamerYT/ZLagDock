@@ -176,6 +176,9 @@ fn see_through(h: HWND, on: bool) {
 pub fn hide() {
     let mut hidden = HIDDEN.lock().unwrap_or_else(|e| e.into_inner());
     if *hidden {
+        // A restarted dock, or an Explorer that came back meanwhile: make sure it is still away.
+        appbar(ABM_SETSTATE, ABS_AUTOHIDE);
+        show_all(SW_HIDE);
         return;
     }
     // A leftover file means a previous run died: keep its saved state, it's the real original.
