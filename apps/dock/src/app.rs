@@ -151,7 +151,12 @@ impl App {
             });
         }
         if app.args.shell {
-            banners::give_back(); // after a crash or a kill: Windows' come back unless taken again now
+            if app.settings.notify_banners != "Z LAG Dock" {
+                // Windows' own again (after a crash or a kill): they come back unless taken now.
+                banners::give_back();
+            }
+            // With Z LAG Dock's banners, Windows' stay off as they already were: giving them back
+            // here only opened a gap where a banner could slip through while the first read ran.
             debloat::set(debloat::opts(&app.settings)); // Windows' own Start, search... lightened
             app.banners.set(&app.settings);
             banners::set_sound(&app.settings);
@@ -311,6 +316,7 @@ impl App {
                 }
             }
             Event::Settings(s) => {
+                crate::crash::mark("applying a live settings change");
                 // Previews are built from the old settings. The menu stays: its quick toggles
                 // (menu.rs `Cmd::Set`) are what changed them, and it already shows the new state.
                 self.preview.hide();
@@ -380,6 +386,7 @@ impl App {
                 if let Some(out) = self.editor.settings(&self.settings) {
                     self.editor_out(out);
                 }
+                crate::crash::mark("");
             }
             Event::Tray => {
                 self.tray.on_changed();
@@ -468,6 +475,7 @@ impl App {
                     }
                 }
                 // An icon there whose click opens its panel (sound...).
+                self.sync_widgets();
                 if let Some((slot, r)) = self.tray.take_click_panel().and_then(|(name, r)| Some((self.widgets.hosted_slot(name)?, r)))
                     && let Some(a) = self.dock_at_cursor().map(|d| d.tray_anchor(r))
                 {

@@ -217,12 +217,17 @@ pub struct Banners {
     win: Option<Win>,
     /// The banner showing, and one going out.
     items: Vec<Item>,
+    /// When the last automatic read happened (the poll fallback uses it).
+    last_poll: Option<Instant>,
     /// A reply is being typed in the banner (it has the keyboard): it stays.
     typing: bool,
     queue: std::collections::VecDeque<Note>,
 }
 
 impl Banners {
+    /// How often the list is re-read when Windows never raises the change flag.
+    const POLL: Duration = Duration::from_secs(120);
+
     /// The settings (at start and on every change): switch on or off.
     pub fn set(&mut self, s: &Settings) {
         let want = s.notify_banners == "Z LAG Dock";
@@ -324,6 +329,18 @@ impl Banners {
     pub fn frame(&mut self, apps: &mut Apps, s: &Settings, docks: &[Dock], panel_open: bool) {
         let now = Instant::now();
         let n = notifications::changes();
+        // A fallback: if Windows never raises the change flag (no WNF on this build), re-read
+        // anyway every few minutes. Banners would otherwise never come up. Cheap: it is a flag.
+        if self.on && self.last_poll.is_none() {
+            self.last_poll = Some(now);
+        } else if self.on && now.duration_since(self.last_poll.unwrap_or(now)) >= Self::POLL {
+            self.last_poll = Some(now);
+            if n == self.seen {
+                (self.seen, self.retry) = (n, None);
+                self.waiting = true;
+                read();
+            }
+        }
         if self.on && (n != self.seen || self.retry.is_some_and(|t| now >= t)) {
             (self.seen, self.retry) = (n, None);
             self.waiting = true;
@@ -376,7 +393,16 @@ impl Banners {
 
     /// A read came: banners for the notifications that weren't there before.
     fn arrived(&mut self, list: Option<Vec<Note>>, docks: &[Dock], panel_open: bool) {
-        let Some(list) = list else { return }; // not allowed to read them: Windows' banners stay
+        // A read is done: no more retries for it, whatever it said.
+        self.waiting = false;
+        self.retry = None;
+        let Some(list) = list else {
+            // Windows won't let us read the notifications (a hardened app, a policy, no permission):
+            // its banners stay, and Z LAG Dock shows nothing. Say it, so it can be reported.
+            eprintln!("banners: the notification center can't be read: Windows' banners stay");
+            return;
+        };
+        eprintln!("banners: {} in the center, {} already known", list.len(), self.known.as_ref().map_or(0, |k| k.len()));
         let ids: HashSet<u32> = list.iter().map(|n| n.id).collect();
         let Some(known) = self.known.replace(ids) else {
             take_all(); // the first read: from now on they're Z LAG Dock's
@@ -385,12 +411,12 @@ impl Banners {
         // Oldest first: their turn.
         let new: Vec<&Note> = list.iter().filter(|n| !known.contains(&n.id)).rev().collect();
         if new.is_empty() {
+            // Nothing new: only a callback that arrived before the list had it is worth a read.
             if std::mem::take(&mut self.waiting) {
                 self.retry = Some(Instant::now() + RETRY);
             }
             return;
         }
-        self.waiting = false;
         // An app's first notification: Windows showed its banner (it had no switch yet); not again.
         let fresh: Vec<&str> = new.iter().map(|n| n.aumid.as_str()).filter(|a| !a.is_empty()).collect();
         if !fresh.is_empty() {

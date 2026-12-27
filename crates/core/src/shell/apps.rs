@@ -1623,6 +1623,9 @@ pub fn any_maximized(dock: isize) -> bool {
             if !IsZoomed(h).as_bool() || IsIconic(h).as_bool() || is_own(h) || !is_app_window(h) {
                 return true.into();
             }
+            if matches!(class(h).as_str(), "Progman" | "WorkerW") {
+                return true.into();
+            }
             let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
             if style & WS_CAPTION.0 != WS_CAPTION.0 && style & WS_THICKFRAME.0 == 0 {
                 return true.into();

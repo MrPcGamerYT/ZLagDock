@@ -618,13 +618,14 @@ if (-not (Test-Path $shimSrc)) { $shimSrc = Join-Path $bin 'zlagdock_shim.dll' }
 $dll = Join-Path $bin 'ZLagDockShim.dll'
 if ($shimSrc -ne $dll -and (Test-Path $shimSrc)) { Copy-Item $shimSrc $dll -Force }
 $clsid = '{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}'
-$sso = "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid\InprocServer32"
+$sso = "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid"
 $delay = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad'
 $clsidKey = "HKCU\Software\Classes\CLSID\$clsid\InprocServer32"
-reg add $sso /ve /d $dll /f | Out-Null
-reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /ve /d $dll /f | Out-Null
-reg add $sso /v ThreadingModel /d Apartment /f | Out-Null
+if (Test-Path "$sso\InprocServer32") { Remove-Item "$sso\InprocServer32" -Recurse -Force }
+reg add $sso /ve /d "Z LAG Dock" /f | Out-Null
+reg add $sso /v AutoStart /d "" /f | Out-Null
 reg add $delay /v ZLagDock /d $clsid /f | Out-Null
+reg add $delay /v $clsid /d "" /f | Out-Null
 reg add $clsidKey /ve /d $dll /f | Out-Null
 reg add $clsidKey /v ThreadingModel /d Apartment /f | Out-Null
 reg add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' /v 'Z LAG Dock' /d "`"$Exe`" --autostart" /f | Out-Null
@@ -647,11 +648,11 @@ $binFiles = ((Get-ChildItem $bin -Filter '*.dll' | ForEach-Object { $_.Name }) -
 Inspect 'diag-shimfile' ("dll={0} exists={1}; bin dlls: {2}" -f $dll, (Test-Path $dll), $binFiles.Substring(0, [Math]::Min(300, $binFiles.Length)))
 $hklmRes = 'skipped'
 try {
-    & reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /ve /d $dll /f 2>$null | Out-Null
+    & reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /ve /d "Z LAG Dock" /f 2>$null | Out-Null
     $e1 = $LASTEXITCODE
-    & reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid\InprocServer32" /ve /d $dll /f 2>$null | Out-Null
-    & reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid\InprocServer32" /v ThreadingModel /d Apartment /f 2>$null | Out-Null
+    & reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /v AutoStart /d "" /f 2>$null | Out-Null
     & reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad" /v ZLagDock /d $clsid /f 2>$null | Out-Null
+    & reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad" /v $clsid /d "" /f 2>$null | Out-Null
     & reg add "HKLM\Software\Classes\CLSID\$clsid\InprocServer32" /ve /d $dll /f 2>$null | Out-Null
     & reg add "HKLM\Software\Classes\CLSID\$clsid\InprocServer32" /v ThreadingModel /d Apartment /f 2>$null | Out-Null
     $hklmRes = "first-exit=$e1"
@@ -750,7 +751,7 @@ try {
         @('HKLM SSOIPdef', "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid\InprocServer32"))) {
         if ($pair[0] -like '*def') {
             $out9 = ((& reg query $pair[1] /ve 2>&1) -join ' ')
-            if ($out9 -match 'ZLagDockShim\.dll') { $q9 += $pair[0] + '=dll' } else { $q9 += $pair[0] + '=MISS' }
+            if ($out9 -match 'Z LAG Dock|ZLagDockShim\.dll') { $q9 += $pair[0] + '=ok' } else { $q9 += $pair[0] + '=MISS' }
         } else {
             $out9 = ((& reg query $pair[1] /v ZLagDock 2>&1) -join ' ')
             if ($out9 -match 'ZLagDock\s+REG_SZ\s+(\S+)') { $q9 += $pair[0] + '=' + $Matches[1].Substring(0, [Math]::Min(14, $Matches[1].Length)) } else { $q9 += $pair[0] + '=MISS' }

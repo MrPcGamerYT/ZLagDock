@@ -312,6 +312,11 @@ pub enum Msg {
     Dropped(i32, i32),
 }
 
+/// Alpha below which a pixel counts as see-through: no click, no hover. [`Layered::clear_faint`]
+/// makes such pixels fully transparent before they reach the screen, so Windows lets the pointer
+/// through to the app behind itself.
+const HIT_ALPHA: u8 = 16;
+
 thread_local! {
     static MSGS: RefCell<Vec<(HWND, Msg)>> = const { RefCell::new(Vec::new()) };
     /// Where each layered window belongs: anyone moving it elsewhere is overruled.
@@ -489,7 +494,11 @@ unsafe extern "system" fn layered_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             // A pixel drawn (nearly) not at all — the dock's padding, a panel's corners: the
             // click belongs to whatever is behind, only what's drawn is clicked.
-            if alpha_at(h.0 as isize, x, y).is_some_and(|a| a < 16) {
+            // Windows gives screen px here; HOLES/SOLIDS are screen rects, but the window's
+            // pixels are read in client px.
+            let mut p = POINT { x, y };
+            unsafe { _ = ScreenToClient(h, &mut p) };
+            if alpha_at(h.0 as isize, p.x, p.y).is_some_and(|a| a < HIT_ALPHA) {
                 return LRESULT(HTTRANSPARENT as isize);
             }
             if HOLES.with_borrow(|v| v.iter().any(|(w, _)| *w == h.0 as isize)) || SOLIDS.with_borrow(|v| v.iter().any(|w| w.0 == h.0 as isize)) {
@@ -1217,7 +1226,9 @@ impl Layered {
     }
 
     /// Windows passes the pointer through alpha-0 pixels before WM_NCHITTEST is ever asked, so the
-    /// marked solids get the faintest alpha there is (invisible) where nothing is drawn.
+    /// marked solids get a faint but real alpha where nothing is drawn: the faintest single bit
+    /// was too little on some builds (their solids never got HTCLIENT and the bar stayed
+    /// click-through), so they are stamped at [`HIT_ALPHA`], the hit-test alpha cut-off.
     fn stamp_solids(&mut self) {
         if self.bits.is_null() {
             return;
@@ -1228,7 +1239,7 @@ impl Layered {
                 for y in (r.top - at.y).max(0)..(r.bottom - at.y).min(ht) {
                     for x in (r.left - at.x).max(0)..(r.right - at.x).min(w) {
                         let px = unsafe { &mut *self.bits.add((y * w + x) as usize) };
-                        px.a = px.a.max(1);
+                        px.a = px.a.max(HIT_ALPHA);
                     }
                 }
             }
@@ -1264,6 +1275,25 @@ impl Layered {
         });
     }
 
+    /// Clear pixels that are (nearly) invisible (alpha below [`HIT_ALPHA`]) to fully transparent.
+    ///
+    /// A layered window lets the pointer through its alpha-0 pixels itself, to any window behind
+    /// it, whatever process owns it. Pixels with a little alpha (a faint shadow or glow) do reach
+    /// `WM_NCHITTEST`, and `HTTRANSPARENT` there only skips to windows of the same thread: the
+    /// click would be lost instead of reaching the app behind. Zeroing them keeps that space
+    /// really click-through.
+    fn clear_faint(&mut self) {
+        if self.bits.is_null() {
+            return;
+        }
+        let buf = unsafe { std::slice::from_raw_parts_mut(self.bits, (self.size.cx * self.size.cy) as usize) };
+        for p in buf.iter_mut() {
+            if p.a < HIT_ALPHA {
+                *p = Bgra::background();
+            }
+        }
+    }
+
     /// The next picture covers the whole window again (a watchdog's remedy for a surface
     /// Slint believes is current but isn't).
     pub fn invalidate(&mut self) {
@@ -1274,6 +1304,7 @@ impl Layered {
     fn push(&mut self, dirty: RECT) {
         self.stamp_solids();
         self.stamp_holes();
+        self.clear_faint();
         let was_full = self.full;
         let (src, at) = (POINT::default(), self.shown_at());
         let blend = self.blend();

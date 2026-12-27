@@ -6,5 +6,5 @@
 #![windows_subsystem = "windows"]
 
 fn main() {
-    std::process::exit(zlagdock_dock::entry(std::env::args().collect(), false));
+    std::process::exit(zlagdock_dock::exe_main(std::env::args().collect()));
 }

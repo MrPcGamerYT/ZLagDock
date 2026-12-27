@@ -1,8 +1,10 @@
 //! ZLagDockShim.dll — the proxy DLL Explorer loads when the shell starts.
 //!
-//! Registered per user under `HKCU\...\Explorer\ShellServiceObjects\{CLSID}` (delay-loaded),
-//! Explorer creates this COM object as the shell comes up, and creating it starts the dock
-//! library (zlagdock-dock, linked into this DLL) on a thread of Explorer's own process: no
+//! Registered per user as a shell service object: `HKCU\...\Explorer\ShellServiceObjects\{CLSID}`
+//! (name + `AutoStart`), the delay-load list, and the COM class under
+//! `HKCU\Software\Classes\CLSID\{CLSID}\InprocServer32`. Explorer creates this COM object as the
+//! shell comes up (asking for `IUnknown` or `IOleCommandTarget`), and creating it starts the
+//! dock library (zlagdock-dock, linked into this DLL) on a thread of Explorer's own process: no
 //! ZLagDock.exe process runs at all — no tray-resident exe, nothing to taskkill. Explorer
 //! starting is the dock starting, with no logon task in between and no second bar shown.
 //! Quitting the dock (its tray menu) leaves this DLL loaded and dormant (`hosted_entry`
@@ -13,8 +15,8 @@
 //! `zlagdock_dock::hosted_entry` (logged, shell given back, dormant) — never an abort inside
 //! Explorer, hence panic = "unwind" workspace-wide.
 //!
-//! The COM objects are hand-rolled vtables (IUnknown, and IClassFactory over it): an object
-//! answers IUnknown identity only, which is all a shell service object needs.
+//! The COM objects are hand-rolled vtables: IUnknown + IOleCommandTarget for the service object
+//! Explorer keeps, and IClassFactory over IUnknown for the class factory.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -44,6 +46,14 @@ const IID_ICLASSFACTORY: GUID = GUID {
     data2: 0,
     data3: 0,
     data4: [0xc0, 0, 0, 0, 0, 0, 0, 0x46],
+};
+/// IOleCommandTarget {B722BCCB-4E68-101B-A2BC-00AA00404770}: the interface Explorer asks a
+/// shell service object for (`Exec(OLECMDID_NEW)` starts it).
+const IID_IOLE_COMMAND_TARGET: GUID = GUID {
+    data1: 0xb722bccb,
+    data2: 0x4e68,
+    data3: 0x101b,
+    data4: [0xa2, 0xbc, 0x00, 0xaa, 0x00, 0x40, 0x47, 0x70],
 };
 
 const S_OK_HR: HRESULT = HRESULT(0);
@@ -140,6 +150,8 @@ type AddRefFn = unsafe extern "system" fn(*mut c_void) -> u32;
 type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
 type CreateInstanceFn = unsafe extern "system" fn(*mut c_void, *mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
 type LockServerFn = unsafe extern "system" fn(*mut c_void, BOOL) -> HRESULT;
+type QueryStatusFn = unsafe extern "system" fn(*mut c_void, *const GUID, u32, *mut c_void, *mut c_void) -> HRESULT;
+type ExecFn = unsafe extern "system" fn(*mut c_void, *const GUID, u32, u32, *mut c_void, *mut c_void) -> HRESULT;
 
 #[repr(C)]
 struct UnknownVTable {
@@ -155,9 +167,16 @@ struct FactoryVTable {
     lock_server: LockServerFn,
 }
 
+#[repr(C)]
+struct ShimVTable {
+    unknown: UnknownVTable,
+    query_status: QueryStatusFn,
+    exec: ExecFn,
+}
+
 /// The object Explorer keeps: creating it is the trigger, so it starts the watcher.
 struct ShimObject {
-    vtable: &'static UnknownVTable,
+    vtable: &'static ShimVTable,
     refs: AtomicU32,
 }
 
@@ -166,7 +185,11 @@ struct Factory {
     refs: AtomicU32,
 }
 
-static SHIM_VTABLE: UnknownVTable = UnknownVTable { query_interface: shim_qi, add_ref: shim_add_ref, release: shim_release };
+static SHIM_VTABLE: ShimVTable = ShimVTable {
+    unknown: UnknownVTable { query_interface: shim_qi, add_ref: shim_add_ref, release: shim_release },
+    query_status: shim_query_status,
+    exec: shim_exec,
+};
 static FACTORY_VTABLE: FactoryVTable = FactoryVTable {
     unknown: UnknownVTable { query_interface: factory_qi, add_ref: factory_add_ref, release: factory_release },
     create_instance: factory_create_instance,
@@ -181,13 +204,23 @@ unsafe extern "system" fn shim_qi(this: *mut c_void, iid: *const GUID, ppv: *mut
     if iid.is_null() {
         return E_INVALIDARG_HR;
     }
-    if unsafe { *iid } == IID_IUNKNOWN {
+    if unsafe { *iid } == IID_IUNKNOWN || unsafe { *iid } == IID_IOLE_COMMAND_TARGET {
         shim_add_ref(this);
         unsafe { *ppv = this };
         S_OK_HR
     } else {
         E_NOINTERFACE_HR
     }
+}
+
+/// Nothing is asked of the service object's commands: E_NOTIMPL.
+unsafe extern "system" fn shim_query_status(_this: *mut c_void, _group: *const GUID, _count: u32, _cmds: *mut c_void, _text: *mut c_void) -> HRESULT {
+    HRESULT(-2147467263)
+}
+
+/// `Exec(OLECMDID_NEW)` starts the service object (the host thread already runs): S_OK.
+unsafe extern "system" fn shim_exec(_this: *mut c_void, _group: *const GUID, _id: u32, _opt: u32, _in: *mut c_void, _out: *mut c_void) -> HRESULT {
+    S_OK_HR
 }
 
 unsafe extern "system" fn shim_add_ref(this: *mut c_void) -> u32 {
@@ -243,12 +276,12 @@ unsafe extern "system" fn factory_create_instance(_this: *mut c_void, _outer: *m
     if riid.is_null() {
         return E_INVALIDARG_HR;
     }
-    start_host();
     shimlog("CreateInstance called");
-    if unsafe { *riid } != IID_IUNKNOWN {
+    if unsafe { *riid } != IID_IUNKNOWN && unsafe { *riid } != IID_IOLE_COMMAND_TARGET {
         shimlog("CreateInstance: IID not IUnknown");
         return E_NOINTERFACE_HR;
     }
+    start_host();
     shimlog("CreateInstance: object ok");
     let obj = unsafe { Box::into_raw(Box::new(ShimObject { vtable: &SHIM_VTABLE, refs: AtomicU32::new(1) })) };
     unsafe { *ppv = obj as *mut c_void };
@@ -288,12 +321,11 @@ fn clsid_braced() -> String {
 fn register() -> bool {
     let Some(dll) = own_path() else { return false };
     let key = format!("{SSO}\\{}", clsid_braced());
-    let server = format!("{key}\\InprocServer32");
     let clsid = format!("Software\\Classes\\CLSID\\{}\\InprocServer32", clsid_braced());
-    let ok = set_at(&key, "", &dll)
-        && set_at(&server, "", &dll)
-        && set_at(&server, "ThreadingModel", "Apartment")
+    let ok = set_at(&key, "", "Z LAG Dock")
+        && set_at(&key, "AutoStart", "")
         && set_at(DELAY, "ZLagDock", &clsid_braced())
+        && set_at(DELAY, &clsid_braced(), "")
         && set_at(&clsid, "", &dll)
         && set_at(&clsid, "ThreadingModel", "Apartment");
     shimlog(if ok { "register ok" } else { "register FAILED" });

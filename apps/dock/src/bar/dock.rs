@@ -2025,7 +2025,8 @@ impl Dock {
             let on_bar = self.pointer.is_some() || ((r.left..r.right).contains(&p.x) && (r.top..r.bottom).contains(&p.y));
             self.line = None;
             self.layer.shift(POINT::default(), 255);
-            self.set_hidden((self.maxcov || self.covered()) && !on_bar);
+            // A panel or menu open on the bar keeps it up while the user is using it.
+            self.set_hidden((self.maxcov || self.covered()) && !on_bar && !busy);
             self.stlog();
             return Some(Duration::from_millis(200));
         }

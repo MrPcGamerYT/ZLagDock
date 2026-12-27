@@ -222,16 +222,21 @@ param([switch]$Stable, [switch]$Yes, [switch]$Uninstall)
             $shimDll = Join-Path (Split-Path $exe) 'ZLagDockShim.dll'
             if (Test-Path $shimDll) {
                 $clsid = '{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}'
-                $sso = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid\InprocServer32"
+                # Explorer's shell service object: its own key (name + AutoStart), the
+                # delay-load list, and the COM class it creates the object through.
+                $sso = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid"
+                if (Test-Path "$sso\InprocServer32") { Remove-Item "$sso\InprocServer32" -Recurse -Force }
                 New-Item $sso -Force | Out-Null
-                Set-ItemProperty $sso '(Default)' $shimDll
-                Set-ItemProperty $sso ThreadingModel Apartment
-                Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" '(Default)' $shimDll
+                Set-ItemProperty $sso '(Default)' 'Z LAG Dock'
+                New-ItemProperty $sso -Name AutoStart -Value '' -PropertyType String -Force | Out-Null
                 $com = "HKCU:\Software\Classes\CLSID\$clsid\InprocServer32"
                 New-Item $com -Force | Out-Null
                 Set-ItemProperty $com '(Default)' $shimDll
                 Set-ItemProperty $com ThreadingModel Apartment
-                Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad' ZLagDock $clsid
+                $delay = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad'
+                New-Item $delay -Force | Out-Null
+                Set-ItemProperty $delay ZLagDock $clsid
+                Set-ItemProperty $delay $clsid '' 
             }
         }
         Write-Host ''

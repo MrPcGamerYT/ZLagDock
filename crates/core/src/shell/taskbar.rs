@@ -173,34 +173,62 @@ fn see_through(h: HWND, on: bool) {
     }
 }
 
-pub fn hide() {
-    let mut hidden = HIDDEN.lock().unwrap_or_else(|e| e.into_inner());
-    if *hidden {
-        return;
-    }
+/// Save Windows' own auto-hide state once, when a real taskbar is there to tell it to us. A hide
+/// called at logon before Explorer has a taskbar must not write a 0 state over it.
+fn save_original() {
     // A leftover file means a previous run died: keep its saved state, it's the real original.
-    if !state_file().exists() {
+    if !state_file().exists() && !taskbars().is_empty() {
         _ = fs::write(state_file(), appbar(ABM_GETSTATE, 0).to_string());
     }
-    // Auto-hide frees the work area so maximized windows reach the bottom edge.
-    appbar(ABM_SETSTATE, ABS_AUTOHIDE);
-    show_all(SW_HIDE);
-    *hidden = true;
+}
 
-    // Explorer re-shows the taskbar on hover at the screen edge, on the Win key and after every
-    // display change: hide it the instant it appears. On a thread of its own that only pumps this
-    // hook: on the UI thread its events waited for whatever it was busy with (the docks laid out
-    // again after a display change), and the taskbar stayed on screen meanwhile.
-    static HOOK: std::sync::Once = std::sync::Once::new();
+/// The show hook, installed on a thread of its own that only pumps it: on the UI thread its events
+/// waited for whatever it was busy with (the docks laid out again after a display change), and the
+/// taskbar stayed on screen meanwhile. Installed before anything is hidden and waited for, so a
+/// taskbar Explorer shows right after hide() (still starting at logon) cannot slip past it.
+fn install_show_hook() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Once;
+    
+    static HOOK: Once = Once::new();
+    static HOOK_READY: AtomicBool = AtomicBool::new(false);
+    
     HOOK.call_once(|| {
-        _ = std::thread::Builder::new().name("taskbar".into()).spawn(|| unsafe {
+        _ = std::thread::Builder::new().name("taskbar".into()).spawn(move || unsafe {
             SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_show), 0, 0, WINEVENT_OUTOFCONTEXT);
+            HOOK_READY.store(true, Ordering::Release);
             let mut m = MSG::default();
             while GetMessageW(&mut m, None, 0, 0).as_bool() {
                 DispatchMessageW(&m);
             }
         });
     });
+    
+    // Wait up to 500ms for the hook to be ready
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_millis(500) {
+        if HOOK_READY.load(Ordering::Acquire) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+pub fn hide() {
+    install_show_hook();
+    let mut hidden = HIDDEN.lock().unwrap_or_else(|e| e.into_inner());
+    if *hidden {
+        // A restarted dock, or an Explorer that came back meanwhile: make sure it is still away.
+        save_original();
+        appbar(ABM_SETSTATE, ABS_AUTOHIDE);
+        show_all(SW_HIDE);
+        return;
+    }
+    save_original();
+    // Auto-hide frees the work area so maximized windows reach the bottom edge.
+    appbar(ABM_SETSTATE, ABS_AUTOHIDE);
+    show_all(SW_HIDE);
+    *hidden = true;
 }
 
 /// A recreated tray may have lost the appbars. Forget registrations locally: removing them
@@ -235,6 +263,13 @@ unsafe extern "system" fn on_show(
     // Explorer). Waiting there would deadlock the dock; skipping is right (restore wants it shown,
     // hide is hiding it anyway).
     if id_object == OBJID_WINDOW.0 && HIDDEN.try_lock().is_ok_and(|h| *h) && taskbars().contains(&hwnd) {
+        // hide() ran at logon before Explorer had a taskbar: take its original state now and turn
+        // on auto-hide, then tuck the taskbar it just showed.
+        let fresh = !state_file().exists();
+        save_original();
+        if fresh {
+            appbar(ABM_SETSTATE, ABS_AUTOHIDE);
+        }
         tuck(hwnd);
     }
 }
