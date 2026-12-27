@@ -464,6 +464,8 @@ unsafe extern "system" fn layered_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             SOLIDS.with_borrow_mut(|v| v.retain(|e| e.0 != h.0 as isize));
         }
         WM_NCHITTEST => {
+            // Windows gives screen px here; HOLES/SOLIDS are screen rects, but the window's
+            // pixels are read in client px.
             let (x, y) = ((lp.0 & 0xffff) as i16 as i32, ((lp.0 >> 16) & 0xffff) as i16 as i32);
             if HOLES.with_borrow(|v| v.iter().any(|(w, r)| *w == h.0 as isize && x >= r.left && x < r.right && y >= r.top && y < r.bottom)) {
                 return LRESULT(HTTRANSPARENT as isize);
@@ -475,7 +477,9 @@ unsafe extern "system" fn layered_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             // A pixel drawn (nearly) not at all — the dock's padding, a panel's corners: the
             // click belongs to whatever is behind, only what's drawn is clicked.
-            if alpha_at(h.0 as isize, x, y).is_some_and(|a| a < 16) {
+            let mut p = POINT { x, y };
+            unsafe { _ = ScreenToClient(h, &mut p) };
+            if alpha_at(h.0 as isize, p.x, p.y).is_some_and(|a| a < 16) {
                 return LRESULT(HTTRANSPARENT as isize);
             }
         }
