@@ -270,7 +270,10 @@ impl Tray {
             Position::Right => RECT { left: b.left - 10, ..*b },
         };
         let back_in = pr.src == Src::Panel && (inside(&bar_in, p) || in_panel.is_none());
-        if inside(&zone, p) && (pr.src != Src::Panel || back_in) {
+        // Dropping onto the hidden-icons panel hides the icon instead of pinning it, even though the
+        // panel sits inside the dock zone.
+        let into_panel = in_panel.is_some() && pr.src == Src::Bar;
+        if inside(&zone, p) && !into_panel && (pr.src != Src::Panel || back_in) {
             // Before the first shown icon whose middle is right of the pointer, the dragged one aside
             // (by id: the pins also hold icons not shown now, so a count of shown ones is no index).
             let next = self

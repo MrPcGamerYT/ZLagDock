@@ -468,6 +468,7 @@ impl App {
                     }
                 }
                 // An icon there whose click opens its panel (sound...).
+                self.sync_widgets();
                 if let Some((slot, r)) = self.tray.take_click_panel().and_then(|(name, r)| Some((self.widgets.hosted_slot(name)?, r)))
                     && let Some(a) = self.dock_at_cursor().map(|d| d.tray_anchor(r))
                 {

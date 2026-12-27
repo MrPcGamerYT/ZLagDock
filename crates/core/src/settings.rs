@@ -621,18 +621,18 @@ impl Default for Settings {
             start_icon: "grid".into(),
             start_image: String::new(),
             start_color: "auto".into(),
-            start_menu: "windows".into(),
+            start_menu: "grid".into(),
             start_position: String::new(),
-            notify_panel: "windows".into(),
+            notify_panel: "Z LAG Dock".into(),
             notify_calendar: true,
             notify_side: "right".into(),
             notify_from: "bar".into(),
             notify_style: "modern".into(),
             notify_banner_style: "modern".into(),
-            notify_template: "default".into(),
-            banner_template: "default".into(),
+            notify_template: "compact".into(),
+            banner_template: "compact".into(),
             notify_actions: ["network", "focus", "settings", "project", "connect", "bluetooth", "vpn", "location"].map(String::from).to_vec(),
-            notify_banners: "windows".into(),
+            notify_banners: "Z LAG Dock".into(),
             notify_corner: "bottom-right".into(),
             notify_sound: String::new(),
             charms: false,
@@ -677,7 +677,7 @@ impl Default for Settings {
 /// (`folder_close_on_launch` was on by default for its first hours). 4: the Keep awake widget is its
 /// tray icon taken out onto the bar (`awake_icon`). 5: the clock's panel starts with the time, the
 /// date and the week too (`fuller_clock`), and the AI usage panel says what's left.
-pub const SCHEMA: u32 = 7;
+pub const SCHEMA: u32 = 8;
 
 impl Settings {
     /// Previews (nightly builds) are offered as updates, not only stable releases.
@@ -783,7 +783,7 @@ fn tray_clock() -> WidgetInstance {
 pub fn parse(text: Option<&str>) -> Settings {
     let saved = text.and_then(|t| serde_json::from_str::<Value>(t).ok());
     let Some(Value::Object(mut saved)) = saved else {
-        return Settings { widgets: vec![tray_clock()], ..Default::default() };
+        return Settings { widgets: vec![tray_clock(), WidgetInstance { id: "media-default".into(), kind: "media".into(), place: Place::Bubble, group: None, opts: json!({ "idle": "hide" }) }], ..Default::default() };
     };
     // Installed before the welcome existed: not shown it.
     saved.entry("onboarded").or_insert(Value::Bool(true));
@@ -881,6 +881,9 @@ pub fn parse(text: Option<&str>) -> Settings {
                 }
             }
         }
+    }
+    if !(schema >= 8.0) && !s.widgets.iter().any(|w| w.kind == "media") {
+        s.widgets.push(WidgetInstance { id: "media-default".into(), kind: "media".into(), place: Place::Bubble, group: None, opts: json!({ "idle": "hide" }) });
     }
     back_in_tray(&mut s);
     one_per_icon(&mut s);
@@ -1512,11 +1515,11 @@ mod tests {
     #[test]
     fn loads_like_settings_ts() {
         let fresh = parse(None);
-        assert_eq!(fresh.widgets, vec![tray_clock()]);
+        assert_eq!(fresh.widgets, vec![tray_clock(), WidgetInstance { id: "media-default".into(), kind: "media".into(), place: Place::Bubble, group: None, opts: json!({ "idle": "hide" }) }]);
         assert_eq!((fresh.icon_size, fresh.radius, fresh.magnify_scale), (28.0, 22.0, 1.6));
         // The "Dock" design's layout (presets.rs), without its magnifier: centred, floating, nothing split off.
         assert!(fresh.floating && !fresh.full_width && !fresh.spread && !fresh.split_start && !fresh.split_tray);
-        assert!(!fresh.magnify && fresh.start_separator && fresh.start_icon == "grid" && fresh.start_menu == "windows");
+        assert!(!fresh.magnify && fresh.start_separator && fresh.start_icon == "grid" && fresh.start_menu == "grid");
         assert_eq!((fresh.monitors.as_str(), fresh.align.as_str()), ("all", "center"));
         assert_eq!(parse(Some(r#"{"schema":1,"align":"left"}"#)).align, "left");
         // The welcome: a fresh install only, not one from before it.

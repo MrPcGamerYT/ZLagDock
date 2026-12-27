@@ -28,7 +28,7 @@ impl Tray {
         ui.show().unwrap();
         let model = Rc::new(VecModel::default());
         ui.set_icons(model.clone().into());
-        ui.set_tip(DEFAULT_TIP.into());
+        ui.set_tip(String::new().into());
         ui.set_win7(self.look.win7);
         ui.set_win10(self.look.win10);
         ui.set_win8(self.look.win8);
