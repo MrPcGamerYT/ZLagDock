@@ -1186,7 +1186,11 @@ impl Layered {
                 for y in (r.top - at.y).max(0)..(r.bottom - at.y).min(ht) {
                     for x in (r.left - at.x).max(0)..(r.right - at.x).min(w) {
                         let px = unsafe { &mut *self.bits.add((y * w + x) as usize) };
-                        px.a = px.a.max(1);
+                        // Windows only delivers WM_NCHITTEST for a pixel whose alpha is not treated
+                        // as fully transparent; the faintest single bit was too little on some builds,
+                        // so the marked solids never got their HTCLIENT and the bar stayed
+                        // click-through. 16 matches the alpha hit-test cut-off below.
+                        px.a = px.a.max(16);
                     }
                 }
             }

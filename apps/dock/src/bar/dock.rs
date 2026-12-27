@@ -1419,11 +1419,15 @@ impl Dock {
         ui.set_bar_w(self.bar_w);
         ui.set_hit_x(self.group.0);
         ui.set_hit_w(self.group.1 - self.group.0);
-        // The pill itself always takes the click, even faded past the alpha hit test: a press
-        // on the dock's background is the dock's, never the app behind it.
-        // The whole pill takes the click, even its empty gaps: a press on the dock's background is
-        // the dock's, never the app behind it (clicking through the dock felt unclickable).
-        let solid: Vec<RECT> = self.placed.iter().map(|p| self.screen_rect(p.x, self.bar_y, p.x + p.w, self.bar_y + self.bar_h)).reduce(|a, b| RECT { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) }).into_iter().collect();
+        // Attached, full-width bars (the Windows templates, Shape::Full) reserve a strip: every
+        // pixel of the bar is dock territory, even the faded ones, so the bar never feels
+        // unclickable. Floating docks stay per-bubble: their empty gaps are really transparent,
+        // so clicks pass through to whatever is behind (a maximized app, the desktop).
+        let solid: Vec<RECT> = if self.shape == Shape::Full {
+            self.placed.iter().map(|p| self.screen_rect(p.x, self.bar_y, p.x + p.w, self.bar_y + self.bar_h)).reduce(|a, b| RECT { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) }).into_iter().collect()
+        } else {
+            self.placed.iter().map(|p| self.screen_rect(p.x, self.bar_y, p.x + p.w, self.bar_y + self.bar_h)).collect()
+        };
         self.layer.solid_rects(&solid);
         // Rest centres relative to the row centre (what the magnifier works in); a split Start sits in its bubble.
         let start_cx = start_x + self.tile / 2.0;
