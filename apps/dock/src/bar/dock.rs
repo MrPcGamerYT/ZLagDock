@@ -2105,10 +2105,12 @@ impl Dock {
     /// Temporary: the tuck/visibility state, when anything in it changed (the visual test reads
     /// the tail; remove with the other diag logging once the vanish it hunts is explained).
     fn stlog(&mut self) {
-        let s = format!("st: sm={} au={}{} hid={} cov={} ful={} mx={} ptr={} arr={} pan={:.0} a={} melt={} cast={} wh={} gone={} t={:.2} rows={}",
+        let b0 = self.bubbles.row_data(0);
+        let s = format!("st: sm={} au={}{} hid={} cov={} ful={} mx={} ptr={} arr={} pan={:.0} a={} melt={} cast={} wh={} gone={} t={:.2} rows={} bub={}({:.0},{:.0},{:.0}) tls={}",
             self.smart as u8, self.auto.0 as u8, self.auto.1 as u8, self.hidden as u8, self.covered() as u8, self.full as u8,
             self.maxcov as u8, self.pointer.is_some() as u8, self.arr.is_some() as u8, self.pan, self.layer.alpha,
-            self.layer.melt.len(), self.layer.cast.is_some() as u8, self.layer.whole as u8, self.tuck.gone as u8, self.tuck.at(), self.wpos.row_count());
+            self.layer.melt.len(), self.layer.cast.is_some() as u8, self.layer.whole as u8, self.tuck.gone as u8, self.tuck.at(), self.wpos.row_count(),
+            self.bubbles.row_count(), b0.as_ref().map_or(0.0, |b| b.x), b0.as_ref().map_or(0.0, |b| b.w), b0.as_ref().map_or(0.0, |b| b.gl), self.tiles.row_count());
         if s != self.last_st {
             self.last_st = s.clone();
             crate::widgets::diaglog(&s);

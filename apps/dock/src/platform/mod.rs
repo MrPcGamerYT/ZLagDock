@@ -1271,6 +1271,15 @@ impl Layered {
     fn push(&mut self, dirty: RECT) {
         self.stamp_solids();
         self.stamp_holes();
+        if !self.bits.is_null() {
+            let mut m = 0u8;
+            let mut i = 0usize;
+            while i < (self.size.cx.max(0) * self.size.cy.max(0)) as usize {
+                m = m.max(unsafe { self.bits.add(i) }.a);
+                i += 257;
+            }
+            spite(&format!("push: sample maxalpha={m}"));
+        }
         let (src, at) = (POINT::default(), self.shown_at());
         let blend = self.blend();
         let info = UPDATELAYEREDWINDOWINFO {
