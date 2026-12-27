@@ -173,7 +173,7 @@ public static class ZT {
             if (p != pid) return true;
             R r; string s = w.ToInt64() + " " + (IsWindowVisible(w) ? "vis" : "hid");
             if (GetWindowRect(w, out r)) s += " " + (r.Ri - r.L) + "x" + (r.B - r.T) + " @" + r.L + "," + r.T;
-            list.Add(s); return true;
+            list.Add(s + " " + Cls(w)); return true;
         }, IntPtr.Zero);
         return list.ToArray();
     }
@@ -775,7 +775,28 @@ try {
     }
 } catch { $hostDiag = 'threw' }
 $expNow = ((@(Get-Process explorer -ErrorAction SilentlyContinue) | ForEach-Object { $_.Id }) -join ',')
-Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; restart: {4}; crashNow: [{11}]; wer: [{12}]; expNow: [{13}]; stockSSODL: [{10}]; tl: [{14}]; diagg: [{15}]; widgets: {5}; {6}; hklm: {7}; reg: [{16}]; delayAll: [{17}]" -f $loadProbe, $shimExp, $diagMain, $ccRes, $restartPath, $wl2, $regShort, $hklmRes, $expMods, $enumMods, $stockMods, $crashTail2, $evLine, $expNow, ($expTl -join ' '), $hostDiag, $regBack, $delayAll)
+$stockReg = 'na'
+try {
+    $dlq = ((& reg query 'HKLM\Software\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad' 2>&1) -join "`n")
+    $gl = @()
+    foreach ($ln in ($dlq -split "`n")) { if ($ln -match '^\s+(\S+)\s+REG_SZ\s+(\{[0-9A-Fa-f-]+\})') { $g1 = $Matches[2]; if ($g1 -notlike '{7C3A9E52*') { $gl += $g1 } } }
+    $parts = @()
+    foreach ($g in ($gl | Select-Object -First 2)) {
+        $s1 = (((& reg query "HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$g" 2>&1) -join ' ') -replace '\s+', ' ')
+        $s2 = (((& reg query "HKLM\Software\Classes\CLSID\$g\InprocServer32" 2>&1) -join ' ') -replace '\s+', ' ')
+        $parts += "$g SSO=[$s1] CLSID=[$s2]"
+    }
+    $stockReg = (($parts -join ' ;; ') -replace '\s+', ' ')
+    if ($stockReg.Length -gt 520) { $stockReg = $stockReg.Substring(0, 520) }
+} catch { $stockReg = 'threw' }
+$ourSso = 'na'
+try {
+    $o1 = (((& reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" 2>&1) -join ' ') -replace '\s+', ' ')
+    $o2 = (((& reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" 2>&1) -join ' ') -replace '\s+', ' ')
+    $ourSso = "SSO=[$o1] DELAY=[$o2]"
+    if ($ourSso.Length -gt 300) { $ourSso = $ourSso.Substring(0, 300) }
+} catch { $ourSso = 'threw' }
+Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; restart: {4}; crashNow: [{11}]; wer: [{12}]; expNow: [{13}]; stockSSODL: [{10}]; tl: [{14}]; diagg: [{15}]; widgets: {5}; {6}; hklm: {7}; reg: [{16}]; stockreg: [{18}] oursso: [{19}] delayAll: [{17}]" -f $loadProbe, $shimExp, $diagMain, $ccRes, $restartPath, $wl2, $regShort, $hklmRes, $expMods, $enumMods, $stockMods, $crashTail2, $evLine, $expNow, ($expTl -join ' '), $hostDiag, $regBack, $delayAll, $stockReg, $ourSso)
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null

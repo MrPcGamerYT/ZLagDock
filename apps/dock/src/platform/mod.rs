@@ -1217,6 +1217,15 @@ impl Layered {
         }
     }
 
+    /// Surface alpha at a client pixel (0 outside): the vanish probe reads the bar's own
+    /// pixels to tell a blank surface from a covered window.
+    pub fn alpha_at(&self, x: i32, y: i32) -> u8 {
+        if self.bits.is_null() || x < 0 || y < 0 || x >= self.size.cx || y >= self.size.cy {
+            return 0;
+        }
+        unsafe { (*self.bits.add((y * self.size.cx + x) as usize)).a }
+    }
+
     pub fn shown_at(&self) -> POINT {
         POINT { x: self.pos.x + self.off.x, y: self.pos.y + self.off.y }
     }
