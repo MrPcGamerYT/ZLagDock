@@ -1275,13 +1275,18 @@ impl Layered {
         self.stamp_solids();
         self.stamp_holes();
         if !self.bits.is_null() {
-            let mut m = 0u8;
-            let mut i = 0usize;
-            while i < (self.size.cx.max(0) * self.size.cy.max(0)) as usize {
-                m = m.max(unsafe { (*self.bits.add(i)).a });
-                i += 257;
+            static LASTP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let nowp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            if nowp >= LASTP.load(std::sync::atomic::Ordering::Relaxed) + 1 {
+                LASTP.store(nowp, std::sync::atomic::Ordering::Relaxed);
+                let mut m = 0u8;
+                let mut i = 0usize;
+                while i < (self.size.cx.max(0) * self.size.cy.max(0)) as usize {
+                    m = m.max(unsafe { (*self.bits.add(i)).a });
+                    i += 257;
+                }
+                crate::widgets::diaglog(&format!("push: hw={} {}x{} full={} dirty={}x{} maxalpha={m}", self.hwnd.0 as isize, self.size.cx, self.size.cy, self.full as u8, dirty.right - dirty.left, dirty.bottom - dirty.top));
             }
-            spite(&format!("push: sample maxalpha={m}"));
         }
         let (src, at) = (POINT::default(), self.shown_at());
         let blend = self.blend();

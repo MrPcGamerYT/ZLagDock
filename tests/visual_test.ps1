@@ -443,7 +443,7 @@ try {
     if (Test-Path $dlp9) {
         $stl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) st:*" } | Select-Object -Last 5) -replace '^pid=\d+ ', '')
         $rxl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) render:*" -or $_ -like "pid=$($dock.Id) shift:*" -or $_ -like "pid=$($dock.Id) rn:*" -or $_ -like "pid=$($dock.Id) dockrender:*" -or $_ -like "pid=$($dock.Id) place:*" -or $_ -like "pid=$($dock.Id) nchittest:*" } | Select-Object -Last 4) -replace '^pid=\d+ ', '')
-        $pul = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) push: sample*" } | Select-Object -Last 3) -replace '^pid=\d+ ', '')
+        $pul = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) push: hw*" } | Select-Object -Last 4) -replace '^pid=\d+ ', '')
         $drl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) draw: region*" } | Select-Object -Last 2) -replace '^pid=\d+ ', '')
         if ($rxl.Count) { $stl += $rxl }
         $plc9 = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) place:*" })).Count
