@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use windows::Win32::Foundation::{HWND, POINT, RECT, SIZE};
+use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos};
 
 /// Gap between the bar and the screen edge (logical px).
 pub const EDGE_GAP: f32 = 10.0;
@@ -883,6 +884,7 @@ impl Dock {
         if let Some(b) = self.behind.as_ref().filter(|_| !self.hidden) {
             b.show(true);
             self.layer.raise(); // and it right under
+            self.layer_over_behind();
         }
         self.behind.is_some()
     }
@@ -2098,8 +2100,19 @@ impl Dock {
                 b.show(!hidden);
             }
             self.layer.show(!hidden);
+            if !hidden {
+                self.layer_over_behind();
+            }
         }
         self.stlog();
+    }
+
+    /// The bar right over its backdrop, whatever order they were shown in: the backdrop's
+    /// blurred copy of what's behind would hide the bar itself if it rode on top.
+    fn layer_over_behind(&self) {
+        if let Some(b) = &self.behind {
+            unsafe { _ = SetWindowPos(self.layer.hwnd, Some(b.hwnd()), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+        }
     }
 
     /// Temporary: the tuck/visibility state, when anything in it changed (the visual test reads

@@ -1285,7 +1285,8 @@ impl Layered {
                     m = m.max(unsafe { (*self.bits.add(i)).a });
                     i += 257;
                 }
-                crate::widgets::diaglog(&format!("push: hw={} {}x{} full={} dirty={}x{} maxalpha={m}", self.hwnd.0 as isize, self.size.cx, self.size.cy, self.full as u8, dirty.right - dirty.left, dirty.bottom - dirty.top));
+                let dst = self.shown_at();
+                crate::widgets::diaglog(&format!("push: hw={} {}x{} full={} dirty={}x{} dst={},{} maxalpha={m}", self.hwnd.0 as isize, self.size.cx, self.size.cy, self.full as u8, dirty.right - dirty.left, dirty.bottom - dirty.top, dst.x, dst.y));
             }
         }
         let (src, at) = (POINT::default(), self.shown_at());

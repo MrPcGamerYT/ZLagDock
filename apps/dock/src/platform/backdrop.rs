@@ -186,6 +186,10 @@ impl Backdrop {
         matches!(&self.paint, Paint::Live(c) if c.lens.lost())
     }
 
+    pub fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+
     pub fn show(&self, on: bool) {
         unsafe { _ = ShowWindow(self.hwnd, if on { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
         if let Paint::Live(c) = &self.paint {
