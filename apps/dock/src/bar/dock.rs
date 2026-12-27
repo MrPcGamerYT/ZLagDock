@@ -1423,12 +1423,10 @@ impl Dock {
         // pixel of the bar is dock territory, even the faded ones, so the bar never feels
         // unclickable. Floating docks stay per-bubble: their empty gaps are really transparent,
         // so clicks pass through to whatever is behind (a maximized app, the desktop).
-        let solid: Vec<RECT> = if self.shape == Shape::Full {
-            self.placed.iter().map(|p| self.screen_rect(p.x, self.bar_y, p.x + p.w, self.bar_y + self.bar_h)).reduce(|a, b| RECT { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) }).into_iter().collect()
-        } else {
-            self.placed.iter().map(|p| self.screen_rect(p.x, self.bar_y, p.x + p.w, self.bar_y + self.bar_h)).collect()
-        };
-        self.layer.solid_rects(&solid);
+        // No solid overrides: only pixels the dock actually drew (alpha >= 16) take the click.
+        // Transparent gaps and faded backgrounds are really transparent, so clicks fall through to
+        // the app behind instead of hitting the dock's invisible ghost.
+        self.layer.solid_rects(&[]);
         // Rest centres relative to the row centre (what the magnifier works in); a split Start sits in its bubble.
         let start_cx = start_x + self.tile / 2.0;
         // Scrolled apps move by the scroll; Start (row 0) stays.
