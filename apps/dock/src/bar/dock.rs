@@ -2125,7 +2125,7 @@ impl Dock {
             self.maxcov as u8, self.pointer.is_some() as u8, self.arr.is_some() as u8, self.pan, self.layer.alpha,
             self.layer.melt.len(), self.layer.cast.is_some() as u8, self.layer.whole as u8, self.tuck.gone as u8, self.tuck.at(), self.wpos.row_count(),
             self.bubbles.row_count(), b0.as_ref().map_or(0.0, |b| b.x), b0.as_ref().map_or(0.0, |b| b.w), b0.as_ref().map_or(0.0, |b| b.gl), self.tiles.row_count(),
-            (self.ui.get_tint().alpha() * 255.0) as u8, self.ui.get_glass_image().size().width as i32,
+            self.ui.get_tint().alpha(), self.ui.get_glass_image().size().width as i32,
             self.behind.as_ref().map_or(0, |b| if Backdrop::is_lens(b) { 2 } else { 1 }), (self.shell_alpha * 100.0) as i32,
             up(0), up(1), up(2), self.grown.len(), self.poured);
         if s != self.last_st {
