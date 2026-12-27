@@ -2149,7 +2149,7 @@ impl Dock {
             Some(b) => (unsafe { GetWindow(self.layer.hwnd, GW_HWNDNEXT) }.is_ok_and(|n| n == b.hwnd())) as u8,
             None => 9,
         };
-        let s = format!("st: sm={} au={}{} hid={} cov={} ful={} mx={} ptr={} arr={} pan={:.0} a={} melt={} cast={} wh={} gone={} t={:.2} rows={} bub={}({:.0},{:.0},{:.0}) tls={} tintA={} gimg={} beh={} sa={} up={:.2}/{:.2}/{:.2} grw={} por={:.2} s0={} s1={} ord={} cop={} off={},{}\",
+        let s = format!("st: sm={} au={}{} hid={} cov={} ful={} mx={} ptr={} arr={} pan={:.0} a={} melt={} cast={} wh={} gone={} t={:.2} rows={} bub={}({:.0},{:.0},{:.0}) tls={} tintA={} gimg={} beh={} sa={} up={:.2}/{:.2}/{:.2} grw={} por={:.2} s0={} s1={} ord={} cop={} off={},{}",
             self.smart as u8, self.auto.0 as u8, self.auto.1 as u8, self.hidden as u8, self.covered() as u8, self.full as u8,
             self.maxcov as u8, self.pointer.is_some() as u8, self.arr.is_some() as u8, self.pan, self.layer.alpha,
             self.layer.melt.len(), self.layer.cast.is_some() as u8, self.layer.whole as u8, self.tuck.gone as u8, self.tuck.at(), self.wpos.row_count(),
