@@ -444,6 +444,7 @@ try {
         $stl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) st:*" } | Select-Object -Last 5) -replace '^pid=\d+ ', '')
         $rxl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) render:*" -or $_ -like "pid=$($dock.Id) shift:*" -or $_ -like "pid=$($dock.Id) rn:*" -or $_ -like "pid=$($dock.Id) push:*" -or $_ -like "pid=$($dock.Id) dockrender:*" -or $_ -like "pid=$($dock.Id) place:*" -or $_ -like "pid=$($dock.Id) draw:*" -or $_ -like "pid=$($dock.Id) nchittest:*" } | Select-Object -Last 4) -replace '^pid=\d+ ', '')
         if ($rxl.Count) { $stl += $rxl }
+        $plc9 = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) place:*" })).Count
         $gtl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) gaps*" } | Select-Object -Last 2) -replace '^pid=\d+ ', '')
         $stTail = ($stl -join ' | ')
         if ($gtl.Count) { $stTail += ' | ' + ($gtl -join ' | ') }
@@ -451,7 +452,7 @@ try {
 } catch { $stTail = 'threw' }
 $hovC = @()
 try { [ZT]::Move(450, $bar.PillY); Start-Sleep -Seconds 2; foreach ($off3 in @(75, 85)) { $hovC += @(Get-Segments ($bar.T + $off3)).Count } } catch { $hovC = @('threw') }
-Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] hov2=[{5}] bw={6} st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail, ($hovC -join ','), $bwRect))
+Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] hov2=[{5}] bw={6} plc={7} st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail, ($hovC -join ','), $bwRect, $plc9))
 Save-Screen '04-hidden-panel-open'
 [ZT]::Move(60, 60); Start-Sleep -Milliseconds 1200
 $wFull = Row-W

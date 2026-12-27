@@ -468,6 +468,14 @@ unsafe extern "system" fn layered_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_NCHITTEST => {
             let (x, y) = ((lp.0 & 0xffff) as i16 as i32, ((lp.0 >> 16) & 0xffff) as i16 as i32);
+            {
+                static LASTH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                if now >= LASTH.load(std::sync::atomic::Ordering::Relaxed) + 3 {
+                    LASTH.store(now, std::sync::atomic::Ordering::Relaxed);
+                    crate::widgets::diaglog(&format!("nchittest at {x},{y} hw={} tid={:?} holes={} solids={}", h.0 as isize, std::thread::current().id(), HOLES.with_borrow(|v| v.iter().filter(|(w, _)| *w == h.0 as isize).count()), SOLIDS.with_borrow(|v| v.iter().filter(|w| w.0 == h.0 as isize).count())));
+                }
+            }
             if HOLES.with_borrow(|v| v.iter().any(|(w, r)| *w == h.0 as isize && x >= r.left && x < r.right && y >= r.top && y < r.bottom))
                 || HOLE1.with_borrow(|v| v.iter().any(|(w, r)| *w == h.0 as isize && x >= r.left && x < r.right && y >= r.top && y < r.bottom))
             {
