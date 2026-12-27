@@ -191,7 +191,7 @@ fn install_show_hook() {
     use std::sync::Once;
     
     static HOOK: Once = Once::new();
-    static mut HOOK_READY: AtomicBool = AtomicBool::new(false);
+    static HOOK_READY: AtomicBool = AtomicBool::new(false);
     
     HOOK.call_once(|| {
         _ = std::thread::Builder::new().name("taskbar".into()).spawn(move || unsafe {
@@ -207,7 +207,7 @@ fn install_show_hook() {
     // Wait up to 500ms for the hook to be ready
     let start = std::time::Instant::now();
     while start.elapsed() < Duration::from_millis(500) {
-        if unsafe { HOOK_READY.load(Ordering::Acquire) } {
+        if HOOK_READY.load(Ordering::Acquire) {
             return;
         }
         std::thread::sleep(Duration::from_millis(10));
