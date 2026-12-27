@@ -377,14 +377,14 @@ impl Dock {
             zones.push((Target::Row, self.bar_x, self.bar_w, 0.0));
         }
         if self.apart {
-            zones.retain(|z| matches!(z.0, Target::Card(_))); // in Islands nothing goes inside the bar
+            zones.retain(|z| matches!(z.0, Target::Card(_) | Target::Tray)); // in Islands only tray icons go back (arr_begin)
         }
         Snap { bubbles, zones, wl: self.wl.clone(), wbox: self.wbox.iter().map(|b| (b.0, b.1)).collect(), full, spread: self.shape == Shape::Spread, side: self.main_at }
     }
 
     /// A press on `g` at `x0` became a drag.
     fn arr_begin(&self, g: &Grab, x0: f32) -> Option<Drag> {
-        let snap = self.arr_snap();
+        let mut snap = self.arr_snap();
         let (carry, bx, bw) = match g {
             Grab::Widget(i) => {
                 let b = *snap.wbox.get(*i)?;
@@ -400,6 +400,17 @@ impl Dock {
                 (carry, x, w)
             }
         };
+        // One of Windows' icons taken out: the tray must always be there to drop it back on, in any
+        // design, even emptied, and over its whole width.
+        let icon = carry.and_then(|i| snap.wl.get(i)).is_some_and(|l| self.saved().widgets.iter().any(|w| w.id == l.id && cfg::icon_of(&w.kind).is_some()));
+        if icon {
+            match snap.zones.iter_mut().find(|z| z.0 == Target::Tray) {
+                Some(z) => z.3 = 0.0,
+                None => snap.zones.insert(0, (Target::Tray, self.tray_x - 16.0, 32.0, 0.0)),
+            }
+        } else if self.apart {
+            snap.zones.retain(|z| z.0 != Target::Tray);
+        }
         Some(Drag { grab: g.clone(), carry, x0, bx, bw, x: x0, away: false, to: None, snap })
     }
 

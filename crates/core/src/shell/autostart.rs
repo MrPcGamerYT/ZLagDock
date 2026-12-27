@@ -121,18 +121,27 @@ fn shim_register(exe: &Path) {
         return;
     }
     let dll = dll.display().to_string();
-    // Every form Explorer might look for, rewritten always (an install that moved must not
-    // keep pointing at the old folder): the shell-service-object key itself, the delay-load
-    // list in both shapes (a value named by the CLSID, and one named with the CLSID as data),
-    // and the standard per-user COM registration the delay list activates through.
-    let server = format!("{SSO}\\{SHIM_CLSID}\\InprocServer32");
-    let _ = set_at(&server, "", &dll);
-    let _ = set_at(&server, "ThreadingModel", "Apartment");
+    // Every form Explorer looks for, rewritten always (an install that moved must not keep
+    // pointing at the old folder): the shell-service-object key itself (its name and
+    // `AutoStart`, which is what Explorer reads at shell start), the delay-load list in both
+    // shapes (a value named by the CLSID, and one named with the CLSID as data), and the
+    // standard per-user COM registration those activate through.
+    let sso = format!("{SSO}\\{SHIM_CLSID}");
+    let _ = set_at(&sso, "", "Z LAG Dock");
+    let _ = set_at(&sso, "AutoStart", "");
     let _ = set_at(DELAY, "ZLagDock", SHIM_CLSID);
     let _ = set_at(DELAY, SHIM_CLSID, "");
     let clsid = format!("Software\\Classes\\CLSID\\{SHIM_CLSID}\\InprocServer32");
     let _ = set_at(&clsid, "", &dll);
     let _ = set_at(&clsid, "ThreadingModel", "Apartment");
+}
+
+/// The proxy shim for `exe` is installed and registered, so Explorer will load it at shell
+/// start: the dock can then wait for the hosted instance instead of taking over as an exe.
+pub fn shim_registered(exe: &Path) -> bool {
+    exe.with_file_name("ZLagDockShim.dll").exists()
+        && get_at(&format!("{SSO}\\{SHIM_CLSID}"), "AutoStart").is_some()
+        && get_at(&format!("Software\\Classes\\CLSID\\{SHIM_CLSID}\\InprocServer32"), "").is_some()
 }
 
 fn shim_unregister() {

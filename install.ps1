@@ -22,7 +22,7 @@ param([switch]$Stable, [switch]$Yes, [switch]$Uninstall)
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
     $Repo = 'MrPcGamerYT/ZLagDock'
-    $Key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ZLagDock'
+    $Key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Z LAG Dock'
     $Nightly = -not ($Stable -or [bool]$env:ZLAGDOCK_STABLE)
     $Yes = $Yes -or [bool]$env:ZLAGDOCK_YES
     $es = (Get-UICulture).TwoLetterISOLanguageName -eq 'es'
@@ -144,7 +144,7 @@ param([switch]$Stable, [switch]$Yes, [switch]$Uninstall)
         Note ((T 'Installer exit code: ' 'Código de salida del instalador: ') + "$code, $meaning")
         $reg = Get-ItemProperty $Key -ErrorAction SilentlyContinue
         Note ((T 'Registered in Windows: ' 'Registrado en Windows: ') + $(if ($reg) { $reg.DisplayVersion } else { T 'no' 'no' }))
-        $target = Join-Path $env:LOCALAPPDATA 'ZLagDock'
+        $target = Join-Path $env:LOCALAPPDATA 'Z LAG Dock'
         $files = @('ZLagDock.exe', 'ZLagDock-settings.exe') | Where-Object { Test-Path (Join-Path $target $_) }
         Note ((T 'Files in ' 'Archivos en ') + $target + ': ' + $(if ($files) { $files -join ', ' } else { T 'none' 'ninguno' }))
         $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -222,11 +222,21 @@ param([switch]$Stable, [switch]$Yes, [switch]$Uninstall)
             $shimDll = Join-Path (Split-Path $exe) 'ZLagDockShim.dll'
             if (Test-Path $shimDll) {
                 $clsid = '{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}'
-                $sso = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid\InprocServer32"
+                # Explorer's shell service object: its own key (name + AutoStart), the
+                # delay-load list, and the COM class it creates the object through.
+                $sso = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid"
+                if (Test-Path "$sso\InprocServer32") { Remove-Item "$sso\InprocServer32" -Recurse -Force }
                 New-Item $sso -Force | Out-Null
-                Set-ItemProperty $sso '(Default)' $shimDll
-                Set-ItemProperty $sso ThreadingModel Apartment
-                Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad' ZLagDock $clsid
+                Set-ItemProperty $sso '(Default)' 'Z LAG Dock'
+                New-ItemProperty $sso -Name AutoStart -Value '' -PropertyType String -Force | Out-Null
+                $com = "HKCU:\Software\Classes\CLSID\$clsid\InprocServer32"
+                New-Item $com -Force | Out-Null
+                Set-ItemProperty $com '(Default)' $shimDll
+                Set-ItemProperty $com ThreadingModel Apartment
+                $delay = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad'
+                New-Item $delay -Force | Out-Null
+                Set-ItemProperty $delay ZLagDock $clsid
+                Set-ItemProperty $delay $clsid ''
             }
         }
         Write-Host ''

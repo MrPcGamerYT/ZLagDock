@@ -62,17 +62,34 @@ fn signal_host() -> bool {
     }
 }
 
-/// At logon the hosted dock may not have created its event yet (Explorer loads the proxy DLL
-/// during shell start, the task and the Run value right after): ask for a few seconds before
-/// deciding there is no host and becoming a process dock.
-fn signal_host_wait() -> bool {
-    for _ in 0..30 {
+/// Ask for the hosted dock for up to `tries` tenths of a second: Explorer loads the proxy DLL
+/// while the shell starts, and the task and the Run value can come before it is there.
+fn signal_host_wait(tries: u32) -> bool {
+    for _ in 0..tries {
         if signal_host() {
             return true;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     false
+}
+
+/// The event a hosted dock holds open only while the dock runs: a plain start reads it to tell
+/// a running dock (open Settings below) from a dormant one (wake it, no new exe dock).
+fn host_running() -> bool {
+    unsafe {
+        match OpenEventW(EVENT_MODIFY_STATE, false, windows::core::w!(r"Local\ZLagDockRunning")) {
+            Ok(h) => {
+                _ = CloseHandle(h);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
+fn running_event() -> HANDLE {
+    unsafe { CreateEventW(None, true, false, windows::core::w!(r"Local\ZLagDockRunning")).unwrap_or_default() }
 }
 
 /// The restart event, created once (manual reset: a signal waits until [`hosted_entry`] resets it
@@ -93,9 +110,18 @@ pub fn hosted_entry(module: usize) -> i32 {
     zlagdock_core::shell::apps::set_hosted(true);
     set_exe_path(exe_beside());
     let ev = restart_event();
+    let mut backoff = 2000u32;
     loop {
+        // Open only while the dock runs: a plain start in that time means "already running".
+        let running = running_event();
+        let started = std::time::Instant::now();
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| entry(vec!["ZLagDock".into(), "--autostart".into()], true)));
         let crashed = run.is_err();
+        unsafe {
+            if !running.0.is_null() {
+                _ = CloseHandle(running);
+            }
+        }
         if crashed {
             // The panic hook restores the shell as it unwinds; belt and braces if it died doing so.
             zlagdock_core::shell::tray::stop();
@@ -105,10 +131,22 @@ pub fn hosted_entry(module: usize) -> i32 {
         }
         unsafe {
             _ = ResetEvent(ev);
-            // A crash is not a quit: bring the dock back on its own in a moment (the wait is
-            // also the backoff, so a dock that dies at once doesn't spin inside Explorer),
-            // instead of staying down until something asks again. A clean exit waits for the ask.
-            _ = WaitForSingleObject(ev, if crashed { 2000 } else { INFINITE });
+            // A crash is not a quit: bring the dock back on its own after a pause instead of
+            // staying down until something asks again. The pause doubles while the dock dies at
+            // once (up to a minute), so a broken dock doesn't burn a core inside Explorer; one
+            // that ran for a while starts its pause over. A clean exit waits for the ask.
+            let wait = if crashed {
+                if started.elapsed() < std::time::Duration::from_secs(5) {
+                    backoff = (backoff * 2).min(60_000);
+                } else {
+                    backoff = 2000;
+                }
+                backoff
+            } else {
+                backoff = 2000;
+                INFINITE
+            };
+            _ = WaitForSingleObject(ev, wait);
         }
     }
 }
@@ -152,6 +190,8 @@ fn exe_beside() -> PathBuf {
 /// The single-instance mutex's handle when this process took it (leaked: it guards the dock
 /// for the process's life; a hosted re-entry finds it here and simply runs on).
 static DOCK_MUTEX: OnceLock<usize> = OnceLock::new();
+/// The shell-restore panic hook, installed once: a hosted restart must not wrap it again.
+static SHELL_HOOK: std::sync::Once = std::sync::Once::new();
 
 /// Take the dock's single-instance mutex. False: this process holds it now. True: another
 /// instance holds it. A plain start exits at once; the hosted dock waits for the holder to go
@@ -211,8 +251,19 @@ pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
     if has("--logon") && !autostart::logon_allowed(&exe) {
         return 0;
     }
-    if shell && !hosted && (has("--autostart") || has("--logon")) && signal_host_wait() {
-        return 0; // a hosted dock is the instance (it ignores the signal while running)
+    if shell && !hosted && (has("--autostart") || has("--logon")) {
+        // Let Explorer come up and load its shell service object (the proxy DLL) first: at logon
+        // the task starts before the shim, and taking the mutex first is what left the exe as
+        // the dock while the hosted instance gave up on the mutex.
+        autostart::wait_for_shell();
+        let tries = if autostart::shim_registered(&exe) { 150 } else { 30 };
+        if signal_host_wait(tries) {
+            return 0; // a hosted dock is the instance (it ignores the signal while running)
+        }
+    } else if shell && !hosted && !has("--updated") && !has("--dev-overlay") && !host_running() && signal_host() {
+        // A plain start (Start menu) with the proxy host dormant in Explorer: wake that dock
+        // instead of running another exe. Running, the mutex below opens Settings.
+        return 0;
     }
     // Held (leaked) until the process exits. Created in hosted mode too, so a plain second
     // start from the Start menu finds it and opens Settings instead of a second dock; a hosted
@@ -233,15 +284,18 @@ pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
     zlagdock_core::presets::recover_peek();
     if shell {
         platform::SHELL.store(true, Ordering::Relaxed);
-        // Give the taskbar back even if we crash.
-        let default_hook = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            zlagdock_core::shell::tray::stop();
-            taskbar::restore();
-            debloat::restore(); // Windows' Start, search... as they were
-            popups::banners::give_back();
-            default_hook(info);
-        }));
+        // Give the taskbar back even if we crash. Once: a hosted restart runs this again, and
+        // wrapping the hook each time nested another copy that ran the restore over and over.
+        SHELL_HOOK.call_once(|| {
+            let default_hook = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                zlagdock_core::shell::tray::stop();
+                taskbar::restore();
+                debloat::restore(); // Windows' Start, search... as they were
+                popups::banners::give_back();
+                default_hook(info);
+            }));
+        });
         if has("--autostart") && !hosted {
             autostart::wait_for_shell();
             std::thread::spawn(autostart::watch_shell);

@@ -595,7 +595,9 @@ pub fn init() {
         zlagdock_core::shell::apps::mark_own(h.0 as isize);
         zlagdock_core::shell::sysicons::watch_power(h);
     }
-    slint::platform::set_platform(Box::new(Plat)).unwrap();
+    // Hosted, a restart (after a crash or a quit) runs this again on the same thread, where the
+    // platform is already set: that's an error to ignore, not to panic on (it looped for good).
+    _ = slint::platform::set_platform(Box::new(Plat));
     zlagdock_core::bus::set_sink(BusSink);
 }
 
@@ -1172,8 +1174,28 @@ impl Layered {
         BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: self.alpha, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() }
     }
 
+    /// Windows passes the pointer through alpha-0 pixels before WM_NCHITTEST is ever asked, so the
+    /// marked solids get the faintest alpha there is (invisible) where nothing is drawn.
+    fn stamp_solids(&mut self) {
+        if self.bits.is_null() {
+            return;
+        }
+        let (h, at, w, ht) = (self.hwnd.0 as isize, self.pos, self.size.cx, self.size.cy);
+        SOLIDS.with_borrow(|v| {
+            for (_, r) in v.iter().filter(|x| x.0 == h) {
+                for y in (r.top - at.y).max(0)..(r.bottom - at.y).min(ht) {
+                    for x in (r.left - at.x).max(0)..(r.right - at.x).min(w) {
+                        let px = unsafe { &mut *self.bits.add((y * w + x) as usize) };
+                        px.a = px.a.max(1);
+                    }
+                }
+            }
+        });
+    }
+
     /// The buffer to the screen, changed inside `dirty` (all of it when it's new, or the window moved).
     fn push(&mut self, dirty: RECT) {
+        self.stamp_solids();
         let (src, at) = (POINT::default(), self.shown_at());
         let blend = self.blend();
         let info = UPDATELAYEREDWINDOWINFO {
@@ -1285,13 +1307,21 @@ impl Layered {
         });
     }
 
-    /// Keep the pointer for `r` (screen px) even where this window draws almost nothing.
-    pub fn solid_rect(&self, r: Option<RECT>) {
+    /// Keep the pointer for each of `rects` (screen px) even where this window draws nothing.
+    pub fn solid_rects(&mut self, rects: &[RECT]) {
         let h = self.hwnd.0 as isize;
-        SOLIDS.with_borrow_mut(|v| {
-            v.retain(|x| x.0 != h);
-            v.extend(r.filter(|r| r.right > r.left && r.bottom > r.top).map(|r| (h, r)));
+        let new: Vec<(isize, RECT)> = rects.iter().filter(|r| r.right > r.left && r.bottom > r.top).map(|&r| (h, r)).collect();
+        let changed = SOLIDS.with_borrow_mut(|v| {
+            let same = v.iter().filter(|x| x.0 == h).eq(new.iter());
+            if !same {
+                v.retain(|x| x.0 != h);
+                v.extend(new);
+            }
+            !same
         });
+        if changed && !self.bits.is_null() && !self.full {
+            self.push(RECT { left: 0, top: 0, right: self.size.cx, bottom: self.size.cy });
+        }
     }
 
     /// Hear drags over this window (`Msg::DragOver` / `DragLeave`) and, with `pin`, take dropped
@@ -1844,5 +1874,17 @@ mod passage_tests {
         assert_eq!(go.at(0.0), Some(half));
         let end = go.at(Passage::OUT * 0.999).unwrap();
         assert!(end.0 < 0.01 && end.1 > 0.99 && go.at(Passage::OUT).is_none());
+    }
+}
+
+#[cfg(test)]
+mod fix_tests {
+    use super::*;
+
+    /// A hosted restart runs `init` again on the same thread: it must not panic.
+    #[test]
+    fn init_twice_survives() {
+        init();
+        init();
     }
 }

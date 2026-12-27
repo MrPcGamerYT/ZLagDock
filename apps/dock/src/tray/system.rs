@@ -320,9 +320,12 @@ impl System {
     }
 
     /// Goes on the bar by itself the first time it shows (`pin_status`): Some(false) at the start
-    /// of the pins (the status icons), Some(true) at the end (the bell, as Windows 11 places it).
+    /// of the pins, Some(true) at the end (the bell, as Windows 11 places it). Windows' everyday
+    /// icons (sound, network, battery, Bluetooth) stay outside the hidden-icons panel by default,
+    /// as they do on Windows' own taskbar; dragged into the panel they stay there (`drop_icon`).
     pub(super) fn auto_pin(self) -> Option<bool> {
         match self {
+            System::Volume | System::Network | System::Power | System::Bluetooth => Some(false),
             s if s.status() => Some(false),
             System::Notifications => Some(true),
             // Windows 11 puts it first, before the network and volume.

@@ -152,18 +152,26 @@ pub fn default_click(name: &str) -> &'static str {
     if QS_ICONS.contains(&name) { "auto" } else { "flyout" }
 }
 
-/// A saved click as it acts: "auto" detects this Windows — Quick Settings where its panel
-/// links are registered (Windows 11 24H2, build 26100+), our own panel below that, where the
-/// links only bring up an error dialog. A click always works, stock-style where stock works.
+/// A saved click as it acts: "auto" detects this Windows — Windows' own flyout where it works
+/// for that icon (the Wi-Fi list on Windows 10 and 11; Quick Settings for the Quick Settings
+/// icons on Windows 11), our own panel below that, where stock opens nothing (Windows 10's
+/// sound, Bluetooth and power). A click always works, stock-style where stock works.
 pub fn resolve_click<'a>(name: &str, click: &'a str) -> std::borrow::Cow<'a, str> {
     if click != "auto" {
         return std::borrow::Cow::Borrowed(click);
     }
-    if QS_ICONS.contains(&name) && crate::shell::flyouts::os_build() < 26100 {
+    if QS_ICONS.contains(&name) && crate::shell::flyouts::os_build() < stock_from(name) {
         std::borrow::Cow::Borrowed("panel")
     } else {
         std::borrow::Cow::Borrowed("flyout")
     }
+}
+
+/// The first Windows build whose own flyout `name` opens: Windows 11 (Quick Settings, with
+/// Win+A where the link has no handler). Windows 10 has the network flyout too; its other
+/// Quick Settings icons fall back to our panel.
+fn stock_from(name: &str) -> u32 {
+    if name == "network" { 0 } else { 22000 }
 }
 
 /// The tray icons that were widgets of their own before schema 2 (`take_out_widgets`).
@@ -860,8 +868,9 @@ pub fn parse(text: Option<&str>) -> Settings {
         }
     }
     if !(schema >= 7.0) {
-        // How the bar hides, from the old switches: off was "never"; on was the tuck, which is
-        // now the opt-in "auto" (the new default is "smart": up and on top until a maximized app).
+        // How the bar hides, from the old switch: off was "never"; on becomes "smart" (up and
+        // on top until a maximized app covers the monitor), never the old tuck that hid by
+        // itself. The tuck is the opt-in "auto" now; fresh installs default to "smart" too.
         s.hide_mode = if s.auto_hide { "smart".into() } else { "never".into() };
         // The Quick Settings icons' saved default click ("flyout") becomes "auto": stock Quick
         // Settings where this Windows takes it, our panel where it doesn't.

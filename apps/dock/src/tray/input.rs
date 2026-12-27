@@ -283,8 +283,8 @@ impl Tray {
             self.pins = rest;
         } else {
             self.pins = rest;
-            // A status icon (or the bell) taken off the bar stays in the hidden icons (`pin_status`
-            // skips those in `order`).
+            // An icon that pins itself on the bar by default stays in the hidden icons once taken
+            // off (`pin_status` skips those in `order`).
             if System::of(&id).and_then(System::auto_pin).is_some() && !self.order.contains(&id) {
                 self.order.push(id.clone());
             }
@@ -367,6 +367,9 @@ impl Tray {
                 // Its panel is this one: don't reopen Windows' over it when ours is the way.
                 if &*eff != "panel" {
                     self.run_click(s, &eff, &c.command);
+                } else {
+                    // Our own panel, where the icon was (app.rs, after `panel_msg`).
+                    self.click_panel = self.rect_of(id, ctx).map(|r| (s.name(), r));
                 }
                 return self.close();
             }

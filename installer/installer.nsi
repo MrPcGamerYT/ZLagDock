@@ -128,10 +128,12 @@ LangString deleteAppData ${LANG_SPANISHINTERNATIONAL} "Eliminar también los aju
 
 ; ---- Shell helpers (System plugin: results only in $0-$9) ----
 
-; Registers the proxy shim with Explorer (per user): HKCU ShellServiceObjects + delay-load.
+; Registers the proxy shim with Explorer (per user): HKCU ShellServiceObjects (name + AutoStart),
+; the delay-load list, and the COM class Explorer creates the object through.
 !macro ShimRegister
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}\InprocServer32" "" "$INSTDIR\ZLagDockShim.dll"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}\InprocServer32" "ThreadingModel" "Apartment"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}\InprocServer32"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}" "" "Z LAG Dock"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}" "AutoStart" ""
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" "ZLagDock" "${SHIMCLSID}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" "${SHIMCLSID}" ""
   WriteRegStr HKCU "Software\Classes\CLSID\${SHIMCLSID}\InprocServer32" "" "$INSTDIR\ZLagDockShim.dll"
@@ -288,6 +290,14 @@ Section Install
   ${If} $ZLagDockRunSaved != ""
     WriteRegStr HKCU "${RUNKEY}" "${PRODUCTNAME}" '"$INSTDIR\ZLagDock.exe" --autostart'
     !insertmacro ShimRegister
+  ${ElseIf} $UpdateMode <> 1
+    ; A fresh silent or passive install has no finish page: start with Windows (the finish page's
+    ; default) and the proxy shim are written here. An interactive install's finish page decides.
+    ${If} $PassiveMode = 1
+    ${OrIf} ${Silent}
+      WriteRegStr HKCU "${RUNKEY}" "${PRODUCTNAME}" '"$INSTDIR\ZLagDock.exe" --autostart'
+      !insertmacro ShimRegister
+    ${EndIf}
   ${EndIf}
 
   ${If} $PassiveMode = 1
@@ -338,6 +348,8 @@ Function ZLagDockFinishLeave
     DeleteRegValue HKCU "${RUNKEY}" "${PRODUCTNAME}"
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" "ZLagDock"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" "${SHIMCLSID}"
+    DeleteRegKey HKCU "Software\Classes\CLSID\${SHIMCLSID}"
   ${EndIf}
 FunctionEnd
 
@@ -408,6 +420,8 @@ Section Uninstall
     DeleteRegValue HKCU "${RUNKEY}" "${PRODUCTNAME}"
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\${SHIMCLSID}"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" "ZLagDock"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" "${SHIMCLSID}"
+    DeleteRegKey HKCU "Software\Classes\CLSID\${SHIMCLSID}"
     ReadEnvStr $0 USERNAME
     nsExec::Exec 'schtasks /delete /tn "Z LAG Dock ($0)" /f'
     Pop $0

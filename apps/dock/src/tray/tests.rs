@@ -7,11 +7,15 @@ fn system_icons() {
     assert_eq!(System::of(r"C:\app.exe:1"), None);
     assert!(System::of(MIC).is_some_and(System::status) && !System::Volume.status());
     assert_eq!((sys_name(AWAKE), sys_name(HARDWARE)), (Some("awake"), Some("hardware")));
-    // Every icon's settings name round-trips; the bell pins itself at the end, Bluetooth doesn't.
+    // Every icon's settings name round-trips; the default system icons pin themselves on the bar,
+    // the bell at the end.
     for s in System::ALL {
         assert_eq!(System::named(s.name()), Some(s));
     }
-    assert_eq!((System::of(NOTIFY).and_then(System::auto_pin), System::Bluetooth.auto_pin(), System::Mic.auto_pin()), (Some(true), None, Some(false)));
+    assert_eq!(
+        (System::of(NOTIFY).and_then(System::auto_pin), System::Bluetooth.auto_pin(), System::Volume.auto_pin(), System::Network.auto_pin(), System::Power.auto_pin(), System::Mic.auto_pin()),
+        (Some(true), Some(false), Some(false), Some(false), Some(false), Some(false))
+    );
     assert_eq!(sys_name(BLUETOOTH), Some("bluetooth"));
 }
 

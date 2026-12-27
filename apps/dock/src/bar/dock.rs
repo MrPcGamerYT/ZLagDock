@@ -792,7 +792,8 @@ impl Dock {
             // deep), which is how it hears of F11 (`apps::watch_fullscreen`). A floating pill/spread
             // bar is an overlay too: reserving a full-width strip for a centred pill left an empty
             // band under it and stopped maximized windows short of the edge.
-            let overlay = self.auto.0 || self.shape != Shape::Full;
+            // Smart hiding leaves the screen to maximized apps too: no strip.
+            let overlay = self.auto.0 || self.smart || self.shape != Shape::Full;
             let want = (self.mon.rect, self.pos, if overlay { 0 } else { (th * k).round() as i32 });
             // A template held on the bar leaves the strip as it is: moving it resizes every
             // maximized window and wakes Windows' taskbar, and then again on letting go.
@@ -1420,8 +1421,9 @@ impl Dock {
         ui.set_hit_w(self.group.1 - self.group.0);
         // The pill itself always takes the click, even faded past the alpha hit test: a press
         // on the dock's background is the dock's, never the app behind it.
-        let solid = self.placed.iter().map(|p| self.screen_rect(p.x, self.bar_y, p.x + p.w, self.bar_y + self.bar_h)).reduce(|a, b| RECT { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) });
-        self.layer.solid_rect(solid);
+        // One rect per piece: the gaps between bubbles stay click-through.
+        let solid: Vec<RECT> = self.placed.iter().map(|p| self.screen_rect(p.x, self.bar_y, p.x + p.w, self.bar_y + self.bar_h)).collect();
+        self.layer.solid_rects(&solid);
         // Rest centres relative to the row centre (what the magnifier works in); a split Start sits in its bubble.
         let start_cx = start_x + self.tile / 2.0;
         // Scrolled apps move by the scroll; Start (row 0) stays.
@@ -1969,7 +1971,7 @@ impl Dock {
             // `covered`), then away until that app lets go; the pointer on the bar brings it back.
             if now >= self.maxcov_at {
                 self.maxcov_at = now + Duration::from_millis(200);
-                self.maxcov = zlagdock_core::shell::apps::maximized_in_front(self.layer.hwnd.0 as isize);
+                self.maxcov = zlagdock_core::shell::apps::any_maximized(self.layer.hwnd.0 as isize);
             }
             let deep = ((self.bar_h + 2.0 * self.gap) * self.mon.scale).round() as i32;
             let r = taskbar::strip_of(self.mon.rect, self.pos, deep);
@@ -1978,7 +1980,8 @@ impl Dock {
             let on_bar = self.pointer.is_some() || ((r.left..r.right).contains(&p.x) && (r.top..r.bottom).contains(&p.y));
             self.line = None;
             self.layer.shift(POINT::default(), 255);
-            self.set_hidden((self.maxcov || self.covered()) && !on_bar);
+            // A panel or menu open on the bar keeps it up while the user is using it.
+            self.set_hidden((self.maxcov || self.covered()) && !on_bar && !busy);
             return Some(Duration::from_millis(200));
         }
         if self.covered() || !self.auto.0 {
