@@ -188,13 +188,13 @@ fn save_original() {
 /// taskbar Explorer shows right after hide() (still starting at logon) cannot slip past it.
 fn install_show_hook() {
     static HOOK: std::sync::Once = std::sync::Once::new();
-    static READY: Mutex<Option<std::sync::mpsc::Receiver<()>>> = Mutex::new(None);
+    static mut READY: Option<std::sync::mpsc::Receiver<()>> = None;
     HOOK.call_once(|| {
         let (tx, rx) = std::sync::mpsc::channel();
-        *READY.lock().unwrap_or_else(|e| e.into_inner()) = Some(rx);
+        unsafe { READY = Some(rx); }
         _ = std::thread::Builder::new().name("taskbar".into()).spawn(move || unsafe {
             SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_show), 0, 0, WINEVENT_OUTOFCONTEXT);
-            if let Some(tx) = READY.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            if let Some(tx) = unsafe { READY.take() } {
                 _ = tx.send(());
             }
             let mut m = MSG::default();
@@ -203,7 +203,7 @@ fn install_show_hook() {
             }
         });
     });
-    if let Some(rx) = READY.lock().unwrap_or_else(|e| e.into_inner()).take() {
+    if let Some(rx) = unsafe { READY.take() } {
         let _ = rx.recv_timeout(Duration::from_millis(500));
     }
 }
