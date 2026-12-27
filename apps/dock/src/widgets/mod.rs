@@ -297,6 +297,16 @@ pub fn ring_px(icon: f32, line: bool) -> f32 {
 }
 
 /// An icon on the bar, the same in every widget and the tray: follows the bar's. `icon` is [`scale`].
+/// Temporary trace (removed once the taken-out glyph flow is proven in the visual test):
+/// appends one line to %TEMP%\zlagdock-diag.log.
+pub(crate) fn diaglog(msg: &str) {
+    let dir = std::env::var_os("TEMP").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("."));
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("zlagdock-diag.log")) {
+        use std::io::Write;
+        let _ = writeln!(f, "pid={} {msg}", std::process::id());
+    }
+}
+
 pub fn glyph_px(icon: f32) -> f32 {
     (icon * 0.5).round().clamp(14.0, 20.0)
 }
@@ -936,7 +946,10 @@ impl Registry {
                 d.img = g.img.clone();
                 d
             }
-            None => data(0.0, &[], &[]),
+            None => {
+                diaglog(&format!("glyph miss: {name}"));
+                data(0.0, &[], &[])
+            }
         };
         d.kind = kind.clone();
         d
@@ -945,6 +958,7 @@ impl Registry {
     /// The tray's pictures of its icons taken out onto the bar (tray.rs `take_glyphs`): their cards
     /// redraw, and the docks lay them out again if a width changed.
     pub fn set_glyphs(&mut self, g: Vec<(&'static str, TraySlot)>) {
+        diaglog(&format!("set_glyphs: [{}]", g.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(",")));
         self.glyphs = g;
         for i in 0..self.list.len() {
             if self.list[i].sys.is_some() {

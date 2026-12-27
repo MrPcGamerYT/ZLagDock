@@ -498,6 +498,7 @@ Stop-Process -Id $dock.Id -Force -ErrorAction SilentlyContinue
 Stop-Process -Id $trayApp.Id -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 Remove-Item (Join-Path $env:TEMP 'zlagdock-shim.log') -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $env:TEMP 'zlagdock-diag.log') -ErrorAction SilentlyContinue
 $bin = Split-Path $Exe -Parent
 $shimSrc = Join-Path $bin 'ZLagDockShim.dll'
 if (-not (Test-Path $shimSrc)) { $shimSrc = Join-Path $bin 'zlagdock_shim.dll' }
@@ -600,7 +601,9 @@ try {
 } catch { $wl2 = 'settings read threw: ' + $_.Exception.Message }
 $enumMods = ''
 try { foreach ($e in $exps) { $mm = @(($e.Modules | Where-Object { $_.FileName -like '*Lag*' } | ForEach-Object { $_.FileName }) -join ';'); if ($mm) { $enumMods += "pid $($e.Id): $mm " } } } catch { $enumMods = 'enum threw' }
-Record 'diag-sec6' $true ("loadprobe: {0}; shimlog: {1}; cocreate: {2}; widgets: {3}; {4}; psbar: {5}; tasklistmod: [{6}]; enummod: [{7}]" -f $loadProbe, $sl2, $ccRes, $wl2, $regShort, $(if ($psbar) { $psbar } else { 'none' }), $expMods, $enumMods)
+$diagLogPath = Join-Path $env:TEMP 'zlagdock-diag.log'
+$diagTail = if (Test-Path $diagLogPath) { ((Get-Content $diagLogPath -Tail 4) -join ' | ') } else { 'no diag log file' }
+Record 'diag-sec6' $true ("loadprobe: {0}; shimlog: {1}; diaglog: {2}; widgets: {3}; {4}; cocreate: {5}; psbar: {6}; tasklistmod: [{7}]; enummod: [{8}]" -f $loadProbe, $sl2, $diagTail, $wl2, $regShort, $ccRes, $(if ($psbar) { $psbar } else { 'none' }), $expMods, $enumMods)
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null

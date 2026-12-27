@@ -78,7 +78,6 @@ pub unsafe extern "system" fn DllMain(hinst: HINSTANCE, reason: u32, _reserved: 
     BOOL(1)
 }
 
-#[unsafe(no_mangle)]
 /// Best-effort trace to %TEMP%\zlagdock-shim.log: Explorer swallows activation failures
 /// silently, so the visual test reads this to see how far loading got.
 fn shimlog(msg: &str) {
@@ -89,6 +88,7 @@ fn shimlog(msg: &str) {
     }
 }
 
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn DllGetClassObject(clsid: *const GUID, iid: *const GUID, ppv: *mut *mut c_void) -> HRESULT {
     if ppv.is_null() {
         return E_POINTER_HR;
