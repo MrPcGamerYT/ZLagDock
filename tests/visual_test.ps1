@@ -359,11 +359,13 @@ $script:panelTries = 0
 function Open-Panel {
     # click the chevron (rightmost tray slot, left of the clock) until the panel window shows
     $script:panelTries++
+    $script:panelSeenList = @()
     $main = Get-MainSeg
     $right = if ($main) { $main.R } else { $bar.R }
     foreach ($off in @(30, 50, 70, 90, 110, 130, 150, 170)) {
         [ZT]::Click($right - $off, $bar.PillY); Start-Sleep -Seconds 1
         $wins = [ZT]::WindowsOf($dock.Id) | ForEach-Object { $a = $_ -split ' '; [pscustomobject]@{ H = [long]$a[0]; W = [int]$a[1]; Ht = [int]$a[2] } }
+        $script:panelSeenList += @($wins | Where-Object { $_.H -ne $bar.Hwnd } | ForEach-Object { "$($_.W)x$($_.Ht)" })
         $cand = $wins | Where-Object { $_.H -ne $bar.Hwnd -and $_.Ht -ge 80 -and $_.W -ge 100 -and $_.W -le 700 } | Select-Object -First 1
         if ($cand) { return $cand }
         [ZT]::Click(60, 60) # marker: dismiss whatever opened
@@ -383,11 +385,11 @@ $sound = Get-SoundSeg $main
 Record 'status-icons-outside-tray' ([bool]$sound) ("segments at pill row: {0}" -f ((@(Get-Segments $bar.PillY) | ForEach-Object { "$($_.L)-$($_.R)" }) -join ' '))
 if ($main -and $sound) {
     $gapX = [int](($main.R + $sound.L) / 2); $gapY = $bar.PillY; $gapBest = 1000000
-    for ($off = 35; $off -le 105; $off += 2) {
+    for ($off = 35; $off -le 82; $off += 2) {
         $segs = @(Get-Segments ($bar.T + $off))
         if ($segs.Count -ge 2 -and $segs[0].W -gt 100) {
             $g = $segs[1].L - $segs[0].R
-            if ($g -lt $gapBest) { $gapBest = $g; $gapY = $bar.T + $off; $gapX = [int](($segs[0].R + $segs[1].L) / 2) }
+            if ($g -ge 3 -and $g -lt $gapBest) { $gapBest = $g; $gapY = $bar.T + $off; $gapX = [int](($segs[0].R + $segs[1].L) / 2) }
         }
     }
     [ZT]::Click($gapX, $gapY); Start-Sleep -Seconds 1
@@ -408,7 +410,7 @@ if ($main -and $sound) {
 
 # --- 3: drag the tray app in, out, and back in ---
 $panel = Open-Panel
-Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }))
+Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ','))
 Save-Screen '04-hidden-panel-open'
 [ZT]::Move(60, 60); Start-Sleep -Milliseconds 1200
 $wFull = Row-W
@@ -422,9 +424,10 @@ if ($panel) {
     $draggedIn = (Row-W) -gt $wFull + 12
 }
 $segNow = @(Get-Segments $bar.PillY).Count
+$segNow85 = @(Get-Segments ($bar.T + 85)).Count
 $bnow = Get-Bar $dock.Id
 $brect = if ($bnow) { "$($bnow.L),$($bnow.T)-$($bnow.R),$($bnow.B)" } else { 'none' }
-Record 'tray-app-dragged-in' $draggedIn ("pill row width {0} -> {1}; segsNow={2} barNow={3}" -f $wFull, (Row-W), $segNow, $brect)
+Record 'tray-app-dragged-in' $draggedIn ("pill row width {0} -> {1}; segsNow={2}/{3} barNow={4}" -f $wFull, (Row-W), $segNow, $segNow85, $brect)
 Save-Screen '05-tray-app-on-bar'
 $main = Get-MainSeg
 $draggedOut = $false
