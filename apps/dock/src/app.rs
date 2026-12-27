@@ -316,6 +316,7 @@ impl App {
                 }
             }
             Event::Settings(s) => {
+                crate::crash::mark("applying a live settings change");
                 // Previews are built from the old settings. The menu stays: its quick toggles
                 // (menu.rs `Cmd::Set`) are what changed them, and it already shows the new state.
                 self.preview.hide();
@@ -385,6 +386,7 @@ impl App {
                 if let Some(out) = self.editor.settings(&self.settings) {
                     self.editor_out(out);
                 }
+                crate::crash::mark("");
             }
             Event::Tray => {
                 self.tray.on_changed();

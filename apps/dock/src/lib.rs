@@ -114,12 +114,20 @@ pub fn hosted_entry(module: usize) -> i32 {
     set_exe_path(exe_beside());
     let ev = restart_event();
     let mut backoff = 2000u32;
+    watch_hosted_ui();
+    crate::crash::note("hosted dock starting in Explorer");
     loop {
+        // Explorer loads this shim while the shell comes up: hide the stock taskbar before the
+        // dock is built, so it never sits on screen while the bar starts or comes back.
+        zlagdock_core::shell::taskbar::hide();
         // Open only while the dock runs: a plain start in that time means "already running".
         let running = running_event();
         let started = std::time::Instant::now();
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| entry(vec!["ZLagDock".into(), "--autostart".into()], true)));
-        let crashed = run.is_err();
+        let (crashed, code) = match run {
+            Ok(code) => (false, code),
+            Err(_) => (true, 0),
+        };
         unsafe {
             if !running.0.is_null() {
                 _ = CloseHandle(running);
@@ -129,6 +137,9 @@ pub fn hosted_entry(module: usize) -> i32 {
             // Keep Windows' taskbar and notifications hidden while the dock comes back: only its
             // tray is stopped (the panic hook does that too; belt and braces if it died doing so).
             zlagdock_core::shell::tray::stop();
+            zlagdock_core::shell::taskbar::hide();
+        } else {
+            crate::crash::note(&format!("hosted dock stopped (code {code})"));
         }
         unsafe {
             _ = ResetEvent(ev);
@@ -282,6 +293,50 @@ fn watch_ui() {
     });
 }
 
+/// Watch the hosted dock's UI thread inside Explorer. A deadlock there is not a panic, so nothing
+/// unwinds and hosted_entry never comes back: the dock stays stuck with no log and the stock
+/// taskbar stays hidden behind a dead bar. After the thread misses two probes, write where it
+/// stopped to crash.log and hand the recovery to a helper process: it restarts Explorer, whose
+/// shim starts a fresh dock. Once per Explorer process.
+fn watch_hosted_ui() {
+    static WATCH: std::sync::Once = std::sync::Once::new();
+    WATCH.call_once(|| {
+        _ = std::thread::Builder::new().name("hosted-watchdog".into()).spawn(|| {
+            use windows::Win32::Foundation::{LPARAM, WPARAM};
+            use windows::Win32::System::Threading::GetCurrentProcessId;
+            use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, WM_NULL};
+            let mut misses = 0u32;
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                let Ok(h) = (unsafe { FindWindowW(zlagdock_core::shell::dock::CLASS, None) }) else { misses = 0; continue };
+                // Another process's dock (an exe fallback) has its own watchdog; not ours to probe.
+                let mut pid = 0u32;
+                unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+                if pid != unsafe { GetCurrentProcessId() } {
+                    misses = 0;
+                    continue;
+                }
+                let mut out = 0usize;
+                let ok = unsafe { SendMessageTimeoutW(h, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 4000, Some(&mut out)) }.0 != 0;
+                if ok {
+                    misses = 0;
+                    continue;
+                }
+                misses += 1;
+                if misses < 2 {
+                    continue;
+                }
+                crate::crash::note("hosted dock stopped answering (hung); restarting Explorer to bring it back");
+                let exe = exe_path();
+                if !exe.as_os_str().is_empty() {
+                    _ = std::process::Command::new(&exe).arg("--recover-shell").spawn();
+                }
+                return;
+            }
+        });
+    });
+}
+
 pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
     let has = |f: &str| args.iter().any(|a| a == f);
     let num = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)?.parse::<f32>().ok());
@@ -311,6 +366,12 @@ pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
             zlagdock_core::shell::tray::rebroadcast(); // apps that registered with a dead tray window re-register with Explorer's
             return 0;
         }
+        // The hosted dock's watchdog (or a hung exe dock) found the UI thread stuck: a helper
+        // process restarts Explorer, whose shim starts the dock fresh.
+        if has("--recover-shell") {
+            autostart::restart_shell();
+            return 0;
+        }
     }
     let shell = !has("--dev-overlay");
     let exe = exe_path();
@@ -323,6 +384,10 @@ pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
         // the task starts before the shim, and taking the mutex first is what left the exe as
         // the dock while the hosted instance gave up on the mutex.
         autostart::wait_for_shell();
+        // Explorer's taskbar is up now: hide it at once, before the wait for the hosted dock. The
+        // hosted dock (when it answers) keeps it hidden; without this the stock taskbar sat on
+        // screen for the whole probe timeout at sign-in whenever the shim was slow or missing.
+        taskbar::hide();
         let tries = if autostart::shim_registered(&exe) { 150 } else { 30 };
         if signal_host_wait(tries) {
             return 0; // a hosted dock is the instance (it ignores the signal while running)
@@ -413,6 +478,10 @@ pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
     let icon = settings_proc::NotifyIcon::add(); // after App::new: in shell mode the tray is ours by then
     if shell && !hosted && icon.is_some() {
         watch_ui(); // a hung UI thread (not a panic) gets a fresh process instead of Task Manager
+    }
+    if shell {
+        // A live settings change can take a while; the mark tells the hang log where it stopped.
+        crate::crash::mark("");
     }
     if shell {
         intro::start(has("--updated"));

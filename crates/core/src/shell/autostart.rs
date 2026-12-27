@@ -253,6 +253,27 @@ fn start_shell() {
     _ = std::process::Command::new(format!("{windows}\\explorer.exe")).spawn();
 }
 
+/// Restart Explorer after the dock hosted in it hung: its UI thread is stuck for good inside
+/// Explorer, and only a new Explorer process (which loads the shim and starts the dock again)
+/// can bring the dock back. Windows starts Explorer again by itself; `start_shell` covers when
+/// it doesn't. Runs in a helper process (`ZLagDock.exe --recover-shell`), off the stuck one.
+pub fn restart_shell() {
+    let windows = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    _ = std::process::Command::new(format!("{windows}\\System32\\taskkill.exe"))
+        .args(["/F", "/IM", "explorer.exe"])
+        .status();
+    for i in 0..40 {
+        thread::sleep(Duration::from_millis(300));
+        if ready() {
+            return;
+        }
+        // Windows didn't bring it back (AutoRestartShell off): start it ourselves.
+        if i >= 6 {
+            start_shell();
+        }
+    }
+}
+
 /* ---------------- the scheduled task ---------------- */
 
 /// Task names are machine-wide: one per user.

@@ -30,14 +30,32 @@ pub fn log_panics() {
     });
 }
 
+/// Last thing the UI thread started: written beside a hang note so the log says where it stopped.
+/// Not a log on its own (a live settings change updates it many times a second).
+static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Remember what the UI thread is doing now, for the hang note.
+pub fn mark(text: &str) {
+    if let Ok(mut last) = LAST.lock() {
+        last.clear();
+        last.push_str(text);
+    }
+}
+
+fn last() -> String {
+    LAST.lock().map(|s| s.clone()).unwrap_or_default()
+}
+
 /// Note something that is not a panic (the watchdog: the UI thread stopped answering).
 pub fn note(text: &str) {
     let t = unsafe { GetLocalTime() };
+    let doing = last();
     let entry = format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}  Z LAG Dock {}{}\n{text}\n\n",
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}  Z LAG Dock {}{}\n{text}{}\n\n",
         t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond,
         crate::settings_app::general::VERSION,
         if std::env::args().any(|a| a == "--settings") { " (Settings)" } else { " (bar)" },
+        if doing.is_empty() { String::new() } else { format!("\nlast action: {doing}") },
     );
     _ = append(&zlagdock_core::settings::dir().join("crash.log"), &entry);
 }
