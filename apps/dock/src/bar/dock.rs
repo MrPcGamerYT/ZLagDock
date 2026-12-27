@@ -2124,18 +2124,34 @@ impl Dock {
         let sc = self.mon.scale;
         let cy = ((self.bar_y + self.bar_h / 2.0) * sc) as i32;
         let at = |i: usize| self.bubbles.row_data(i).map_or(0, |b| self.layer.alpha_at(((b.x + b.w / 2.0) * sc) as i32, cy));
+        let cop = {
+            let (w, h) = (self.layer.size.cx.max(0), self.layer.size.cy.max(0));
+            let mut n = 0u32;
+            let mut y = 0;
+            while y < h {
+                let mut x = 0;
+                while x < w {
+                    if self.layer.alpha_at(x, y) >= 128 {
+                        n += 1;
+                    }
+                    x += 7;
+                }
+                y += 7;
+            }
+            n
+        };
         let ord = match &self.behind {
             Some(b) => (unsafe { GetWindow(self.layer.hwnd, GW_HWNDNEXT) }.is_ok_and(|n| n == b.hwnd())) as u8,
             None => 9,
         };
-        let s = format!("st: sm={} au={}{} hid={} cov={} ful={} mx={} ptr={} arr={} pan={:.0} a={} melt={} cast={} wh={} gone={} t={:.2} rows={} bub={}({:.0},{:.0},{:.0}) tls={} tintA={} gimg={} beh={} sa={} up={:.2}/{:.2}/{:.2} grw={} por={:.2} s0={} s1={} ord={}",
+        let s = format!("st: sm={} au={}{} hid={} cov={} ful={} mx={} ptr={} arr={} pan={:.0} a={} melt={} cast={} wh={} gone={} t={:.2} rows={} bub={}({:.0},{:.0},{:.0}) tls={} tintA={} gimg={} beh={} sa={} up={:.2}/{:.2}/{:.2} grw={} por={:.2} s0={} s1={} ord={} cop={}",
             self.smart as u8, self.auto.0 as u8, self.auto.1 as u8, self.hidden as u8, self.covered() as u8, self.full as u8,
             self.maxcov as u8, self.pointer.is_some() as u8, self.arr.is_some() as u8, self.pan, self.layer.alpha,
             self.layer.melt.len(), self.layer.cast.is_some() as u8, self.layer.whole as u8, self.tuck.gone as u8, self.tuck.at(), self.wpos.row_count(),
             self.bubbles.row_count(), b0.as_ref().map_or(0.0, |b| b.x), b0.as_ref().map_or(0.0, |b| b.w), b0.as_ref().map_or(0.0, |b| b.gl), self.tiles.row_count(),
             self.ui.get_tint().alpha(), self.ui.get_glass_image().size().width as i32,
             self.behind.as_ref().map_or(0, |b| if Backdrop::is_lens(b) { 2 } else { 1 }), (self.shell_alpha * 100.0) as i32,
-            up(0), up(1), up(2), self.grown.len(), self.poured, at(0), at(1), ord);
+            up(0), up(1), up(2), self.grown.len(), self.poured, at(0), at(1), ord, cop);
         if s != self.last_st {
             self.last_st = s.clone();
             crate::widgets::diaglog(&s);
