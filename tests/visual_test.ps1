@@ -380,24 +380,22 @@ for ($i = 0; $i -lt 40; $i++) {
     if (@(Get-Segments $bar.PillY).Count -ge 2) { break }
     Start-Sleep -Milliseconds 500
 }
+Start-Sleep -Seconds 2
 $main = Get-MainSeg
 $sound = Get-SoundSeg $main
 Record 'status-icons-outside-tray' ([bool]$sound) ("segments at pill row: {0}" -f ((@(Get-Segments $bar.PillY) | ForEach-Object { "$($_.L)-$($_.R)" }) -join ' '))
 if ($main -and $sound) {
-    $gapX = [int](($main.R + $sound.L) / 2); $gapY = $bar.PillY; $gapBest = 1000000
-    for ($off = 35; $off -le 82; $off += 2) {
-        $segs = @(Get-Segments ($bar.T + $off))
-        if ($segs.Count -ge 2 -and $segs[0].W -gt 100) {
-            $g = $segs[1].L - $segs[0].R
-            if ($g -ge 3 -and $g -lt $gapBest) { $gapBest = $g; $gapY = $bar.T + $off; $gapX = [int](($segs[0].R + $segs[1].L) / 2) }
-        }
+    $gapY = $bar.PillY
+    $sweep = @(); $anyThrough = $false
+    for ($gx = $main.R - 4; $gx -le $sound.L + 4; $gx += 2) {
+        [ZT]::Click($gx, $gapY); Start-Sleep -Milliseconds 300
+        $hit = Near (Read-Clicks) $gx $gapY 3
+        if ($hit -and $gx -gt $main.R -and $gx -lt $sound.L) { $anyThrough = $true }
+        $sweep += ("{0}:{1}" -f $gx, $(if ($hit) { 'T' } else { '-' }))
+        [ZT]::Click(60, 60); Start-Sleep -Milliseconds 200
     }
-    [ZT]::Click($gapX, $gapY); Start-Sleep -Seconds 1
-    $gapCenterGot = Near (Read-Clicks) $gapX $gapY 8
-    [ZT]::Click($gapX - 6, $gapY); Start-Sleep -Seconds 1
-    [ZT]::Click($gapX + 6, $gapY); Start-Sleep -Seconds 1
     Save-Screen '02-gap-click-through'
-    Record 'gap-click-through' $gapCenterGot ("click {0},{1} (narrowest gap {2}px between main pill and sound bubble); marker got: {3}" -f $gapX, $gapY, $gapBest, ((Read-Clicks | ForEach-Object { "$($_.X),$($_.Y)" }) -join ' '))
+    Record 'gap-click-through' $anyThrough ("gap sweep (x:T=marker got it) [{0}]; mainR={1} soundL={2}" -f ($sweep -join ' '), $main.R, $sound.L)
     $pillX = [int]($main.L + $main.W * 0.4)
     [ZT]::Click($pillX, $gapY); Start-Sleep -Seconds 1
     Save-Screen '03-pill-click-held'
@@ -410,7 +408,7 @@ if ($main -and $sound) {
 
 # --- 3: drag the tray app in, out, and back in ---
 $panel = Open-Panel
-Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ','))
+Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} segs={1}" -f (-not $dock.HasExited), @(Get-Segments $bar.PillY).Count))
 Save-Screen '04-hidden-panel-open'
 [ZT]::Move(60, 60); Start-Sleep -Milliseconds 1200
 $wFull = Row-W
@@ -512,7 +510,9 @@ if ($np -and $np.MainWindowHandle -ne 0) {
     Save-Screen '08-maximized-smart'
 }
 Record 'smart-hides-when-maximized' $smartHidden 'bar window gone while Notepad maximized+focused'
-Record 'smart-returns-on-restore' $smartBack ("back={0}; anywin=[{1}]; barwin=[{2}]" -f $smartBack, [ZT]::AnyWin($dock.Id), [ZT]::BarWin($dock.Id))
+$crashTail1 = 'none'
+try { $clp = Join-Path $env:APPDATA 'ZLagDock\crash.log'; if (Test-Path $clp) { $crashTail1 = ((Get-Content $clp -Tail 2) -join ' / ') } } catch { $crashTail1 = 'read threw' }
+Record 'smart-returns-on-restore' $smartBack ("back={0}; anywin=[{1}]; barwin=[{2}]; alive={3}; crash=[{4}]" -f $smartBack, [ZT]::AnyWin($dock.Id), [ZT]::BarWin($dock.Id), (-not $dock.HasExited), $crashTail1)
 Inspect 'crash-resilience' '205 lock sites poison-tolerant; tray drag cannot panic on stale slots; hosted dock auto-restarts 2s after a panic (code-inspected; no live panic trigger exists to screenshot)'
 
 # --- 6: hosted proxy DLL in explorer.exe, no exe process ---
@@ -578,6 +578,7 @@ Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
 for ($i = 0; $i -lt 10 -and (Get-Process explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 1 }
 Start-Sleep -Seconds 2
 for ($i = 0; $i -lt 8 -and -not (Get-Process explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 3 }
+$restartPath = if (Get-Process explorer -ErrorAction SilentlyContinue) { 'winlogon' } else { 'manual' }
 if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
 for ($i = 0; $i -lt 12; $i++) {
     Start-Sleep -Seconds 5
@@ -642,11 +643,12 @@ try { foreach ($e in $exps) { $mm = @(($e.Modules | Where-Object { $_.FileName -
 $diagMain = $diagMainEarly
 $shimExp = 'no shim log file' 
 if (Test-Path $shimLogPath) {
-    $expId = $exps[0].Id
-    $se = @(Get-Content $shimLogPath | Where-Object { $_ -like "pid=$expId *" })
-    $shimExp = "explorer($expId) shimlog x{0}: [{1}]" -f $se.Count, (($se | Select-Object -Last 3) -join ' | ')
+    $se = @(Get-Content $shimLogPath | Where-Object { $_ -notlike "pid=$PID *" })
+    $shimExp = "explorer shimlog x{0}: [{1}]" -f $se.Count, (($se | Select-Object -Last 3) -join ' | ')
 }
-Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; psbar: {4}; widgets: {5}; {6}; hklm: {7}; mods tl[{8}] en[{9}]" -f $loadProbe, $shimExp, $diagMain, $ccRes, $(if ($psbar) { $psbar } else { 'none' }), $wl2, $regShort, $hklmRes, $expMods, $enumMods)
+$stockMods = ''
+try { foreach ($e in $exps) { $mm2 = @(($e.Modules | Where-Object { $_.ModuleName -match 'WPDSh|stobject' } | ForEach-Object { $_.ModuleName }) -join ';'); if ($mm2) { $stockMods += "pid $($e.Id): $mm2 " } } } catch { $stockMods = 'enum threw' }
+Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; restart: {4}; stockSSODL: [{10}]; widgets: {5}; {6}; hklm: {7}; mods tl[{8}] en[{9}]" -f $loadProbe, $shimExp, $diagMain, $ccRes, $restartPath, $wl2, $regShort, $hklmRes, $expMods, $enumMods, $stockMods)
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null
