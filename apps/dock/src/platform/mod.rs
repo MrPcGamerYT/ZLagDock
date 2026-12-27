@@ -1275,7 +1275,7 @@ impl Layered {
             let mut m = 0u8;
             let mut i = 0usize;
             while i < (self.size.cx.max(0) * self.size.cy.max(0)) as usize {
-                m = m.max(unsafe { self.bits.add(i) }.a);
+                m = m.max(unsafe { (*self.bits.add(i)).a });
                 i += 257;
             }
             spite(&format!("push: sample maxalpha={m}"));
