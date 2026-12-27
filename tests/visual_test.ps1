@@ -512,7 +512,7 @@ if ($np -and $np.MainWindowHandle -ne 0) {
     Save-Screen '08-maximized-smart'
 }
 Record 'smart-hides-when-maximized' $smartHidden 'bar window gone while Notepad maximized+focused'
-Record 'smart-returns-on-restore' $smartBack 'bar window back after restore'
+Record 'smart-returns-on-restore' $smartBack ("back={0}; anywin=[{1}]; barwin=[{2}]" -f $smartBack, [ZT]::AnyWin($dock.Id), [ZT]::BarWin($dock.Id))
 Inspect 'crash-resilience' '205 lock sites poison-tolerant; tray drag cannot panic on stale slots; hosted dock auto-restarts 2s after a panic (code-inspected; no live panic trigger exists to screenshot)'
 
 # --- 6: hosted proxy DLL in explorer.exe, no exe process ---
@@ -576,7 +576,9 @@ try {
 } catch { $hklmRes = 'threw: ' + $_.Exception.Message }
 Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
 for ($i = 0; $i -lt 10 -and (Get-Process explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 1 }
-Start-Process explorer.exe
+Start-Sleep -Seconds 2
+for ($i = 0; $i -lt 8 -and -not (Get-Process explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 3 }
+if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
 for ($i = 0; $i -lt 12; $i++) {
     Start-Sleep -Seconds 5
     $expNow = @(Get-Process explorer -ErrorAction SilentlyContinue)
