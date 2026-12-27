@@ -372,6 +372,12 @@ function Open-Panel {
 }
 
 # --- 1+2: the transparent gap between bubbles clicks through; the pill does not ---
+# The tray's glyphs (and so the taken-out bubbles) can lag the bar's first window by seconds:
+# wait until a second segment shows beside the main pill before judging.
+for ($i = 0; $i -lt 40; $i++) {
+    if (@(Get-Segments $bar.PillY).Count -ge 2) { break }
+    Start-Sleep -Milliseconds 500
+}
 $main = Get-MainSeg
 $sound = Get-SoundSeg $main
 Record 'status-icons-outside-tray' ([bool]$sound) ("segments at pill row: {0}" -f ((@(Get-Segments $bar.PillY) | ForEach-Object { "$($_.L)-$($_.R)" }) -join ' '))
@@ -526,17 +532,7 @@ try {
         $gp2 = [ZT]::GetProcAddress($lh, 'DllCanUnloadNow')
         $le2 = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
     }
-    $deps = 'no dumpbin'
-    $dump = $null
-    $vsw = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-    if (Test-Path $vsw) {
-        $vsi = (& $vsw -latest -property installationPath 2>$null)
-        if ($vsi) { $dump = (Get-ChildItem (Join-Path $vsi 'VC\Tools\MSVC') -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1 | ForEach-Object { Join-Path $_.FullName 'bin\Hostx64\x64\dumpbin.exe' }) }
-    }
-    if ($dump -and (Test-Path $dump)) {
-        $deps = (((& $dump /dependents $dll 2>&1) | Where-Object { $_ -match '\.dll' } | ForEach-Object { $_.Trim() }) -join ',')
-    }
-    $loadProbe = "LoadLibrary=0x{0:X} err={1} GCO=0x{2:X} CUR=0x{3:X} err2={4} deps=[{5}]" -f $lh.ToInt64(), $le1, $gp1.ToInt64(), $gp2.ToInt64(), $le2, $deps
+    $loadProbe = "LL=0x{0:X} e={1} GCO={2} CUR={3} e2={4}" -f $lh.ToInt64(), $le1, ($gp1 -ne [IntPtr]::Zero), ($gp2 -ne [IntPtr]::Zero), $le2
 } catch { $loadProbe = 'loadprobe threw: ' + $_.Exception.Message }
 $regq = @()
 foreach ($rk in @($sso, $delay, $clsidKey)) { $regq += ((& reg query $rk 2>&1) -join ' ') }
@@ -602,8 +598,19 @@ try {
 $enumMods = ''
 try { foreach ($e in $exps) { $mm = @(($e.Modules | Where-Object { $_.FileName -like '*Lag*' } | ForEach-Object { $_.FileName }) -join ';'); if ($mm) { $enumMods += "pid $($e.Id): $mm " } } } catch { $enumMods = 'enum threw' }
 $diagLogPath = Join-Path $env:TEMP 'zlagdock-diag.log'
-$diagTail = if (Test-Path $diagLogPath) { ((Get-Content $diagLogPath -Tail 4) -join ' | ') } else { 'no diag log file' }
-Record 'diag-sec6' $true ("loadprobe: {0}; shimlog: {1}; diaglog: {2}; widgets: {3}; {4}; cocreate: {5}; psbar: {6}; tasklistmod: [{7}]; enummod: [{8}]" -f $loadProbe, $sl2, $diagTail, $wl2, $regShort, $ccRes, $(if ($psbar) { $psbar } else { 'none' }), $expMods, $enumMods)
+$diagMain = 'no diag log file'
+$shimExp = 'no shim log file'
+if (Test-Path $diagLogPath) {
+    $mine = @(Get-Content $diagLogPath | Where-Object { $_ -like "pid=$($dock.Id) *" })
+    $sg = @($mine | Where-Object { $_ -like '*set_glyphs*' }).Count
+    $diagMain = "main-dock set_glyphs x{0}: [{1}]" -f $sg, (($mine | Select-Object -Last 3) -join ' | ')
+}
+if (Test-Path $shimLogPath) {
+    $expId = $exps[0].Id
+    $se = @(Get-Content $shimLogPath | Where-Object { $_ -like "pid=$expId *" })
+    $shimExp = "explorer($expId) shimlog x{0}: [{1}]" -f $se.Count, (($se | Select-Object -Last 3) -join ' | ')
+}
+Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; psbar: {4}; widgets: {5}; {6}; mods tl[{7}] en[{8}]" -f $loadProbe, $shimExp, $diagMain, $ccRes, $(if ($psbar) { $psbar } else { 'none' }), $wl2, $regShort, $expMods, $enumMods)
 Save-Screen '10-hosted-in-explorer'
 reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" /f | Out-Null
 reg delete "HKCU\Software\Classes\CLSID\$clsid" /f | Out-Null
