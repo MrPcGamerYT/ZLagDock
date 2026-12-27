@@ -439,11 +439,14 @@ $bwVis = 'none'; $bwRect = 'none'
 try { $bw2 = Get-Bar $dock.Id; if ($bw2) { $bwVis = [ZT]::IsWindowVisible($bw2.Hwnd); $bwRect = "{0},{1}-{2},{3}" -f $bw2.L, $bw2.T, $bw2.R, $bw2.B } } catch { $bwVis = 'threw' }
 $mz1 = 'threw'
 try { $mz1 = [ZT]::IsZoomed($marker.MainWindowHandle) } catch { $mz1 = 'threw' }
-$stTail = 'none'; $fl9 = 'none'
+$stTail = 'none'; $fl9 = 'none'; $bh9 = 'none'
 try {
     $dlp9 = Join-Path $env:TEMP 'zlagdock-diag.log'
     if (Test-Path $dlp9) {
-        $stl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) st:*" } | Select-Object -Last 5) -replace '^pid=\d+ ', '')
+        $stl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) st:*" } | Select-Object -Last 3) -replace '^pid=\d+ ', '')
+        $allst = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) st:*" }) -replace '^pid=\d+ ', '')
+        $bh9 = 'none'
+        for ($ib = 0; $ib -lt $allst.Count; $ib++) { if ($allst[$ib] -match 'beh=2') { if ($ib -gt 0) { $bh9 = $allst[$ib - 1] + ' >> ' }; $bh9 += $allst[$ib]; break } }
         $rxl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) render:*" -or $_ -like "pid=$($dock.Id) shift:*" -or $_ -like "pid=$($dock.Id) rn:*" -or $_ -like "pid=$($dock.Id) dockrender:*" -or $_ -like "pid=$($dock.Id) place:*" -or $_ -like "pid=$($dock.Id) nchittest:*" } | Select-Object -Last 4) -replace '^pid=\d+ ', '')
         $pul = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) push: hw*" } | Select-Object -Last 4) -replace '^pid=\d+ ', '')
         $drl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) draw: region*" } | Select-Object -Last 2) -replace '^pid=\d+ ', '')
@@ -457,7 +460,10 @@ try {
         if ($drl.Count) { $stTail += ' | ' + ($drl -join ' | ') }
         $allp = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) push: hw*" }))
         $fpl = @()
-        for ($ip = 0; $ip -lt $allp.Count; $ip++) { if ($allp[$ip] -match 'opaque=(\d+)' -and [int]$Matches[1] -lt 600) { if ($ip -gt 0) { $fpl += ($allp[$ip - 1] -replace '^pid=\d+ ', '') }; $fpl += ($allp[$ip] -replace '^pid=\d+ ', ''); break } }
+        $mxop = 0; $hiop = 0
+        for ($ip = 0; $ip -lt $allp.Count; $ip++) { if ($allp[$ip] -match 'opaque=(\d+)') { $ov = [int]$Matches[1]; if ($ov -gt $mxop) { $mxop = $ov }; if ($ov -gt 6000) { $hiop++ } } }
+        $fl9 = "maxopaque=$mxop hi=$hiop"
+        for ($ip = 0; $ip -lt $allp.Count; $ip++) { if ($allp[$ip] -match 'opaque=(\d+)' -and [int]$Matches[1] -lt 600) { if ($ip -gt 0) { $fl9 += ' prev:' + ($allp[$ip - 1] -replace '^pid=\d+ ', '') }; $fl9 += ' firstlow:' + ($allp[$ip] -replace '^pid=\d+ ', ''); break } }
         if ($fpl.Count) { $fl9 = ($fpl -join ' | ') }
     }
 } catch { $stTail = 'threw' }
@@ -472,10 +478,11 @@ try {
     $bmp9 = New-Object Drawing.Bitmap 1024, 768
     $g9 = [Drawing.Graphics]::FromImage($bmp9)
     $g9.CopyFromScreen(0, 0, 0, 0, [Drawing.Size]::new(1024, 768))
-    $px9 = ((@(,@(400,695), @(355,710), @(597,710), @(800,710)) | ForEach-Object { $p9 = $bmp9.GetPixel($_[0], $_[1]); "{0},{1}={2:X2}{3:X2}{4:X2}" -f $_[0], $_[1], $p9.R, $p9.G, $p9.B }) -join ' ')
+    $pts9 = @(@(400,695), @(355,710), @(597,710), @(800,710))
+    $px9 = (($pts9 | ForEach-Object { $p9 = $bmp9.GetPixel($_[0], $_[1]); "{0},{1}={2:X2}{3:X2}{4:X2}" -f $_[0], $_[1], $p9.R, $p9.G, $p9.B }) -join ' ')
     $g9.Dispose(); $bmp9.Dispose()
 } catch { $px9 = 'threw' }
-Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] hov2=[{5}] bw={6} plc={7} zw=[{8}] mw={9} prof1c=[{10}] px=[{12}] firstlow=[{11}] st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail, ($hovC -join ','), $bwRect, $plc9, $zw9, $mw9, ($prof1c -join ','), $fl9, $px9))
+Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] hov2=[{5}] bw={6} plc={7} zw=[{8}] mw={9} prof1c=[{10}] px=[{12}] firstlow=[{11}] beh2=[{13}] st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail, ($hovC -join ','), $bwRect, $plc9, $zw9, $mw9, ($prof1c -join ','), $fl9, $px9, $bh9))
 Save-Screen '04-hidden-panel-open'
 [ZT]::Move(60, 60); Start-Sleep -Milliseconds 1200
 $wFull = Row-W
