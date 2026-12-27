@@ -11,10 +11,16 @@ permissions:
 jobs:
   installer:
     runs-on: windows-2022
+    env:
+      ZLAGDOCK_BUILD_VERSION: '6.8.0'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+
+      - name: Check new-widget anchors
+        shell: pwsh
+        run: ./scripts/new-widget.ps1 cicheck -DryRun
 
       - name: Test
         shell: pwsh
@@ -22,6 +28,15 @@ jobs:
           $out = cargo test -p zlagdock-core -p zlagdock-dock 2>&1 | Out-String
           $code = $LASTEXITCODE
           Write-Host $out
+          $lines = $out -split "`n"
+          $shown = 0
+          for ($i = 0; $i -lt $lines.Count -and $shown -lt 40; $i++) {
+            if ($lines[$i] -match '^error(\[|:)' -or $lines[$i] -match 'test result FAILED' -or $lines[$i] -match '^    \S+::\S+$') {
+              $ctx = ($lines[$i..([Math]::Min($i + 2, $lines.Count - 1))] -join ' | ')
+              Write-Host "::error::$ctx"
+              $shown++
+            }
+          }
           if ($code -ne 0) { exit $code }
 
       - name: Build ZLagDock.exe
@@ -35,7 +50,7 @@ jobs:
         run: |
           $v = [string](Get-Item target/release/ZLagDock.exe).VersionInfo.FileVersion
           Write-Host "ZLagDock.exe FileVersion=$v"
-          if (-not $v.StartsWith('6.8.0')) { throw "expected 6.8.0.x, got $v" }
+          if (-not $v.StartsWith($env:ZLAGDOCK_BUILD_VERSION)) { throw "expected $($env:ZLAGDOCK_BUILD_VERSION).x, got $v" }
 
       - name: Build installer
         shell: pwsh
@@ -44,8 +59,7 @@ jobs:
           $m = "${env:ProgramFiles(x86)}\\NSIS\\makensis.exe"
           if (-not (Test-Path $m)) { choco install nsis -y --no-progress; $m = "${env:ProgramFiles(x86)}\\NSIS\\makensis.exe" }
           New-Item -ItemType Directory -Force target/release/bundle/nsis | Out-Null
-          $ver = (Select-String -Path apps/dock/Cargo.toml -Pattern '^version\\s*=\\s*"(.*)"').Matches.Groups[1].Value
-          & $m -V3 "-DVERSION=$ver" installer/installer.nsi
+          & $m -V3 "-DVERSION=$env:ZLAGDOCK_BUILD_VERSION" installer/installer.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed with $LASTEXITCODE" }
           $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           if (-not $setup) { throw 'installer was not produced' }
