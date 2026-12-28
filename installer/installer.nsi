@@ -227,6 +227,11 @@ LangString deleteAppData ${LANG_SPANISHINTERNATIONAL} "Eliminar también los aju
 ; exit). The Tauri-era Settings (ZLagDock-settings.exe, which may be what started this update) goes
 ; too.
 !macro ZLAGDOCK_CLOSE
+  ; Suppress auto-restart while the dock is closed for install/update, so a kill mid-install
+  ; does not bring an old/new dock back before the files are replaced.
+  CreateDirectory "$APPDATA\ZLagDock"
+  FileOpen $9 "$APPDATA\ZLagDock\no-restart-until" w
+  FileClose $9
   nsExec::Exec 'taskkill /IM ZLagDock-settings.exe'
   Pop $0
   nsExec::Exec 'taskkill /IM ZLagDock.exe'

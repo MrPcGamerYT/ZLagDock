@@ -5,15 +5,15 @@
 use super::cfg::Store;
 use crate::ui::{General, SettingsUi, Updates};
 use crate::widgets::Inbox;
-use zlagdock_core::backup::{self, PREVIOUS};
-use zlagdock_core::settings::{self, Settings};
-use zlagdock_core::shell::{autostart, dock};
-use zlagdock_core::update::{self, Update};
 use slint::{ComponentHandle, Timer, TimerMode, Weak};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
+use zlagdock_core::backup::{self, PREVIOUS};
+use zlagdock_core::settings::{self, Settings};
+use zlagdock_core::shell::{autostart, dock};
+use zlagdock_core::update::{self, Update};
 
 /// This build's version (build.rs: the one CI stamps, as the installer's).
 pub const VERSION: &str = env!("ZLAGDOCK_VERSION");
@@ -106,7 +106,10 @@ impl GeneralPage {
             let inbox = inbox.clone();
             // Close the bar (it gives the shell back, 5 s at most) and start it again.
             std::thread::spawn(move || {
-                let bar = dock::stop().flatten().filter(|e| e.exists()).unwrap_or_else(exe);
+                let bar = dock::stop()
+                    .flatten()
+                    .filter(|e| e.exists())
+                    .unwrap_or_else(exe);
                 inbox.put(std::process::Command::new(bar).spawn().is_ok());
             });
         });
@@ -138,15 +141,6 @@ impl GeneralPage {
             st.borrow_mut().reset_t = Some(t);
         });
 
-        // "Quit Z LAG Dock": the bar goes (it gives the taskbar back), then this window.
-        let store = p.store.clone();
-        g.on_quit(move || {
-            store.flush(true);
-            dock::close();
-            zlagdock_core::shell::taskband::give_back(); // for good: Explorer's taskbar gets its badges back
-            std::process::exit(0);
-        });
-
         let me = p.clone_parts();
         u.on_check(move || me.check());
         let me = p.clone_parts();
@@ -155,11 +149,6 @@ impl GeneralPage {
             if let Some(u) = found {
                 me.install("update", move || Ok(u));
             }
-        });
-        let me = p.clone_parts();
-        u.on_reinstall(move || {
-            let nightly = me.store.current().nightly();
-            me.install("reinstall", move || update::reinstall(VERSION, nightly));
         });
 
         // Checked when Settings opens (not a dev build's: it's always behind).
@@ -208,7 +197,11 @@ impl GeneralPage {
         std::thread::spawn(move || {
             let why = |e: String| {
                 eprintln!("settings: update: {e}");
-                if e == update::DAMAGED { "damaged" } else { "net" }
+                if e == update::DAMAGED {
+                    "damaged"
+                } else {
+                    "net"
+                }
             };
             let run = || -> Result<(), &'static str> {
                 let release = which().map_err(why)?;
@@ -223,7 +216,8 @@ impl GeneralPage {
                 })
                 .map_err(why)?;
                 inbox.put(Install::Installing);
-                let end = update::run_installer(&path).and_then(|mut c| c.wait().map_err(|e| e.to_string()));
+                let end = update::run_installer(&path)
+                    .and_then(|mut c| c.wait().map_err(|e| e.to_string()));
                 if end.as_ref().is_ok_and(|s| s.success()) {
                     return Ok(());
                 }
@@ -265,14 +259,22 @@ impl GeneralPage {
                 u.set_done(true);
                 u.set_failed(r.is_err());
                 let found = r.ok().flatten();
-                u.set_found(found.as_ref().map(|f| f.version.clone()).unwrap_or_default().into());
+                u.set_found(
+                    found
+                        .as_ref()
+                        .map(|f| f.version.clone())
+                        .unwrap_or_default()
+                        .into(),
+                );
                 self.st.borrow_mut().found = found;
             }
         }
         if let Some(i) = self.install.take() {
             let u = ui.global::<Updates>();
             match i {
-                Install::Download(done, total) => u.set_share(total.map_or(-1.0, |t| (done as f32 / t.max(1) as f32).min(1.0))),
+                Install::Download(done, total) => {
+                    u.set_share(total.map_or(-1.0, |t| (done as f32 / t.max(1) as f32).min(1.0)))
+                }
                 Install::Installing => u.set_phase("install".into()),
                 Install::Done => std::process::exit(0),
                 Install::Failed(why) => {

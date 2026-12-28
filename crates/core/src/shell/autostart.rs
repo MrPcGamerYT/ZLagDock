@@ -18,12 +18,17 @@
 
 use std::{path::Path, thread, time::Duration};
 use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
-use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW,
-    RegSetKeyValueW,
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CoUninitialize,
 };
-use windows::Win32::System::TaskScheduler::{ITaskFolder, ITaskService, TASK_CREATE_OR_UPDATE, TASK_LOGON_INTERACTIVE_TOKEN, TaskScheduler};
+use windows::Win32::System::Registry::{
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ,
+    RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
+};
+use windows::Win32::System::TaskScheduler::{
+    ITaskFolder, ITaskService, TASK_CREATE_OR_UPDATE, TASK_LOGON_INTERACTIVE_TOKEN, TaskScheduler,
+};
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{BSTR, HSTRING};
 
@@ -34,9 +39,12 @@ const NAME: &str = "Z LAG Dock";
 /// The proxy shim's CLSID (apps/shim, installer/installer.nsi and install.ps1 keep the same).
 pub const SHIM_CLSID: &str = "{7C3A9E52-4D6B-4F1A-9E8D-2B5C6A7D8E9F}";
 const SSO: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects";
-const DELAY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad";
-/// The task's arguments; `--logon` tells the dock it came from the task.
-const TASK_ARGS: &str = "--autostart --logon";
+const DELAY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad";
+/// The task's arguments: a short-lived check that starts the dock if it isn't running, then exits.
+/// Keeping the action short-lived is what lets the task's repetition fire (a long-running dock
+/// would hold the instance and never repeat), so a killed dock comes back within about a minute.
+const TASK_ARGS: &str = "--ensure-running";
 
 fn cmd_for(exe: &Path) -> String {
     format!("\"{}\" --autostart", exe.display())
@@ -45,7 +53,15 @@ fn cmd_for(exe: &Path) -> String {
 fn set_at(key: &str, name: &str, data: &str) -> windows::core::Result<()> {
     let w: Vec<u16> = data.encode_utf16().chain([0]).collect();
     unsafe {
-        RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), REG_SZ.0, Some(w.as_ptr().cast()), (w.len() * 2) as u32).ok()
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(key),
+            &HSTRING::from(name),
+            REG_SZ.0,
+            Some(w.as_ptr().cast()),
+            (w.len() * 2) as u32,
+        )
+        .ok()
     }
 }
 
@@ -53,16 +69,45 @@ fn get_at(key: &str, name: &str) -> Option<String> {
     let (key, name) = (HSTRING::from(key), HSTRING::from(name));
     let mut bytes = 0u32;
     unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, &key, &name, RRF_RT_REG_SZ, None, None, Some(&mut bytes)).ok().ok()?;
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &key,
+            &name,
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&mut bytes),
+        )
+        .ok()
+        .ok()?;
         let mut buf = vec![0u16; bytes as usize / 2];
-        RegGetValueW(HKEY_CURRENT_USER, &key, &name, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut bytes)).ok().ok()?;
-        Some(String::from_utf16_lossy(&buf).trim_end_matches('\0').to_string())
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &key,
+            &name,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        )
+        .ok()
+        .ok()?;
+        Some(
+            String::from_utf16_lossy(&buf)
+                .trim_end_matches('\0')
+                .to_string(),
+        )
     }
 }
 
 fn del_at(key: &str, name: &str) -> windows::core::Result<()> {
-    let e = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name)) };
-    if e == ERROR_FILE_NOT_FOUND { Ok(()) } else { e.ok() }
+    let e =
+        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name)) };
+    if e == ERROR_FILE_NOT_FOUND {
+        Ok(())
+    } else {
+        e.ok()
+    }
 }
 
 /// Turned off in Windows' Startup apps (or Task Manager): the value stays, flagged.
@@ -70,7 +115,18 @@ fn turned_off() -> bool {
     let (key, name) = (HSTRING::from(APPROVED), HSTRING::from(NAME));
     let mut buf = [0u8; 16];
     let mut bytes = buf.len() as u32;
-    let ok = unsafe { RegGetValueW(HKEY_CURRENT_USER, &key, &name, RRF_RT_REG_BINARY, None, Some(buf.as_mut_ptr().cast()), Some(&mut bytes)).is_ok() };
+    let ok = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &key,
+            &name,
+            RRF_RT_REG_BINARY,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut bytes),
+        )
+        .is_ok()
+    };
     ok && bytes > 0 && buf[0] & 1 == 1
 }
 
@@ -138,7 +194,11 @@ fn shim_register(exe: &Path) {
 pub fn shim_registered(exe: &Path) -> bool {
     shim_path(exe).is_some()
         && get_at(&format!("{SSO}\\{SHIM_CLSID}"), "AutoStart").is_some()
-        && get_at(&format!("Software\\Classes\\CLSID\\{SHIM_CLSID}\\InprocServer32"), "").is_some()
+        && get_at(
+            &format!("Software\\Classes\\CLSID\\{SHIM_CLSID}\\InprocServer32"),
+            "",
+        )
+        .is_some()
 }
 
 /// The proxy shim DLL beside `exe`: `ZLagDockShim.dll`, or a versioned `ZLagDockShim-<version>.dll`
@@ -151,7 +211,10 @@ fn shim_path(exe: &Path) -> Option<std::path::PathBuf> {
         for e in list.flatten() {
             let name = e.file_name().to_string_lossy().to_ascii_lowercase();
             if name.starts_with("zlagdockshim") && name.ends_with(".dll") {
-                let t = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                let t = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
                 if best.as_ref().is_none_or(|(bt, _)| t > *bt) {
                     best = Some((t, e.path()));
                 }
@@ -167,9 +230,13 @@ fn shim_path(exe: &Path) -> Option<std::path::PathBuf> {
 
 fn shim_unregister() {
     let key = format!("{SSO}\\{SHIM_CLSID}");
-    unsafe { _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key)); }
+    unsafe {
+        _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key));
+    }
     let clsid = format!("Software\\Classes\\CLSID\\{SHIM_CLSID}");
-    unsafe { _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(clsid)); }
+    unsafe {
+        _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(clsid));
+    }
     let _ = del_at(DELAY, "ZLagDock");
     let _ = del_at(DELAY, SHIM_CLSID);
 }
@@ -233,7 +300,12 @@ fn shell_missing() -> bool {
 
 /// `userinit.exe` runs the sign-in scripts and then starts Explorer: until it's gone, it's on its way.
 fn no_shell(running: &[String]) -> bool {
-    !running.is_empty() && !running.iter().any(|n| ["explorer.exe", "userinit.exe"].iter().any(|x| n.eq_ignore_ascii_case(x)))
+    !running.is_empty()
+        && !running.iter().any(|n| {
+            ["explorer.exe", "userinit.exe"]
+                .iter()
+                .any(|x| n.eq_ignore_ascii_case(x))
+        })
 }
 
 /// Windows is set to use Explorer as its shell (another one: it isn't missing).
@@ -242,10 +314,23 @@ fn explorer_is_shell() -> bool {
     let machine = {
         let mut buf = [0u16; 260];
         let mut bytes = size_of_val(&buf) as u32;
-        let ok = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, &HSTRING::from(WINLOGON), &HSTRING::from("Shell"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut bytes)) };
-        ok.is_ok().then(|| String::from_utf16_lossy(&buf[..(bytes as usize / 2).min(buf.len())]))
+        let ok = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                &HSTRING::from(WINLOGON),
+                &HSTRING::from("Shell"),
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut bytes),
+            )
+        };
+        ok.is_ok()
+            .then(|| String::from_utf16_lossy(&buf[..(bytes as usize / 2).min(buf.len())]))
     };
-    get_at(WINLOGON, "Shell").or(machine).is_none_or(|s| s.to_lowercase().contains("explorer.exe"))
+    get_at(WINLOGON, "Shell")
+        .or(machine)
+        .is_none_or(|s| s.to_lowercase().contains("explorer.exe"))
 }
 
 fn start_shell() {
@@ -282,7 +367,10 @@ pub fn restart_shell() {
 
 /// Task names are machine-wide: one per user.
 fn task_name() -> String {
-    format!("Z LAG Dock ({})", std::env::var("USERNAME").unwrap_or_default())
+    format!(
+        "Z LAG Dock ({})",
+        std::env::var("USERNAME").unwrap_or_default()
+    )
 }
 
 /// DOMAIN\user (AzureAD\name on Entra accounts): the task's trigger and principal. Naming the user
@@ -293,7 +381,10 @@ fn user_id() -> String {
 }
 
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// Priority 4: normal. The default (7) is below normal, with low I/O and memory priority too, for
@@ -304,7 +395,7 @@ fn task_xml(exe: &Path, user: &str) -> String {
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>Starts Z LAG Dock with your session. Settings › General › Start with Windows.</Description></RegistrationInfo>
-  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{user}</UserId></LogonTrigger></Triggers>
+  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{user}</UserId><Repetition><Interval>PT1M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition></LogonTrigger></Triggers>
   <Principals><Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
@@ -312,6 +403,7 @@ fn task_xml(exe: &Path, user: &str) -> String {
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
     <Priority>4</Priority>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
   </Settings>
   <Actions Context="Author"><Exec><Command>"{exe}"</Command><Arguments>{TASK_ARGS}</Arguments></Exec></Actions>
 </Task>
@@ -354,7 +446,11 @@ fn task_points_at(exe: &Path) -> bool {
     let xml = root().and_then(|f| unsafe { f.GetTask(&BSTR::from(task_name().as_str()))?.Xml() });
     let Ok(xml) = xml else { return false };
     let xml = xml.to_string();
-    xml.contains(&xml_escape(&exe.display().to_string())) && xml.contains(TASK_ARGS) && xml.contains("<Priority>4</Priority>")
+    xml.contains(&xml_escape(&exe.display().to_string()))
+        && xml.contains(TASK_ARGS)
+        && xml.contains("<Priority>4</Priority>")
+        && xml.contains("<RestartOnFailure>")
+        && xml.contains("<Repetition>")
 }
 
 /// Registered with the principal the XML names (this user, interactive, least privilege): what a
@@ -375,9 +471,55 @@ fn task_create(exe: &Path) {
     });
 }
 
-fn task_delete() {
+pub fn task_delete() {
     let _com = Com::init();
     _ = root().and_then(|f| unsafe { f.DeleteTask(&BSTR::from(task_name().as_str()), 0) });
+}
+
+/* ---------------- restart suppression ---------------- */
+
+/// A clean exit (installer / WM_CLOSE) writes this so the scheduled "ensure running" check does not
+/// start the dock back up while an install/update is closing it. End Task kills the process, so it
+/// never writes the marker and the next check brings the dock back.
+/// How long a suppress marker keeps the dock from auto-restarting.
+const SUPPRESS_TTL: u64 = 600;
+
+fn suppress_path() -> std::path::PathBuf {
+    crate::settings::dir().join("no-restart-until")
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// Mark the dock as not to be auto-restarted for a short while (used by the installer before it
+/// closes the dock, so a kill mid-install does not bring it back).
+pub fn suppress_restart(_secs: u64) {
+    let p = suppress_path();
+    if let Some(dir) = p.parent() {
+        _ = std::fs::create_dir_all(dir);
+    }
+    _ = std::fs::write(p, "");
+}
+
+pub fn restart_suppressed() -> bool {
+    let Ok(meta) = std::fs::metadata(suppress_path()) else {
+        return false;
+    };
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    now_secs() < mtime.saturating_add(SUPPRESS_TTL)
+}
+
+pub fn clear_restart_suppress() {
+    _ = std::fs::remove_file(suppress_path());
 }
 
 #[cfg(test)]
@@ -393,12 +535,19 @@ mod tests {
         assert!(!no_shell(&running(&["userinit.exe", "ZLagDock.exe"])));
         assert!(!no_shell(&[]));
         assert!(!shell_missing()); // here, now
-        assert!(crate::shell::debloat::session_procs().iter().any(|n| n.eq_ignore_ascii_case("explorer.exe")));
+        assert!(
+            crate::shell::debloat::session_procs()
+                .iter()
+                .any(|n| n.eq_ignore_ascii_case("explorer.exe"))
+        );
     }
 
     #[test]
     fn command_is_quoted_with_flag() {
-        assert_eq!(cmd_for(Path::new(r"C:\Program Files\Z LAG Dock\Z LAG Dock.exe")), r#""C:\Program Files\Z LAG Dock\Z LAG Dock.exe" --autostart"#);
+        assert_eq!(
+            cmd_for(Path::new(r"C:\Program Files\Z LAG Dock\Z LAG Dock.exe")),
+            r#""C:\Program Files\Z LAG Dock\Z LAG Dock.exe" --autostart"#
+        );
     }
 
     #[test]
@@ -406,8 +555,9 @@ mod tests {
         let x = task_xml(Path::new(r"C:\a&b\Z LAG Dock.exe"), r"AzureAD\Joan");
         assert!(x.contains(r#"<Command>"C:\a&amp;b\Z LAG Dock.exe"</Command>"#));
         assert_eq!(x.matches(r"<UserId>AzureAD\Joan</UserId>").count(), 2);
-        assert!(x.contains("<Arguments>--autostart --logon</Arguments>"));
+        assert!(x.contains("<Arguments>--ensure-running</Arguments>"));
         assert!(x.contains("<Priority>4</Priority>"));
+        assert!(x.contains("<Repetition>"));
     }
 
     #[test]
@@ -419,6 +569,11 @@ mod tests {
         del_at(key, "t").unwrap();
         assert_eq!(get_at(key, "t"), None);
         del_at(key, "t").unwrap(); // already gone: still ok
-        unsafe { _ = windows::Win32::System::Registry::RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(key)) };
+        unsafe {
+            _ = windows::Win32::System::Registry::RegDeleteKeyW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(key),
+            )
+        };
     }
 }

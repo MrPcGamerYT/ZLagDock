@@ -18,7 +18,6 @@ export global General {
     // "Reset settings": the first click arms it, a second within 3 s resets.
     in property <bool> armed;
     callback reset();
-    callback quit();
     // What's new / the welcome tour, over the window.
     callback sheet(string);
 }
@@ -122,23 +121,6 @@ export component GeneralPage inherits VerticalLayout {
             }
         }
         KitRow {
-            icon: KitGlyph.download;
-            label: Kit.t("Reinstall Z LAG Dock", "Reinstalar Z LAG Dock");
-            hint: General.dev ? Kit.t("Only in the installed app", "Solo en la app instalada")
-                : Updates.who == "reinstall" && Updates.phase == "failed" ? Updates.reason(Kit.t("Couldn't reinstall. The app you have is untouched: try again later.", "No se pudo reinstalar. La app que tienes sigue intacta: inténtalo más tarde."))
-                : Kit.t("Downloads this version again and installs it over the current one. Your settings are kept", "Descarga de nuevo esta versión y la instala encima de la actual. Tus ajustes se conservan");
-            warn: Updates.who == "reinstall" && Updates.phase == "failed";
-            enabled: !General.dev;
-            KitButton {
-                text: Updates.label("reinstall", Kit.t("Reinstall", "Reinstalar"));
-                progress: Updates.progress("reinstall");
-                enabled: !General.dev && Updates.progress("update") < 0;
-                clicked => {
-                    Updates.reinstall();
-                }
-            }
-        }
-        KitRow {
             icon: KitGlyph.undo;
             label: Kit.t("Reset settings", "Restablecer ajustes");
             hint: General.armed ? Kit.t("Click again to confirm", "Pulsa otra vez para confirmar")
@@ -148,17 +130,6 @@ export component GeneralPage inherits VerticalLayout {
                 variant: General.armed ? KitVariant.danger : KitVariant.normal;
                 clicked => {
                     General.reset();
-                }
-            }
-        }
-        KitRow {
-            icon: KitGlyph.close;
-            label: Kit.t("Quit Z LAG Dock", "Salir de Z LAG Dock");
-            hint: Kit.t("The Windows taskbar comes back", "Vuelve la barra de tareas de Windows");
-            KitButton {
-                text: Kit.t("Quit", "Salir");
-                clicked => {
-                    General.quit();
                 }
             }
         }

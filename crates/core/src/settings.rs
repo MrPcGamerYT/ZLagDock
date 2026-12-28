@@ -15,7 +15,8 @@ use std::sync::{Arc, Mutex, MutexGuard, Once, OnceLock, RwLock};
 use std::{fs, io, thread, time::Duration};
 use windows::Win32::Foundation::WAIT_OBJECT_0;
 use windows::Win32::Storage::FileSystem::{
-    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FindFirstChangeNotificationW, FindNextChangeNotification,
+    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FindFirstChangeNotificationW,
+    FindNextChangeNotification,
 };
 use windows::Win32::System::Threading::{INFINITE, WaitForSingleObject};
 use windows::core::HSTRING;
@@ -53,13 +54,30 @@ impl Glass {
             // (Clear, for what it bends to be seen; dark enough for white text.)
             _ => ("#000000", 0.18, 0.0, 1.0, 0.0),
         };
-        Glass { tint: tint.into(), tint_alpha, blur, sat, glow, edge: 0.22, neon: 0.0, liquid: if style == "glass" { 1.0 } else { 0.0 } }
+        Glass {
+            tint: tint.into(),
+            tint_alpha,
+            blur,
+            sat,
+            glow,
+            edge: 0.22,
+            neon: 0.0,
+            liquid: if style == "glass" { 1.0 } else { 0.0 },
+        }
     }
 }
 
 impl Default for Glass {
     fn default() -> Self {
-        Glass { tint: "#ffffff".into(), tint_alpha: 0.04, blur: 1.2, sat: 1.4, glow: 0.3, liquid: 0.0, ..Glass::preset("glass") }
+        Glass {
+            tint: "#ffffff".into(),
+            tint_alpha: 0.04,
+            blur: 1.2,
+            sat: 1.4,
+            glow: 0.3,
+            liquid: 0.0,
+            ..Glass::preset("glass")
+        }
     }
 }
 
@@ -131,7 +149,27 @@ pub struct StartBlock {
 /// types: "toggles", whose switches moved to the bar's menu and the tray's status icons). "sound",
 /// "network", "battery", "bluetooth", "notifications", "keyboard" and "awake" aren't widgets of their own:
 /// they are the tray's icons taken out onto the bar ([`TRAY_ICONS`]).
-pub const WIDGET_TYPES: &[&str] = &["ai", "clock", "media", "weather", "system", "sound", "display", "agenda", "battery", "network", "bluetooth", "notifications", "peripherals", "keyboard", "desktop", "clipboard", "awake", "privacy", "command"];
+pub const WIDGET_TYPES: &[&str] = &[
+    "ai",
+    "clock",
+    "media",
+    "weather",
+    "system",
+    "sound",
+    "display",
+    "agenda",
+    "battery",
+    "network",
+    "bluetooth",
+    "notifications",
+    "peripherals",
+    "keyboard",
+    "desktop",
+    "clipboard",
+    "awake",
+    "privacy",
+    "command",
+];
 
 /// Windows' tray icons that can be taken out of the tray onto the bar: (`traySystem` name, widget
 /// type). Taken out, the icon is an instance of that type in `widgets` (one at most), which holds
@@ -141,7 +179,15 @@ pub const WIDGET_TYPES: &[&str] = &["ai", "clock", "media", "weather", "system",
 /// indicator are Z LAG Dock's own drawings (Windows 11 draws its own inside its taskbar); the bell's
 /// type has no panel (its hover is its tooltip). New entries need no migration: a missing
 /// `traySystem.<name>` is `SysIcon::default()`.
-pub const TRAY_ICONS: &[(&str, &str)] = &[("volume", "sound"), ("network", "network"), ("power", "battery"), ("bluetooth", "bluetooth"), ("notifications", "notifications"), ("keyboard", "keyboard"), ("awake", "awake")];
+pub const TRAY_ICONS: &[(&str, &str)] = &[
+    ("volume", "sound"),
+    ("network", "network"),
+    ("power", "battery"),
+    ("bluetooth", "bluetooth"),
+    ("notifications", "notifications"),
+    ("keyboard", "keyboard"),
+    ("awake", "awake"),
+];
 
 /// The tray icons whose Windows panel is Quick Settings over a page of its own.
 const QS_ICONS: [&str; 4] = ["volume", "network", "bluetooth", "power"];
@@ -149,7 +195,11 @@ const QS_ICONS: [&str; 4] = ["volume", "network", "bluetooth", "power"];
 /// Click `name` has until the user picks one: "auto" for the Quick Settings icons (see
 /// [`resolve_click`]), "flyout" (Windows' panel) for the rest.
 pub fn default_click(name: &str) -> &'static str {
-    if QS_ICONS.contains(&name) { "auto" } else { "flyout" }
+    if QS_ICONS.contains(&name) {
+        "auto"
+    } else {
+        "flyout"
+    }
 }
 
 /// A saved click as it acts: "auto" detects this Windows — Windows' own flyout where it works
@@ -217,7 +267,14 @@ pub struct SysIcon {
 
 impl Default for SysIcon {
     fn default() -> Self {
-        SysIcon { show: true, always: false, click: "flyout".into(), command: String::new(), hover: "panel".into(), opts: Value::Null }
+        SysIcon {
+            show: true,
+            always: false,
+            click: "flyout".into(),
+            command: String::new(),
+            hover: "panel".into(),
+            opts: Value::Null,
+        }
     }
 }
 
@@ -252,14 +309,34 @@ pub struct AppLook {
 
 impl Default for AppLook {
     fn default() -> Self {
-        AppLook { name: String::new(), image: String::new(), tint: String::new(), tint_strength: 1.0, tint_colors_only: false, plate: String::new(), outline: String::new(), outline_width: 3.0, glow: String::new(), glow_size: 8.0, shadow: false, scale: 1.0 }
+        AppLook {
+            name: String::new(),
+            image: String::new(),
+            tint: String::new(),
+            tint_strength: 1.0,
+            tint_colors_only: false,
+            plate: String::new(),
+            outline: String::new(),
+            outline_width: 3.0,
+            glow: String::new(),
+            glow_size: 8.0,
+            shadow: false,
+            scale: 1.0,
+        }
     }
 }
 
 impl AppLook {
     /// Anything that changes the icon.
     pub fn draws(&self) -> bool {
-        let none = AppLook { name: self.name.clone(), tint_strength: self.tint_strength, tint_colors_only: self.tint_colors_only, outline_width: self.outline_width, glow_size: self.glow_size, ..AppLook::default() };
+        let none = AppLook {
+            name: self.name.clone(),
+            tint_strength: self.tint_strength,
+            tint_colors_only: self.tint_colors_only,
+            outline_width: self.outline_width,
+            glow_size: self.glow_size,
+            ..AppLook::default()
+        };
         *self != none
     }
 }
@@ -537,7 +614,8 @@ pub struct Settings {
     pub auto_hide: bool,
     /// How the bar hides: "smart" (up and on top until a maximized app takes this monitor),
     /// "auto" (the classic tuck until the pointer reaches its edge), "never" (always on top).
-    /// Empty (a file from before the field) reads as "smart".
+    /// "auto": the pointer must be on the bar's edge of the screen to bring it back — pointing
+    /// anywhere inside the bar never shows it, like Windows' own taskbar. Other edge: never.
     pub hide_mode: String,
     pub auto_hide_full: bool,
     /// Win+1 to Win+0 press the bar's buttons; off, they are Windows'.
@@ -601,7 +679,10 @@ impl Default for Settings {
             start_blocks: Vec::new(),
             search_index: true,
             search_folders: Vec::new(),
-            search_exclude: crate::shell::crawl::DEFAULT_EXCLUDE.iter().map(|s| s.to_string()).collect(),
+            search_exclude: crate::shell::crawl::DEFAULT_EXCLUDE
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
             search_hidden: false,
             search_content: true,
             search_prefix: ">".into(),
@@ -631,7 +712,18 @@ impl Default for Settings {
             notify_banner_style: "modern".into(),
             notify_template: "compact".into(),
             banner_template: "compact".into(),
-            notify_actions: ["network", "focus", "settings", "project", "connect", "bluetooth", "vpn", "location"].map(String::from).to_vec(),
+            notify_actions: [
+                "network",
+                "focus",
+                "settings",
+                "project",
+                "connect",
+                "bluetooth",
+                "vpn",
+                "location",
+            ]
+            .map(String::from)
+            .to_vec(),
             notify_banners: "Z LAG Dock".into(),
             notify_corner: "bottom-right".into(),
             notify_sound: String::new(),
@@ -639,7 +731,7 @@ impl Default for Settings {
             alt_tab: true,
             alt_tab_view: "thumbs".into(),
             alt_tab_size: "medium".into(),
-        alt_tab_place: "center".into(),
+            alt_tab_place: "center".into(),
             alt_tab_behind: "dim".into(),
             alt_tab_search: true,
             alt_tab_minimized: true,
@@ -650,7 +742,9 @@ impl Default for Settings {
             osd_volume: true,
             osd_mic: true,
             osd_toggles: true,
-            charms_items: ["search", "start", "devices", "settings"].map(String::from).to_vec(),
+            charms_items: ["search", "start", "devices", "settings"]
+                .map(String::from)
+                .to_vec(),
             panel_opacity: 1.0,
             shell_transparency: 0.7,
             lang: "auto".into(),
@@ -702,7 +796,9 @@ impl Settings {
 
     pub fn taken_out(&self, name: &str) -> Option<&WidgetInstance> {
         let kind = kind_of(name)?;
-        self.widgets.iter().find(|w| w.kind == kind && w.place != Place::Tray)
+        self.widgets
+            .iter()
+            .find(|w| w.kind == kind && w.place != Place::Tray)
     }
 
     /// One bar from edge to edge, its apps in the middle and the tray at its far end, as Windows 11's.
@@ -734,7 +830,12 @@ pub fn take_out(s: &mut Settings, name: &str) {
     }
     // One left next to the tray (`back_in_tray` takes it on load) only held a place: this replaces it.
     remove_widgets(s, kind);
-    let at = s.bubble_order.iter().position(|k| k == "tray").or_else(|| s.bubble_order.iter().position(|k| k == "main").map(|i| i + 1));
+    let at = s.bubble_order.iter().position(|k| k == "tray").or_else(|| {
+        s.bubble_order
+            .iter()
+            .position(|k| k == "main")
+            .map(|i| i + 1)
+    });
     let id = add_widget(s, kind, Place::Bubble, json!({}));
     if let Some(i) = at {
         s.bubble_order.insert(i, format!("w:{id}"));
@@ -753,20 +854,33 @@ pub fn put_back(s: &mut Settings, name: &str) {
 /// In a bubble it gets a card of its own wherever the dock puts new ones.
 pub fn add_widget(s: &mut Settings, kind: &str, place: Place, opts: Value) -> String {
     let id = new_id(s, kind);
-    s.widgets.push(WidgetInstance { id: id.clone(), kind: kind.into(), place, group: None, opts });
+    s.widgets.push(WidgetInstance {
+        id: id.clone(),
+        kind: kind.into(),
+        place,
+        group: None,
+        opts,
+    });
     id
 }
 
 /// Every widget of type `kind` goes, with the bubbles they leave empty.
 pub fn remove_widgets(s: &mut Settings, kind: &str) {
-    let gone: Vec<WidgetInstance> = s.widgets.iter().filter(|w| w.kind == kind).cloned().collect();
+    let gone: Vec<WidgetInstance> = s
+        .widgets
+        .iter()
+        .filter(|w| w.kind == kind)
+        .cloned()
+        .collect();
     s.widgets.retain(|w| w.kind != kind);
     forget_cards(s, &gone);
 }
 
 /// An id no widget has (the type and the time, as Settings has always made them).
 fn new_id(s: &Settings, kind: &str) -> String {
-    let mut n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let mut n = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
     loop {
         let id = format!("{kind}-{n:x}");
         if !s.widgets.iter().any(|w| w.id == id) {
@@ -779,7 +893,13 @@ fn new_id(s: &Settings, kind: &str) -> String {
 /// The clock next to the tray is a regular clock widget, embedded there.
 fn tray_clock() -> WidgetInstance {
     let opts = json!({ "show": "both", "hours": "auto", "seconds": false, "dateStyle": "short", "tz2": "", "tz2Label": "" });
-    WidgetInstance { id: "clock-tray".into(), kind: "clock".into(), place: Place::Tray, group: None, opts }
+    WidgetInstance {
+        id: "clock-tray".into(),
+        kind: "clock".into(),
+        place: Place::Tray,
+        group: None,
+        opts,
+    }
 }
 
 /// The saved values over the defaults, key by key (a bad value keeps its default
@@ -787,7 +907,19 @@ fn tray_clock() -> WidgetInstance {
 pub fn parse(text: Option<&str>) -> Settings {
     let saved = text.and_then(|t| serde_json::from_str::<Value>(t).ok());
     let Some(Value::Object(mut saved)) = saved else {
-        return Settings { widgets: vec![tray_clock(), WidgetInstance { id: "media-default".into(), kind: "media".into(), place: Place::Bubble, group: None, opts: json!({ "idle": "hide" }) }], ..Default::default() };
+        return Settings {
+            widgets: vec![
+                tray_clock(),
+                WidgetInstance {
+                    id: "media-default".into(),
+                    kind: "media".into(),
+                    place: Place::Bubble,
+                    group: None,
+                    opts: json!({ "idle": "hide" }),
+                },
+            ],
+            ..Default::default()
+        };
     };
     // Installed before the welcome existed: not shown it.
     saved.entry("onboarded").or_insert(Value::Bool(true));
@@ -797,16 +929,20 @@ pub fn parse(text: Option<&str>) -> Settings {
     // Bad or unknown widgets are dropped one by one, not the whole list.
     let mut dropped = Vec::new();
     if let Some(Value::Array(ws)) = saved.get_mut("widgets") {
-        ws.retain(|w| match serde_json::from_value::<WidgetInstance>(w.clone()) {
-            Ok(w) if WIDGET_TYPES.contains(&w.kind.as_str()) => true,
-            Ok(w) => {
-                dropped.push(w);
-                false
-            }
-            Err(_) => false,
-        });
+        ws.retain(
+            |w| match serde_json::from_value::<WidgetInstance>(w.clone()) {
+                Ok(w) if WIDGET_TYPES.contains(&w.kind.as_str()) => true,
+                Ok(w) => {
+                    dropped.push(w);
+                    false
+                }
+                Err(_) => false,
+            },
+        );
     }
-    let Ok(Value::Object(mut base)) = serde_json::to_value(Settings::default()) else { unreachable!() };
+    let Ok(Value::Object(mut base)) = serde_json::to_value(Settings::default()) else {
+        unreachable!()
+    };
     for (k, v) in &saved {
         // Unknown and legacy keys (aiWidget) are ignored.
         let Some(old) = base.insert(k.clone(), v.clone()) else {
@@ -824,10 +960,16 @@ pub fn parse(text: Option<&str>) -> Settings {
         s.updates = "all".into();
     }
     // The notification design templates (Settings → Notifications).
-    if !matches!(s.notify_template.as_str(), "default" | "compact" | "windows11" | "windows10") {
+    if !matches!(
+        s.notify_template.as_str(),
+        "default" | "compact" | "windows11" | "windows10"
+    ) {
         s.notify_template = "default".into();
     }
-    if !matches!(s.banner_template.as_str(), "default" | "compact" | "windows10") {
+    if !matches!(
+        s.banner_template.as_str(),
+        "default" | "compact" | "windows10"
+    ) {
         s.banner_template = "default".into();
     }
     s.shell_transparency = s.shell_transparency.clamp(0.0, 1.0);
@@ -875,7 +1017,11 @@ pub fn parse(text: Option<&str>) -> Settings {
         // How the bar hides, from the old switch: off was "never"; on becomes "smart" (up and
         // on top until a maximized app covers the monitor), never the old tuck that hid by
         // itself. The tuck is the opt-in "auto" now; fresh installs default to "smart" too.
-        s.hide_mode = if s.auto_hide { "smart".into() } else { "never".into() };
+        s.hide_mode = if s.auto_hide {
+            "smart".into()
+        } else {
+            "never".into()
+        };
         // The Quick Settings icons' saved default click ("flyout") becomes "auto": stock Quick
         // Settings where this Windows takes it, our panel where it doesn't.
         for name in QS_ICONS {
@@ -893,7 +1039,11 @@ pub fn parse(text: Option<&str>) -> Settings {
         if saved.get("altTab").is_none_or(|v| v == &Value::Bool(false)) {
             s.alt_tab = true;
         }
-        if saved.get("startIcon").and_then(Value::as_str).is_none_or(|v| v == "grid") {
+        if saved
+            .get("startIcon")
+            .and_then(Value::as_str)
+            .is_none_or(|v| v == "grid")
+        {
             s.start_icon = "Z LAG Dock".into();
         }
     }
@@ -901,7 +1051,11 @@ pub fn parse(text: Option<&str>) -> Settings {
         // The setting used to fade Z LAG Dock's own bar and panels (its default was solid, 1.0).
         // Now it is File Explorer windows' opacity: a file left at the old default takes the new
         // default, 70%.
-        if saved.get("shellTransparency").and_then(Value::as_f64).is_none_or(|v| (v - 1.0).abs() < 1e-6) {
+        if saved
+            .get("shellTransparency")
+            .and_then(Value::as_f64)
+            .is_none_or(|v| (v - 1.0).abs() < 1e-6)
+        {
             s.shell_transparency = 0.7;
         }
     }
@@ -918,11 +1072,25 @@ pub fn parse(text: Option<&str>) -> Settings {
 /// Schema 5. A clock's panel that only shows the month, as it came, takes the new defaults: Settings
 /// wrote the old ones down with any change to the clock.
 fn fuller_clock(s: &mut Settings) {
-    const OLD: [(&str, Value); 4] = [("time", Value::Bool(false)), ("weekNumber", Value::Bool(false)), ("dayOfYear", Value::Bool(false)), ("progress", Value::Bool(false))];
+    const OLD: [(&str, Value); 4] = [
+        ("time", Value::Bool(false)),
+        ("weekNumber", Value::Bool(false)),
+        ("dayOfYear", Value::Bool(false)),
+        ("progress", Value::Bool(false)),
+    ];
     for w in s.widgets.iter_mut().filter(|w| w.kind == "clock") {
-        let Some(h) = w.opts.get_mut("hover").and_then(Value::as_object_mut) else { continue };
-        let none = h.get("zones").and_then(Value::as_array).is_none_or(Vec::is_empty) && h.get("calendar") != Some(&Value::Bool(false));
-        if none && h.get("dateLine").is_none_or(|v| v == "none") && OLD.iter().all(|(k, v)| h.get(*k).is_none_or(|x| x == v)) {
+        let Some(h) = w.opts.get_mut("hover").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let none = h
+            .get("zones")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty)
+            && h.get("calendar") != Some(&Value::Bool(false));
+        if none
+            && h.get("dateLine").is_none_or(|v| v == "none")
+            && OLD.iter().all(|(k, v)| h.get(*k).is_none_or(|x| x == v))
+        {
             h.retain(|k, _| k != "dateLine" && OLD.iter().all(|(o, _)| o != k));
         }
     }
@@ -962,15 +1130,36 @@ fn take_out_widgets(s: &mut Settings, saved: &Map<String, Value>) {
 /// thing. Now the widget is that icon taken out (as schema 2 did for the others), with what it
 /// showed and did; one next to the tray goes back into it (`back_in_tray`), always in sight.
 fn awake_icon(s: &mut Settings) {
-    let Some(w) = s.widgets.iter_mut().find(|w| w.kind == "awake") else { return };
+    let Some(w) = s.widgets.iter_mut().find(|w| w.kind == "awake") else {
+        return;
+    };
     let mut o = std::mem::replace(&mut w.opts, json!({}));
     let is = |k: &str, v: Value| o.get(k) == Some(&v);
-    let click = if is("popClick", json!(true)) { "panel" } else if is("click", json!("none")) { "none" } else { "flyout" };
-    let hover = if is("pop", json!(false)) { "none" } else { "panel" };
+    let click = if is("popClick", json!(true)) {
+        "panel"
+    } else if is("click", json!("none")) {
+        "none"
+    } else {
+        "flyout"
+    };
+    let hover = if is("pop", json!(false)) {
+        "none"
+    } else {
+        "panel"
+    };
     if let Some(o) = o.as_object_mut() {
         o.retain(|k, _| matches!(k.as_str(), "time" | "click" | "hover"));
     }
-    s.tray_system.insert("awake".into(), SysIcon { always: true, click: click.into(), hover: hover.into(), opts: o, ..Default::default() });
+    s.tray_system.insert(
+        "awake".into(),
+        SysIcon {
+            always: true,
+            click: click.into(),
+            hover: hover.into(),
+            opts: o,
+            ..Default::default()
+        },
+    );
 }
 
 /// A widget's click as its tray icon's (`SysIcon::click`); the widget's default when it saved none.
@@ -1012,7 +1201,11 @@ fn widget_opts(kind: &str, o: &Value) -> Value {
             keep(&mut m, "wheelStep");
         }
         "network" => {
-            let t = if text("text") == Some("none") { "none" } else { "name" };
+            let t = if text("text") == Some("none") {
+                "none"
+            } else {
+                "name"
+            };
             m.insert("text".into(), json!(t));
         }
         "battery" => {
@@ -1022,7 +1215,11 @@ fn widget_opts(kind: &str, o: &Value) -> Value {
                 _ => "beside",
             };
             m.insert("text".into(), json!(t));
-            let c = if text("colors") == Some("mono") { "mono" } else { "auto" };
+            let c = if text("colors") == Some("mono") {
+                "mono"
+            } else {
+                "auto"
+            };
             m.insert("colors".into(), json!(c));
             keep(&mut m, "warn");
             keep(&mut m, "crit");
@@ -1054,8 +1251,14 @@ fn tray_opts(name: &str, old: &Value, saved: &Map<String, Value>) -> Value {
 /// there, a widget there before schema 2 stayed) is the icon in the tray: the instance goes, as
 /// `put_back` does. It held only its place; its options are the icon's (`traySystem.<name>`).
 fn back_in_tray(s: &mut Settings) {
-    let gone: Vec<WidgetInstance> = s.widgets.iter().filter(|w| w.place == Place::Tray && icon_of(&w.kind).is_some()).cloned().collect();
-    s.widgets.retain(|w| !(w.place == Place::Tray && icon_of(&w.kind).is_some()));
+    let gone: Vec<WidgetInstance> = s
+        .widgets
+        .iter()
+        .filter(|w| w.place == Place::Tray && icon_of(&w.kind).is_some())
+        .cloned()
+        .collect();
+    s.widgets
+        .retain(|w| !(w.place == Place::Tray && icon_of(&w.kind).is_some()));
     forget_cards(s, &gone);
 }
 
@@ -1082,8 +1285,13 @@ fn one_per_icon(s: &mut Settings) {
 /// group's ("g:<group>") when no widget is left in it.
 fn forget_cards(s: &mut Settings, dropped: &[WidgetInstance]) {
     for w in dropped {
-        let group = w.group.as_deref().filter(|g| !g.is_empty() && !s.widgets.iter().any(|x| x.group.as_deref() == Some(*g)));
-        s.bubble_order.retain(|k| *k != format!("w:{}", w.id) && group.is_none_or(|g| *k != format!("g:{g}")));
+        let group = w
+            .group
+            .as_deref()
+            .filter(|g| !g.is_empty() && !s.widgets.iter().any(|x| x.group.as_deref() == Some(*g)));
+        s.bubble_order.retain(|k| {
+            *k != format!("w:{}", w.id) && group.is_none_or(|g| *k != format!("g:{g}"))
+        });
     }
 }
 
@@ -1100,7 +1308,9 @@ pub fn set_dir(p: PathBuf) {
 pub fn dir() -> PathBuf {
     match DIR.get() {
         Some(d) => d.clone(),
-        None if cfg!(any(test, feature = "tests")) => std::env::temp_dir().join(format!("Z LAG Dock-tests-{}", std::process::id())),
+        None if cfg!(any(test, feature = "tests")) => {
+            std::env::temp_dir().join(format!("Z LAG Dock-tests-{}", std::process::id()))
+        }
         None => PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("ZLagDock"),
     }
 }
@@ -1136,7 +1346,9 @@ fn read_whole(p: &Path) -> Result<Option<String>, Unread> {
             thread::sleep(Duration::from_millis(50));
         }
         why = match fs::read_to_string(p) {
-            Ok(t) if serde_json::from_str::<Value>(&t).is_ok_and(|v| v.is_object()) => return Ok(Some(t)),
+            Ok(t) if serde_json::from_str::<Value>(&t).is_ok_and(|v| v.is_object()) => {
+                return Ok(Some(t));
+            }
             Ok(_) => Unread::Garbage,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) if e.kind() == io::ErrorKind::InvalidData => Unread::Garbage, // not UTF-8
@@ -1173,7 +1385,11 @@ pub fn get() -> Arc<Settings> {
     let text = read_saved(&path());
     UNREAD.store(text.is_err(), Ordering::Release);
     let s = Arc::new(parse(text.ok().flatten().as_deref()));
-    CURRENT.write().unwrap_or_else(|e| e.into_inner()).get_or_insert(s).clone()
+    CURRENT
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert(s)
+        .clone()
 }
 
 /// Follow settings.json: on every real change, update `get()` and emit `Event::Settings`.
@@ -1188,7 +1404,11 @@ pub fn watch() {
             let mut last_emit: Option<std::time::Instant> = None;
             get();
             let flags = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE;
-            let Ok(h) = FindFirstChangeNotificationW(&HSTRING::from(dir().as_os_str()), false, flags) else { return };
+            let Ok(h) =
+                FindFirstChangeNotificationW(&HSTRING::from(dir().as_os_str()), false, flags)
+            else {
+                return;
+            };
             while WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0 {
                 // Writers may touch it in steps (truncate, write): let them finish.
                 thread::sleep(Duration::from_millis(40));
@@ -1201,7 +1421,9 @@ pub fn watch() {
                 }
                 // Also wakes for state.json and temp files: only settings.json's bytes matter.
                 // Unreadable for now: keep what we have (the next change reads it again).
-                let Ok(now) = read_whole(&path()) else { continue };
+                let Ok(now) = read_whole(&path()) else {
+                    continue;
+                };
                 if now == last {
                     continue;
                 }
@@ -1212,7 +1434,9 @@ pub fn watch() {
                     // At most ~10 applies a second: a slider drag writes per tick, and a full
                     // apply on the UI thread per tick reads as a hang.
                     if let Some(t) = last_emit {
-                        if let Some(left) = std::time::Duration::from_millis(100).checked_sub(t.elapsed()) {
+                        if let Some(left) =
+                            std::time::Duration::from_millis(100).checked_sub(t.elapsed())
+                        {
                             thread::sleep(left);
                         }
                     }
@@ -1284,13 +1508,32 @@ pub struct WidgetFloat {
 
 impl Default for WidgetFloat {
     fn default() -> Self {
-        WidgetFloat { x: 0, y: 0, pinned: true }
+        WidgetFloat {
+            x: 0,
+            y: 0,
+            pinned: true,
+        }
     }
 }
 
 impl Default for DockState {
     fn default() -> Self {
-        DockState { pins: Vec::new(), layout: Vec::new(), layouts: BTreeMap::new(), tray_pins: Vec::new(), tray_order: Vec::new(), chevron_at: -1, start_pins: Vec::new(), start_tile_sizes: BTreeMap::new(), banners_off: Vec::new(), sound_taken: false, sound_was: None, win_start_pins: None, widget_floats: BTreeMap::new(), lyrics_view: Vec::new() }
+        DockState {
+            pins: Vec::new(),
+            layout: Vec::new(),
+            layouts: BTreeMap::new(),
+            tray_pins: Vec::new(),
+            tray_order: Vec::new(),
+            chevron_at: -1,
+            start_pins: Vec::new(),
+            start_tile_sizes: BTreeMap::new(),
+            banners_off: Vec::new(),
+            sound_taken: false,
+            sound_was: None,
+            win_start_pins: None,
+            widget_floats: BTreeMap::new(),
+            lyrics_view: Vec::new(),
+        }
     }
 }
 
@@ -1323,7 +1566,9 @@ pub fn load_state() -> DockState {
 }
 
 fn read_state(p: &Path) -> io::Result<DockState> {
-    let Some(text) = read_saved(p)? else { return Ok(DockState::default()) };
+    let Some(text) = read_saved(p)? else {
+        return Ok(DockState::default());
+    };
     let (s, whole) = parse_state(&text);
     if !whole {
         keep_bad(p)?;
@@ -1337,7 +1582,9 @@ fn parse_state(text: &str) -> (DockState, bool) {
     if let Ok(s) = serde_json::from_str(text) {
         return (s, true);
     }
-    let Ok(Value::Object(saved)) = serde_json::from_str(text) else { return (DockState::default(), false) };
+    let Ok(Value::Object(saved)) = serde_json::from_str(text) else {
+        return (DockState::default(), false);
+    };
     let mut good = Map::new();
     for (k, v) in saved {
         let one = Map::from_iter([(k.clone(), v.clone())]);
@@ -1345,7 +1592,10 @@ fn parse_state(text: &str) -> (DockState, bool) {
             good.insert(k, v);
         }
     }
-    (serde_json::from_value(Value::Object(good)).unwrap_or_default(), false)
+    (
+        serde_json::from_value(Value::Object(good)).unwrap_or_default(),
+        false,
+    )
 }
 
 /// Change state.json: read it, `f`, write it, one caller at a time, so each part of the dock can
@@ -1354,7 +1604,9 @@ fn parse_state(text: &str) -> (DockState, bool) {
 pub fn update_state(f: impl FnOnce(&mut DockState)) -> io::Result<()> {
     let _one = lock_state();
     if STATE_UNREAD.load(Ordering::Acquire) {
-        return Err(io::Error::other("it couldn't be read before: left as it is until Z LAG Dock restarts"));
+        return Err(io::Error::other(
+            "it couldn't be read before: left as it is until Z LAG Dock restarts",
+        ));
     }
     change_state(&state_path(), f)
 }
@@ -1363,7 +1615,11 @@ fn change_state(p: &Path, f: impl FnOnce(&mut DockState)) -> io::Result<()> {
     let was = read_state(p)?;
     let mut s = was.clone();
     f(&mut s);
-    if s == was { Ok(()) } else { write_atomic(p, &s) }
+    if s == was {
+        Ok(())
+    } else {
+        write_atomic(p, &s)
+    }
 }
 
 impl DockState {
@@ -1373,7 +1629,9 @@ impl DockState {
         use crate::shell::apps::canonical_app;
         // "<exe>:<uid>" (a GUID id has no ':'; "shell:AppsFolder\..." is already canonical).
         let icon = |id: &str| match id.rsplit_once(':') {
-            Some((exe, uid)) if uid.parse::<u32>().is_ok() => format!("{}:{uid}", canonical_app(exe)),
+            Some((exe, uid)) if uid.parse::<u32>().is_ok() => {
+                format!("{}:{uid}", canonical_app(exe))
+            }
             _ => id.to_string(),
         };
         let mut pins: Vec<Pin> = Vec::with_capacity(self.pins.len());
@@ -1389,7 +1647,10 @@ impl DockState {
             *v = dedup(std::mem::take(v), canonical_app);
         }
         self.start_pins = dedup(std::mem::take(&mut self.start_pins), canonical_app);
-        self.start_tile_sizes = std::mem::take(&mut self.start_tile_sizes).into_iter().map(|(k, v)| (canonical_app(&k), v)).collect();
+        self.start_tile_sizes = std::mem::take(&mut self.start_tile_sizes)
+            .into_iter()
+            .map(|(k, v)| (canonical_app(&k), v))
+            .collect();
         self.tray_pins = dedup(std::mem::take(&mut self.tray_pins), icon);
         self.tray_order = dedup(std::mem::take(&mut self.tray_order), icon);
         self
@@ -1437,7 +1698,9 @@ pub fn update(f: impl FnOnce(&mut Settings)) -> io::Result<()> {
         UNREAD.store(false, Ordering::Release);
         *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(s.clone());
         emit(Event::Settings(s));
-        return Err(io::Error::other("it couldn't be read before: read again, nothing changed"));
+        return Err(io::Error::other(
+            "it couldn't be read before: read again, nothing changed",
+        ));
     }
     f(&mut s);
     save(&s)?;
@@ -1458,13 +1721,27 @@ mod tests {
 
     #[test]
     fn state_keys_dedup() {
-        assert_eq!(dedup(vec!["A".into(), "b".into(), "a".into()], |s| s.to_string()), ["A", "b"]);
-        let s = DockState { tray_pins: vec![r"C:\x\app.exe:3".into(), "7820AE73-23E3-4229-82C1-E41CB67D5B9C".into()], ..Default::default() }.canonical();
-        assert_eq!(s.tray_pins, [r"C:\x\app.exe:3", "7820AE73-23E3-4229-82C1-E41CB67D5B9C"]);
+        assert_eq!(
+            dedup(vec!["A".into(), "b".into(), "a".into()], |s| s.to_string()),
+            ["A", "b"]
+        );
+        let s = DockState {
+            tray_pins: vec![
+                r"C:\x\app.exe:3".into(),
+                "7820AE73-23E3-4229-82C1-E41CB67D5B9C".into(),
+            ],
+            ..Default::default()
+        }
+        .canonical();
+        assert_eq!(
+            s.tray_pins,
+            [r"C:\x\app.exe:3", "7820AE73-23E3-4229-82C1-E41CB67D5B9C"]
+        );
     }
     /// A folder of its own for a test's state.json.
     fn state_file(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("Z LAG Dock-state-{name}-{}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("Z LAG Dock-state-{name}-{}", std::process::id()));
         _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d.join("state.json")
@@ -1472,12 +1749,24 @@ mod tests {
     #[test]
     fn one_bad_value_does_not_take_the_pins() {
         let p = state_file("bad-value");
-        let text = r#"{"pins":[{"app":"a.exe","name":"A"}],"chevronAt":"two","startPins":["b.exe"]}"#;
+        let text =
+            r#"{"pins":[{"app":"a.exe","name":"A"}],"chevronAt":"two","startPins":["b.exe"]}"#;
         fs::write(&p, text).unwrap();
         change_state(&p, |s| s.tray_pins.push("t".into())).unwrap();
         let s = read_state(&p).unwrap();
-        assert_eq!((s.pins.len(), s.start_pins.len(), s.chevron_at, s.tray_pins.len()), (1, 1, -1, 1));
-        assert_eq!(fs::read_to_string(p.with_extension("json.bad")).unwrap(), text); // as it was
+        assert_eq!(
+            (
+                s.pins.len(),
+                s.start_pins.len(),
+                s.chevron_at,
+                s.tray_pins.len()
+            ),
+            (1, 1, -1, 1)
+        );
+        assert_eq!(
+            fs::read_to_string(p.with_extension("json.bad")).unwrap(),
+            text
+        ); // as it was
         _ = fs::remove_dir_all(p.parent().unwrap());
     }
     #[test]
@@ -1487,9 +1776,16 @@ mod tests {
         fs::write(&p, r#"{"pins":[{"app":"#).unwrap();
         change_state(&p, |s| s.chevron_at = 3).unwrap();
         assert_eq!(read_state(&p).unwrap().chevron_at, 3);
-        assert_eq!(fs::read_to_string(p.with_extension("json.bad")).unwrap(), r#"{"pins":[{"app":"#);
+        assert_eq!(
+            fs::read_to_string(p.with_extension("json.bad")).unwrap(),
+            r#"{"pins":[{"app":"#
+        );
         // Another program has it open for itself alone: no defaults over it.
-        let theirs = fs::OpenOptions::new().read(true).share_mode(0).open(&p).unwrap();
+        let theirs = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&p)
+            .unwrap();
         assert!(change_state(&p, |s| s.chevron_at = 9).is_err());
         drop(theirs);
         assert_eq!(read_state(&p).unwrap().chevron_at, 3);
@@ -1505,29 +1801,60 @@ mod tests {
     #[test]
     fn start_tile_sizes_migrate_to_nothing() {
         // A state.json from before the Windows 8.1 Start screen: the pins stay, no sizes.
-        let old: DockState = serde_json::from_str(r#"{"startPins":["a.exe","b.exe"],"chevronAt":2}"#).unwrap();
-        assert_eq!((old.start_pins.len(), old.start_tile_sizes.len(), old.chevron_at), (2, 0, 2));
+        let old: DockState =
+            serde_json::from_str(r#"{"startPins":["a.exe","b.exe"],"chevronAt":2}"#).unwrap();
+        assert_eq!(
+            (
+                old.start_pins.len(),
+                old.start_tile_sizes.len(),
+                old.chevron_at
+            ),
+            (2, 0, 2)
+        );
         // With sizes: they round-trip under their camelCase name.
-        let s: DockState = serde_json::from_str(r#"{"startPins":["a.exe"],"startTileSizes":{"a.exe":"wide"}}"#).unwrap();
-        assert_eq!(s.start_tile_sizes.get("a.exe").map(String::as_str), Some("wide"));
+        let s: DockState =
+            serde_json::from_str(r#"{"startPins":["a.exe"],"startTileSizes":{"a.exe":"wide"}}"#)
+                .unwrap();
+        assert_eq!(
+            s.start_tile_sizes.get("a.exe").map(String::as_str),
+            Some("wide")
+        );
         let j = serde_json::to_value(&s).unwrap();
         assert_eq!(j["startTileSizes"]["a.exe"], "wide");
         assert_eq!(DockState::default().start_tile_sizes.len(), 0);
     }
     #[test]
     fn old_glass_knobs_are_ignored() {
-        let s = parse(Some(r##"{"glass":{"tint":"#102030","blur":2,"refract":26,"aberration":4,"bevel":18}}"##));
+        let s = parse(Some(
+            r##"{"glass":{"tint":"#102030","blur":2,"refract":26,"aberration":4,"bevel":18}}"##,
+        ));
         assert_eq!((s.glass.tint.as_str(), s.glass.blur), ("#102030", 2.0));
-        assert!(serde_json::to_value(&s.glass).unwrap().get("refract").is_none());
+        assert!(
+            serde_json::to_value(&s.glass)
+                .unwrap()
+                .get("refract")
+                .is_none()
+        );
     }
     #[test]
     fn update_channel_is_one_of_two() {
         let ch = |t: &str| parse(Some(t)).updates;
-        assert_eq!([ch("{}"), ch(r#"{"updates":"stable"}"#), ch(r#"{"updates":"none"}"#), ch(r#"{"updates":"beta"}"#)], ["all", "stable", "all", "all"]);
+        assert_eq!(
+            [
+                ch("{}"),
+                ch(r#"{"updates":"stable"}"#),
+                ch(r#"{"updates":"none"}"#),
+                ch(r#"{"updates":"beta"}"#)
+            ],
+            ["all", "stable", "all", "all"]
+        );
         assert!(parse(Some("{}")).nightly() && !parse(Some(r#"{"updates":"stable"}"#)).nightly());
         // Loaded again, the same.
         let s = parse(Some(r#"{"updates":"none"}"#));
-        assert_eq!(parse(Some(&serde_json::to_string(&s).unwrap())).updates, "all");
+        assert_eq!(
+            parse(Some(&serde_json::to_string(&s).unwrap())).updates,
+            "all"
+        );
         // A fresh install gets the stable ones, without the magnifier; an older file keeps its own.
         assert!(!parse(None).nightly() && !parse(None).magnify && parse(Some("{}")).magnify);
         assert!(!parse(Some(r#"{"magnify":false}"#)).magnify);
@@ -1535,28 +1862,73 @@ mod tests {
     #[test]
     fn loads_like_settings_ts() {
         let fresh = parse(None);
-        assert_eq!(fresh.widgets, vec![tray_clock(), WidgetInstance { id: "media-default".into(), kind: "media".into(), place: Place::Bubble, group: None, opts: json!({ "idle": "hide" }) }]);
-        assert_eq!((fresh.icon_size, fresh.radius, fresh.magnify_scale), (28.0, 22.0, 1.6));
+        assert_eq!(
+            fresh.widgets,
+            vec![
+                tray_clock(),
+                WidgetInstance {
+                    id: "media-default".into(),
+                    kind: "media".into(),
+                    place: Place::Bubble,
+                    group: None,
+                    opts: json!({ "idle": "hide" })
+                }
+            ]
+        );
+        assert_eq!(
+            (fresh.icon_size, fresh.radius, fresh.magnify_scale),
+            (28.0, 22.0, 1.6)
+        );
         // The "Dock" design's layout (presets.rs), without its magnifier: centred, floating, nothing split off.
-        assert!(fresh.floating && !fresh.full_width && !fresh.spread && !fresh.split_start && !fresh.split_tray);
-        assert!(!fresh.magnify && fresh.start_separator && fresh.start_icon == "Z LAG Dock" && fresh.start_menu == "grid");
+        assert!(
+            fresh.floating
+                && !fresh.full_width
+                && !fresh.spread
+                && !fresh.split_start
+                && !fresh.split_tray
+        );
+        assert!(
+            !fresh.magnify
+                && fresh.start_separator
+                && fresh.start_icon == "Z LAG Dock"
+                && fresh.start_menu == "grid"
+        );
         // Alt+Tab is Z LAG Dock's from a fresh install; an older file that had it off takes it on.
-        assert!(fresh.alt_tab && parse(Some(r#"{"schema":7,"altTab":false,"startIcon":"grid"}"#)).alt_tab);
+        assert!(
+            fresh.alt_tab
+                && parse(Some(r#"{"schema":7,"altTab":false,"startIcon":"grid"}"#)).alt_tab
+        );
         assert!(parse(Some(r#"{"schema":7,"startIcon":"grid"}"#)).start_icon == "Z LAG Dock");
-        assert!(parse(Some(r#"{"schema":8,"altTab":false,"startIcon":"grid"}"#)).start_icon == "grid");
+        assert!(
+            parse(Some(r#"{"schema":8,"altTab":false,"startIcon":"grid"}"#)).start_icon == "grid"
+        );
         assert!(!parse(Some(r#"{"schema":8,"altTab":false}"#)).alt_tab);
-        assert_eq!((fresh.monitors.as_str(), fresh.align.as_str()), ("all", "center"));
+        assert_eq!(
+            (fresh.monitors.as_str(), fresh.align.as_str()),
+            ("all", "center")
+        );
         assert_eq!(parse(Some(r#"{"schema":1,"align":"left"}"#)).align, "left");
         // The welcome: a fresh install only, not one from before it.
-        assert!(!fresh.onboarded && parse(Some("{}")).onboarded && !parse(Some(r#"{"onboarded":false}"#)).onboarded);
-        assert!(fresh.floating && parse(Some(r#"{"schema":1}"#)).floating && !parse(Some(r#"{"schema":1,"floating":false}"#)).floating);
+        assert!(
+            !fresh.onboarded
+                && parse(Some("{}")).onboarded
+                && !parse(Some(r#"{"onboarded":false}"#)).onboarded
+        );
+        assert!(
+            fresh.floating
+                && parse(Some(r#"{"schema":1}"#)).floating
+                && !parse(Some(r#"{"schema":1,"floating":false}"#)).floating
+        );
         // A corrupt file (half written, not an object) is a fresh install, never a panic.
         for bad in [r#"{"iconSize": 4"#, "[1,2]", "null", "", "\u{feff}garbage"] {
             assert_eq!(parse(Some(bad)), fresh);
         }
         // Pre-schema file: gets the tray clock; no glass: the style's preset.
         let old = parse(Some(r#"{"style":"midnight","iconSize":48}"#));
-        assert_eq!((old.icon_size, old.schema, old.widgets.len()), (48.0, SCHEMA, 1));
+        assert_eq!(
+            (old.icon_size, old.schema, old.widgets.len()),
+            (48.0, SCHEMA, 1)
+        );
         assert_eq!(old.glass, Glass::preset("midnight"));
         // A bad value keeps its default, the rest still loads; unknown widget types are dropped.
         let s = parse(Some(
@@ -1564,10 +1936,16 @@ mod tests {
                 "glass":{"tint":"#000000"},
                 "widgets":[{"id":"a","type":"clock","place":"bubble","opts":{}},{"id":"b","type":"nope","place":"dock"},{"id":"c"}]}"##,
         ));
-        assert_eq!((s.icon_size, s.radius, s.position), (28.0, 10.0, Position::Top));
+        assert_eq!(
+            (s.icon_size, s.radius, s.position),
+            (28.0, 10.0, Position::Top)
+        );
         assert_eq!(s.glass.tint, "#000000");
         assert_eq!(s.glass.tint_alpha, 0.04); // missing glass fields: defaults
-        assert_eq!(s.widgets.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(
+            s.widgets.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
+            ["a"]
+        );
         // A retired type (the quick toggles widget) goes, and its bubbles with it; a group someone
         // else is still in stays.
         let r = parse(Some(
@@ -1575,17 +1953,29 @@ mod tests {
                 "widgets":[{"id":"t1","type":"toggles","place":"bubble"},{"id":"t2","type":"toggles","place":"bubble","group":"g1"},
                            {"id":"t3","type":"toggles","place":"bubble","group":"g2"},{"id":"c","type":"clock","place":"bubble","group":"g2"}]}"#,
         ));
-        assert_eq!((r.widgets.len(), r.bubble_order.join(" ")), (1, "main g:g2".into()));
+        assert_eq!(
+            (r.widgets.len(), r.bubble_order.join(" ")),
+            (1, "main g:g2".into())
+        );
         // Round trip keeps the stored JSON names.
         let j = serde_json::to_value(&s).unwrap();
-        assert!(j.get("iconSize").is_some() && j.get("magnifyScale").is_some() && j["widgets"][0]["type"] == "clock");
+        assert!(
+            j.get("iconSize").is_some()
+                && j.get("magnifyScale").is_some()
+                && j["widgets"][0]["type"] == "clock"
+        );
         assert_eq!(parse(Some(&j.to_string())), s);
     }
 
     #[test]
     fn before_start_survives_settings_round_trip() {
-        let s = parse(Some(r#"{"schema":2,"widgets":[{"id":"a","type":"clock","place":"beforeStart"},{"id":"b","type":"media","place":"dock"}]}"#));
-        assert_eq!(s.widgets.iter().map(|w| w.place).collect::<Vec<_>>(), [Place::BeforeStart, Place::Dock]);
+        let s = parse(Some(
+            r#"{"schema":2,"widgets":[{"id":"a","type":"clock","place":"beforeStart"},{"id":"b","type":"media","place":"dock"}]}"#,
+        ));
+        assert_eq!(
+            s.widgets.iter().map(|w| w.place).collect::<Vec<_>>(),
+            [Place::BeforeStart, Place::Dock]
+        );
         let saved = serde_json::to_value(&s).unwrap();
         assert_eq!(saved["widgets"][0]["place"], "beforeStart");
         assert_eq!(parse(Some(&saved.to_string())), s);
@@ -1598,11 +1988,15 @@ mod tests {
             parse(Some(&s.to_string())).widgets[0].opts["hover"].clone()
         };
         let old = json!({ "calendar": true, "dateLine": "none", "time": false, "weekNumber": false, "dayOfYear": false, "progress": false, "zones": [], "scale": 1.2 });
-        assert_eq!(hover(4, old.clone()), json!({ "calendar": true, "zones": [], "scale": 1.2 }));
+        assert_eq!(
+            hover(4, old.clone()),
+            json!({ "calendar": true, "zones": [], "scale": 1.2 })
+        );
         // Once: turned off later, they stay off.
         assert_eq!(hover(5, old.clone()), old);
         // One the user had set up stays as it was.
-        let own = json!({ "calendar": true, "dateLine": "none", "time": true, "weekNumber": false });
+        let own =
+            json!({ "calendar": true, "dateLine": "none", "time": true, "weekNumber": false });
         assert_eq!(hover(4, own.clone()), own);
     }
 
@@ -1622,14 +2016,23 @@ mod tests {
         // The battery widget is the battery icon now: where it was (in the clock's card), shown,
         // with its look, panel and click; its own options empty.
         let b = s.taken_out("power").unwrap();
-        assert_eq!((b.id.as_str(), b.place, b.group.as_deref(), &b.opts), ("b", Place::Bubble, Some("g1"), &json!({})));
+        assert_eq!(
+            (b.id.as_str(), b.place, b.group.as_deref(), &b.opts),
+            ("b", Place::Bubble, Some("g1"), &json!({}))
+        );
         let p = &s.tray_system["power"];
         assert!(p.show && p.click == "mode" && p.hover == "panel");
-        assert_eq!(p.opts, json!({ "text": "time", "colors": "mono", "warn": 40, "hover": { "mode": false } }));
+        assert_eq!(
+            p.opts,
+            json!({ "text": "time", "colors": "mono", "warn": 40, "hover": { "mode": false } })
+        );
         // The first sound widget gives the icon its look (its panel off: nothing on hover; its
         // "settings" click was the mixer); it was next to the tray, where the icon is: it goes
         // (`back_in_tray`), and the second, in a bubble, is the icon out on the bar.
-        assert_eq!(s.widgets.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["c", "b", "s2"]);
+        assert_eq!(
+            s.widgets.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
+            ["c", "b", "s2"]
+        );
         assert_eq!(s.bubble_order.join(" "), "main g:g1 w:s2 w:n1");
         assert_eq!(s.taken_out("volume").map(|w| w.id.as_str()), Some("s2"));
         let v = &s.tray_system["volume"];
@@ -1639,7 +2042,10 @@ mod tests {
         // widget defaults in `pop` (its name beside it, a click) aren't the icon's look.
         assert!(s.taken_out("network").is_none());
         let n = &s.tray_system["network"];
-        assert_eq!((n.click.as_str(), &n.opts), ("networks", &json!({ "hover": { "ip": false } })));
+        assert_eq!(
+            (n.click.as_str(), &n.opts),
+            ("networks", &json!({ "hover": { "ip": false } }))
+        );
         // Saved again it stays as it is (schema 2: no second migration).
         let again = parse(Some(&serde_json::to_string(&s).unwrap()));
         assert_eq!(again, s);
@@ -1653,56 +2059,123 @@ mod tests {
         let a = &s.tray_system["awake"];
         assert!(a.show && a.always);
         assert_eq!((a.click.as_str(), a.hover.as_str()), ("flyout", "panel"));
-        assert_eq!(a.opts, json!({ "time": "end", "click": "60", "hover": { "until": false } }));
+        assert_eq!(
+            a.opts,
+            json!({ "time": "end", "click": "60", "hover": { "until": false } })
+        );
         // Where it was, once.
-        assert_eq!((s.widgets.len(), s.taken_out("awake").map(|w| w.id.as_str()), s.bubble_order.join(" ")), (1, Some("a"), "main w:a".into()));
+        assert_eq!(
+            (
+                s.widgets.len(),
+                s.taken_out("awake").map(|w| w.id.as_str()),
+                s.bubble_order.join(" ")
+            ),
+            (1, Some("a"), "main w:a".into())
+        );
         // Next to the tray: in it. Its click and panel as they were.
-        let s = parse(Some(r#"{"schema":3,"widgets":[{"id":"a","type":"awake","place":"tray","opts":{"click":"none","pop":false}}]}"#));
+        let s = parse(Some(
+            r#"{"schema":3,"widgets":[{"id":"a","type":"awake","place":"tray","opts":{"click":"none","pop":false}}]}"#,
+        ));
         assert!(s.widgets.is_empty() && s.tray_system["awake"].always);
-        assert_eq!((s.tray_system["awake"].click.as_str(), s.tray_system["awake"].hover.as_str()), ("none", "none"));
+        assert_eq!(
+            (
+                s.tray_system["awake"].click.as_str(),
+                s.tray_system["awake"].hover.as_str()
+            ),
+            ("none", "none")
+        );
         // Without the widget nothing changes: the cup only while it's on.
-        assert_eq!(parse(Some(r#"{"schema":3}"#)).tray_system.get("awake"), None);
+        assert_eq!(
+            parse(Some(r#"{"schema":3}"#)).tray_system.get("awake"),
+            None
+        );
     }
 
     #[test]
     fn tray_battery_look_moves_into_its_options() {
         // No battery widget: the tray's percentage and colours become the icon's options (`pop`'s
         // widget defaults don't count); the old keys are gone.
-        let s = parse(Some(r#"{"schema":1,"trayBattery":"beside","trayBatteryColor":"level","traySystem":{"power":{"show":true,"click":"battery","command":"","hover":"panel","pop":{"text":"pct","colors":"status","hover":{"top":true}}}}}"#));
+        let s = parse(Some(
+            r#"{"schema":1,"trayBattery":"beside","trayBatteryColor":"level","traySystem":{"power":{"show":true,"click":"battery","command":"","hover":"panel","pop":{"text":"pct","colors":"status","hover":{"top":true}}}}}"#,
+        ));
         let p = &s.tray_system["power"];
-        assert_eq!((p.click.as_str(), &p.opts), ("battery", &json!({ "hover": { "top": true }, "text": "beside", "colors": "level" })));
+        assert_eq!(
+            (p.click.as_str(), &p.opts),
+            (
+                "battery",
+                &json!({ "hover": { "top": true }, "text": "beside", "colors": "level" })
+            )
+        );
         let j = serde_json::to_value(&s).unwrap();
-        assert!(j.get("trayBattery").is_none() && j["traySystem"]["power"].get("pop").is_none() && j["traySystem"]["power"]["opts"]["text"] == "beside");
+        assert!(
+            j.get("trayBattery").is_none()
+                && j["traySystem"]["power"].get("pop").is_none()
+                && j["traySystem"]["power"]["opts"]["text"] == "beside"
+        );
         // Defaults (nothing inside, status colours) write nothing.
-        assert_eq!(parse(Some(r#"{"schema":1}"#)).tray_system["power"].opts, json!({}));
+        assert_eq!(
+            parse(Some(r#"{"schema":1}"#)).tray_system["power"].opts,
+            json!({})
+        );
         // Schema 2 already: the old keys mean nothing.
-        assert_eq!(parse(Some(r#"{"schema":2,"trayBattery":"inside"}"#)).tray_system.get("power"), None);
+        assert_eq!(
+            parse(Some(r#"{"schema":2,"trayBattery":"inside"}"#))
+                .tray_system
+                .get("power"),
+            None
+        );
     }
 
     #[test]
     fn panels_on_click_leaves_each_ones_own_way() {
         // From before the switch: off, nothing changes.
-        let old = parse(Some(r#"{"schema":3,"widgets":[{"id":"c","type":"clock","place":"dock","opts":{"popClick":true}},{"id":"m","type":"media","place":"bubble","opts":{"pop":false}}],"traySystem":{"volume":{"hover":"tip","click":"mixer"}}}"#));
+        let old = parse(Some(
+            r#"{"schema":3,"widgets":[{"id":"c","type":"clock","place":"dock","opts":{"popClick":true}},{"id":"m","type":"media","place":"bubble","opts":{"pop":false}}],"traySystem":{"volume":{"hover":"tip","click":"mixer"}}}"#,
+        ));
         assert!(!old.widget_panels_on_click && !old.panels_on_click());
         // On and off again: what each widget and icon had.
         let mut s = old.clone();
         s.widget_panels_on_click = true;
         let on = parse(Some(&serde_json::to_string(&s).unwrap()));
         assert!(on.panels_on_click());
-        assert_eq!(Settings { widget_panels_on_click: false, ..on }, old);
+        assert_eq!(
+            Settings {
+                widget_panels_on_click: false,
+                ..on
+            },
+            old
+        );
     }
     #[test]
     fn take_out_and_put_back() {
-        let mut s = Settings { bubble_order: vec!["start".into(), "main".into(), "w:x".into()], ..Default::default() };
+        let mut s = Settings {
+            bubble_order: vec!["start".into(), "main".into(), "w:x".into()],
+            ..Default::default()
+        };
         take_out(&mut s, "network");
         let id = s.taken_out("network").map(|w| w.id.clone()).unwrap();
-        assert!(id.starts_with("network-") && s.widgets[0].kind == "network" && s.widgets[0].place == Place::Bubble);
+        assert!(
+            id.starts_with("network-")
+                && s.widgets[0].kind == "network"
+                && s.widgets[0].place == Place::Bubble
+        );
         // Its own bubble, right after the main bar (before a split tray's when there is one).
-        assert_eq!(s.bubble_order, ["start".to_string(), "main".into(), format!("w:{id}"), "w:x".into()]);
+        assert_eq!(
+            s.bubble_order,
+            [
+                "start".to_string(),
+                "main".into(),
+                format!("w:{id}"),
+                "w:x".into()
+            ]
+        );
         take_out(&mut s, "network"); // out already: nothing
         take_out(&mut s, "hardware"); // can't leave the tray
         assert_eq!(s.widgets.len(), 1);
-        let mut t = Settings { bubble_order: vec!["main".into(), "tray".into()], ..Default::default() };
+        let mut t = Settings {
+            bubble_order: vec!["main".into(), "tray".into()],
+            ..Default::default()
+        };
         take_out(&mut t, "power");
         assert_eq!(t.bubble_order[1], format!("w:{}", t.widgets[0].id));
         // An empty order stays empty: the dock puts a new bubble after the main bar itself.
@@ -1714,30 +2187,78 @@ mod tests {
         assert!(s.widgets.is_empty() && s.taken_out("network").is_none());
         assert_eq!(s.bubble_order.join(" "), "start main w:x");
         // Only one per icon, whatever a file says.
-        let two = parse(Some(r#"{"schema":2,"widgets":[{"id":"a","type":"network","place":"dock"},{"id":"b","type":"network","place":"bubble"}],"bubbleOrder":["main","w:b"]}"#));
-        assert_eq!((two.widgets.len(), two.widgets[0].id.as_str(), two.bubble_order.join(" ")), (1, "a", "main".into()));
+        let two = parse(Some(
+            r#"{"schema":2,"widgets":[{"id":"a","type":"network","place":"dock"},{"id":"b","type":"network","place":"bubble"}],"bubbleOrder":["main","w:b"]}"#,
+        ));
+        assert_eq!(
+            (
+                two.widgets.len(),
+                two.widgets[0].id.as_str(),
+                two.bubble_order.join(" ")
+            ),
+            (1, "a", "main".into())
+        );
         // One next to the tray is the icon in the tray: not out, and gone on load (its options are
         // the icon's, untouched); taking it out then makes one of its own.
-        let mut v = Settings { widgets: vec![WidgetInstance { id: "p".into(), kind: "battery".into(), place: Place::Tray, group: None, opts: json!({}) }], ..Default::default() };
+        let mut v = Settings {
+            widgets: vec![WidgetInstance {
+                id: "p".into(),
+                kind: "battery".into(),
+                place: Place::Tray,
+                group: None,
+                opts: json!({}),
+            }],
+            ..Default::default()
+        };
         assert!(v.taken_out("power").is_none());
         take_out(&mut v, "power");
-        assert!(v.widgets.len() == 1 && v.widgets[0].place == Place::Bubble && v.taken_out("power").is_some());
-        let tray = parse(Some(r#"{"schema":3,"traySystem":{"power":{"show":true,"opts":{"text":"beside"}}},"widgets":[{"id":"p","type":"battery","place":"tray"},{"id":"w","type":"weather","place":"tray"}]}"#));
-        assert_eq!(tray.widgets.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["w"]);
+        assert!(
+            v.widgets.len() == 1
+                && v.widgets[0].place == Place::Bubble
+                && v.taken_out("power").is_some()
+        );
+        let tray = parse(Some(
+            r#"{"schema":3,"traySystem":{"power":{"show":true,"opts":{"text":"beside"}}},"widgets":[{"id":"p","type":"battery","place":"tray"},{"id":"w","type":"weather","place":"tray"}]}"#,
+        ));
+        assert_eq!(
+            tray.widgets
+                .iter()
+                .map(|w| w.id.as_str())
+                .collect::<Vec<_>>(),
+            ["w"]
+        );
         assert_eq!(tray.tray_system["power"].opts, json!({ "text": "beside" }));
     }
 
     #[test]
     fn widgets_added_and_removed() {
-        let mut s = Settings { bubble_order: vec!["main".into(), "w:d0".into(), "g:g1".into()], ..Default::default() };
+        let mut s = Settings {
+            bubble_order: vec!["main".into(), "w:d0".into(), "g:g1".into()],
+            ..Default::default()
+        };
         let a = add_widget(&mut s, "desktop", Place::Tray, json!({ "look": "pill" }));
         let b = add_widget(&mut s, "desktop", Place::Tray, json!({}));
         assert!(a.starts_with("desktop-") && a != b && s.widgets.len() == 2);
-        s.widgets.push(WidgetInstance { id: "d0".into(), kind: "desktop".into(), place: Place::Bubble, group: None, opts: json!({}) });
-        s.widgets.push(WidgetInstance { id: "m".into(), kind: "media".into(), place: Place::Bubble, group: Some("g1".into()), opts: json!({}) });
+        s.widgets.push(WidgetInstance {
+            id: "d0".into(),
+            kind: "desktop".into(),
+            place: Place::Bubble,
+            group: None,
+            opts: json!({}),
+        });
+        s.widgets.push(WidgetInstance {
+            id: "m".into(),
+            kind: "media".into(),
+            place: Place::Bubble,
+            group: Some("g1".into()),
+            opts: json!({}),
+        });
         remove_widgets(&mut s, "desktop");
         // All of that type go, and the bubble one leaves the order; the group someone's in stays.
-        assert_eq!(s.widgets.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["m"]);
+        assert_eq!(
+            s.widgets.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
+            ["m"]
+        );
         assert_eq!(s.bubble_order.join(" "), "main g:g1");
     }
 }

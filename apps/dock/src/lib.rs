@@ -91,6 +91,20 @@ fn host_running() -> bool {
     }
 }
 
+/// True when a standalone dock process currently holds the single-instance mutex.
+fn dock_mutex_exists() -> bool {
+    unsafe {
+        match CreateMutexW(None, false, windows::core::w!(r"Local\zlagdock-dock")) {
+            Ok(h) => {
+                let exists = GetLastError() == ERROR_ALREADY_EXISTS;
+                _ = CloseHandle(h);
+                exists
+            }
+            Err(_) => false,
+        }
+    }
+}
+
 fn running_event() -> HANDLE {
     unsafe { CreateEventW(None, true, false, windows::core::w!(r"Local\ZLagDockRunning")).unwrap_or_default() }
 }
@@ -233,7 +247,7 @@ fn mutex_taken(hosted: bool) -> bool {
 /// exiting. That keeps the stock taskbar and notifications hidden and the single-instance mutex
 /// owned. A clean quit (WM_QUIT) returns its code. One-shot modes (`--settings`, restore) run once.
 pub fn exe_main(args: Vec<String>) -> i32 {
-    let once = args.iter().any(|a| matches!(a.as_str(), "--settings" | "--restore-taskbar" | "--restore-taskband"));
+    let once = args.iter().any(|a| matches!(a.as_str(), "--settings" | "--restore-taskbar" | "--restore-taskband" | "--ensure-running" | "--suppress-restart" | "--clear-restart-suppress"));
     let mut backoff = 1000u64;
     loop {
         let started = std::time::Instant::now();
@@ -376,6 +390,7 @@ pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
             debloat::restore(); // Windows' Start, search... as they were
             popups::banners::give_back(); // Windows' notification banners too
             zlagdock_core::shell::tray::rebroadcast(); // apps that registered with a dead tray window re-register with Explorer's
+            zlagdock_core::shell::autostart::clear_restart_suppress();
             return 0;
         }
         // The hosted dock's watchdog (or a hung exe dock) found the UI thread stuck: a helper
@@ -384,12 +399,52 @@ pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
             autostart::restart_shell();
             return 0;
         }
+        if has("--ensure-running") {
+            let exe = exe_path();
+            if !autostart::autostart_get(&exe) {
+                autostart::task_delete();
+                return 0;
+            }
+            if autostart::restart_suppressed() {
+                return 0;
+            }
+            let shim = autostart::shim_registered(&exe);
+            let running = host_running() || dock_mutex_exists();
+            if running {
+                return 0;
+            }
+            if shim && signal_host() {
+                return 0;
+            }
+            if dock_mutex_exists() {
+                return 0;
+            }
+            // Start the dock detached so this check stays short-lived and the task repeats.
+            _ = std::process::Command::new(&exe).arg("--autostart").spawn();
+            return 0;
+        }
+        if has("--suppress-restart") {
+            autostart::suppress_restart(0);
+            return 0;
+        }
+        if has("--clear-restart-suppress") {
+            autostart::clear_restart_suppress();
+            return 0;
+        }
     }
     let shell = !has("--dev-overlay");
     let exe = exe_path();
     // The task outlives a switch turned off elsewhere (Startup apps, the installer's box).
     if has("--logon") && !autostart::logon_allowed(&exe) {
         return 0;
+    }
+    // A keep-alive / autostart poll must not repeat the heavy shell setup when the dock is
+    // already running: exit at once instead of hiding the taskbar again.
+    if shell && !hosted && (has("--autostart") || has("--logon")) {
+        let running = host_running() || dock_mutex_exists();
+        if running {
+            return 0;
+        }
     }
     if shell && !hosted && (has("--autostart") || has("--logon")) {
         // Arm the taskbar hook before Explorer is up: the logon task can run before Explorer

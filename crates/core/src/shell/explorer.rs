@@ -19,12 +19,6 @@ static START: Once = Once::new();
 
 /// The setting changed: how opaque Explorer windows are, 0–1 (1: solid).
 pub fn set(alpha: f32) {
-    // Don't touch Explorer windows while Z LAG Dock is inside one of them: when the bar
-    // takes one of Explorer's windows (a folder, Start) the heavyweight layering call can
-    // fight with the bar itself. Pause the worker while that happens.
-    if crate::settings::lock() {
-        return;
-    }
     let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
     TARGET.store(a, Ordering::Relaxed);
     START.call_once(|| {
