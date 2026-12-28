@@ -359,6 +359,8 @@ pub mod icon {
     pub const WIDTH: &str = "M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4";
     pub const MAGNIFY: &str = "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M20 20l-4-4M11 8v6M8 11h6";
     pub const SHIELD: &str = "M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z";
+    /// Start's power button (shut down, restart, sleep...).
+    pub const POWER: &str = "M12 3v8M6.4 6.4a8 8 0 1 0 11.2 0";
     pub const GAUGE: &str = "M4 18a8 8 0 1 1 16 0M12 18l4-6";
     pub const COPY: &str = "M9.5 8h9A1.5 1.5 0 0 1 20 9.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 8 18.5v-9A1.5 1.5 0 0 1 9.5 8z M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8";
     pub const PATH: &str = "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1";
