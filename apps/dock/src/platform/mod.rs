@@ -1372,9 +1372,13 @@ impl Layered {
             let mut prev = PREV.lock().unwrap_or_else(|e| e.into_inner());
             if let Some((ph, pa)) = *prev {
                 if ph == h && (pa >= HIT_ALPHA) != (post_a >= HIT_ALPHA) {
-                    let nsol = SOLIDS.with_borrow(|v| v.iter().filter(|x| x.0 == h).count());
+                    let srects = SOLIDS.with_borrow(|v| v.iter().filter(|x| x.0 == h).map(|x| x.1).collect::<Vec<_>>());
+                    let nsol = srects.len();
+                    let in_sol = srects.iter().any(|r| ccx >= r.left - self.pos.x && ccx < r.right - self.pos.x && ccy >= r.top - self.pos.y && ccy < r.bottom - self.pos.y) as u8;
+                    let a3 = |x: i32| self.alpha_at(x, ccy);
+                    let solstr = srects.iter().map(|r| format!("{}:{},{}-{},{}", r.left, r.top, r.right, r.bottom)).collect::<Vec<_>>().join(" ");
                     let nhole = HOLES.with_borrow(|v| v.iter().filter(|x| x.0 == h).count()) + HOLE1.with_borrow(|v| v.iter().filter(|x| x.0 == h).count());
-                    crate::widgets::diaglog(&format!("vpush: hw={} {}->{} preA={} dirty={}x{}@{},{} full={} pos={}x{} size={}x{} cast={} whole={} melt={} off={}x{} a={} solids={} holes={}", h, pa, post_a, pre_a, dirty.right - dirty.left, dirty.bottom - dirty.top, dirty.left, dirty.top, self.full as u8, self.pos.x, self.pos.y, self.size.cx, self.size.cy, self.cast.is_some() as u8, self.whole as u8, self.melt.len(), self.off.x, self.off.y, self.alpha, nsol, nhole));
+                    crate::widgets::diaglog(&format!("vpush: hw={} {}->{} preA={} dirty={}x{}@{},{} full={} pos={}x{} size={}x{} cast={} whole={} melt={} off={}x{} a={} solids={} holes={} ins={} sol=[{}] a350={} a512={} a680={}", h, pa, post_a, pre_a, dirty.right - dirty.left, dirty.bottom - dirty.top, dirty.left, dirty.top, self.full as u8, self.pos.x, self.pos.y, self.size.cx, self.size.cy, self.cast.is_some() as u8, self.whole as u8, self.melt.len(), self.off.x, self.off.y, self.alpha, nsol, nhole, in_sol, solstr, a3(350), a3(512), a3(680)));
                 }
             }
             *prev = Some((h, post_a));
