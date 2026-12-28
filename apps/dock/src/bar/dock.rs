@@ -2150,7 +2150,7 @@ impl Dock {
             let pt = POINT { x: sho.x + ((b0.as_ref().map_or(0.0, |b| b.x + b.w / 2.0)) * sc) as i32, y: sho.y + cy };
             let hit = unsafe { WindowFromPoint(pt) };
             let abv = unsafe { GetWindow(self.layer.hwnd, GW_HWNDPREV) }.unwrap_or_default();
-            let ex = if abv.is_invalid() { 0 } else { unsafe { GetWindowLongPtrW(abv, GWL_EXSTYLE) } as u32 };
+            let ex = if abv.is_invalid() { 0 } else { unsafe { GetWindowLongPtrW(abv, GWL_EXSTYLE) as u32 } };
             (hit.0 as isize, ex, (hit == self.layer.hwnd) as u8)
         };
         let ord = match &self.behind {
