@@ -453,7 +453,10 @@ try {
     [ZT]::Move(512, $bar.PillY); Start-Sleep -Milliseconds 700
     $wm9 = ''
     foreach ($wx in @(140, 224, 308, 392, 476, 560, 644, 728, 812, 896, 980)) { try { $wh9 = ([ZT]::Wfp($wx, $bar.PillY) -split ' ')[0]; if ($wh9 -eq "$($bar.Hwnd)") { $wm9 += 'L' } else { $wm9 += '.' } } catch { $wm9 += '?' } }
-    $preProbe = "map={0} wfp={1} segs={2}" -f $wm9, ([ZT]::Wfp(512, $bar.PillY)), @(Get-Segments $bar.PillY).Count
+    $preEx = 'none'; $mwPre = 'none'
+    try { $preEx = [ZT]::Exs([long]$bar.Hwnd) } catch { $preEx = 'threw' }
+    try { if ($marker.MainWindowHandle -ne 0) { $mwPre = [ZT]::RectOf($marker.MainWindowHandle) } } catch { $mwPre = 'threw' }
+    $preProbe = "map={0} wfp={1} segs={2} exs={3} mw={4}" -f $wm9, ([ZT]::Wfp(512, $bar.PillY)), @(Get-Segments $bar.PillY).Count, $preEx, $mwPre
 } catch { $preProbe = 'threw' }
 $prof1c = @()
 foreach ($off1 in @(45, 65, 75, 85, 95)) { $prof1c += @(Get-Segments ($bar.T + $off1)).Count }
@@ -500,6 +503,8 @@ try {
         $fl9 = "maxopaque=$mxop hi=$hiop"
         for ($ip = 0; $ip -lt $allp.Count; $ip++) { if ($allp[$ip] -match 'opaque=(\d+)' -and [int]$Matches[1] -lt 600) { if ($ip -gt 0) { $fl9 += ' prev:' + ($allp[$ip - 1] -replace '^pid=\d+ ', '') }; $fl9 += ' firstlow:' + ($allp[$ip] -replace '^pid=\d+ ', ''); break } }
         if ($fpl.Count) { $fl9 = ($fpl -join ' | ') }
+        $vpl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) vpush:*" } | Select-Object -Last 3) -replace '^pid=\d+ ', '')
+        if ($vpl.Count) { $fl9 += ' vpush:[' + ($vpl -join ' | ') + ']' }
     }
 } catch { $stTail = 'threw' }
 $zw9 = 'none'

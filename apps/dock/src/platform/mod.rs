@@ -1311,9 +1311,25 @@ impl Layered {
     }
 
     fn push(&mut self, dirty: RECT) {
+        let (ccx, ccy) = (self.size.cx / 2, self.size.cy / 2);
+        let pre_a = self.alpha_at(ccx, ccy);
         self.stamp_solids();
         self.stamp_holes();
         self.clear_faint();
+        let post_a = self.alpha_at(ccx, ccy);
+        {
+            static PREV: std::sync::Mutex<Option<(isize, u8)>> = std::sync::Mutex::new(None);
+            let h = self.hwnd.0 as isize;
+            let mut prev = PREV.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((ph, pa)) = *prev {
+                if ph == h && (pa >= HIT_ALPHA) != (post_a >= HIT_ALPHA) {
+                    let nsol = SOLIDS.with_borrow(|v| v.iter().filter(|x| x.0 == h).count());
+                    let nhole = HOLES.with_borrow(|v| v.iter().filter(|x| x.0 == h).count()) + HOLE1.with_borrow(|v| v.iter().filter(|x| x.0 == h).count());
+                    crate::widgets::diaglog(&format!("vpush: hw={} {}->{} preA={} dirty={}x{}@{},{} full={} pos={}x{} size={}x{} cast={} whole={} melt={} off={} a={} solids={} holes={}", h, pa, post_a, pre_a, dirty.right - dirty.left, dirty.bottom - dirty.top, dirty.left, dirty.top, self.full as u8, self.pos.x, self.pos.y, self.size.cx, self.size.cy, self.cast.is_some() as u8, self.whole as u8, self.melt.len(), self.alpha, nsol, nhole));
+                }
+            }
+            *prev = Some((h, post_a));
+        }
         let was_full = self.full;
         let (src, at) = (POINT::default(), self.shown_at());
         let blend = self.blend();
