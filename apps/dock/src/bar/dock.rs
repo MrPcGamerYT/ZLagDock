@@ -1947,6 +1947,11 @@ impl Dock {
         self.full && self.auto != (true, true)
     }
 
+    /// A fullscreen app has this monitor (the bar may still show over it with `autoHideFull`).
+    pub fn fullscreen(&self) -> bool {
+        self.full
+    }
+
     /// Hiding by itself: one frame of going or coming back. `busy`: something of the bar's is open.
     /// When to look again (None: with the next event).
     pub fn tuck(&mut self, busy: bool, now: Instant, dt: f32) -> Option<Duration> {

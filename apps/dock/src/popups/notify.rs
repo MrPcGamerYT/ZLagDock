@@ -818,7 +818,7 @@ mod tests {
         crate::settings_app::headless::in_memory();
         let mut apps = Apps::new(64);
         let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-        let note = |id: u32, app: &str, title: &str, body: &str| Note { id, app: app.into(), aumid: String::new(), lines: vec![title.into(), body.into()], when: now, logo: None, extra: Default::default() };
+        let note = |id: u32, app: &str, title: &str, body: &str| Note { id, stamp: 0, app: app.into(), aumid: String::new(), lines: vec![title.into(), body.into()], when: now, logo: None, extra: Default::default() };
         let few = vec![note(1, "Correo", "Jane Doe", "¿Quedamos el jueves para ver los planos?")];
         let many: Vec<Note> = (0..9).map(|i| Note { aumid: format!("app{i}"), ..note(i, ["Correo", "Calendario", "Mensajes"][i as usize % 3], "Reunión con ACME", "Sala 2, dentro de quince minutos.\nLleva el portátil y el presupuesto.") }).collect();
         // Its name, the island (left, right) and where the bell is, ms since the click (under 0: since the

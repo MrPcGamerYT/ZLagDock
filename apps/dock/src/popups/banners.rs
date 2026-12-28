@@ -35,6 +35,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, POINT, SIZE};
 
@@ -54,20 +55,31 @@ const H: f32 = 600.0;
 const QUEUE: usize = 3;
 /// While the pointer is on the stack, every banner stays at least this much longer.
 const HOVER_KEEP: Duration = Duration::from_secs(2);
-    /// A toast's callback can come before the list has it: read again once, this much later.
+/// A toast's callback can come before the list has it: read again this much later, at most
+/// `RETRIES` times (the list can take a moment to show a notification that just arrived).
 const RETRY: Duration = Duration::from_millis(400);
+const RETRIES: u8 = 10;
 /// A banner going out is removed after its animation.
 const OUT: Duration = Duration::from_millis(300);
 
 /// The worker's last read (None inside: Windows doesn't let Z LAG Dock read them).
 static READ: Mutex<Option<Option<Vec<Note>>>> = Mutex::new(None);
+/// A worker is reading the list now: only one at a time, so an older read can't replace a newer one.
+static READING: AtomicBool = AtomicBool::new(false);
 
-fn read() {
+/// Reads the list on a worker (`false`: a read is still running; ask again when it wakes the loop).
+fn read() -> bool {
+    if READING.swap(true, Ordering::AcqRel) {
+        return false;
+    }
     std::thread::spawn(|| {
         unsafe { _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
-        *READ.lock().unwrap_or_else(|e| e.into_inner()) = Some(notifications::list());
+        let list = std::panic::catch_unwind(notifications::list).unwrap_or(None);
+        *READ.lock().unwrap_or_else(|e| e.into_inner()) = Some(list);
+        READING.store(false, Ordering::Release); // before waking: the next read may start at once
         _ = slint::invoke_from_event_loop(|| {});
     });
+    true
 }
 
 /// Gives Windows its banners and its notification sound back (Z LAG Dock is stopping, or stopped
@@ -206,10 +218,12 @@ struct Win {
 #[derive(Default)]
 pub struct Banners {
     on: bool,
-    /// Ids in the notification center at the last read (None: not read yet since switched on).
-    known: Option<HashSet<u32>>,
-    /// Read again then (a callback before the list had it).
+    /// Notifications in the center at the last read (None: not read yet since switched on):
+    /// (id, creation time), so a toast replacing another is new even if its id is the same.
+    known: Option<HashSet<(u32, u64)>>,
+    /// Read again then (a callback before the list had it), and how many tries it had.
     retry: Option<Instant>,
+    retries: u8,
     /// A post found nothing new yet.
     waiting: bool,
     /// `notifications::changes()` when the list was last read.
@@ -227,6 +241,9 @@ pub struct Banners {
 impl Banners {
     /// How often the list is re-read when Windows never raises the change flag.
     const POLL: Duration = Duration::from_secs(120);
+    /// The same when Windows never said it would raise it ([`notifications::watched`]): a real
+    /// fallback, so banners still come.
+    const POLL_FAST: Duration = Duration::from_secs(1);
 
     /// The settings (at start and on every change): switch on or off.
     pub fn set(&mut self, s: &Settings) {
@@ -330,21 +347,21 @@ impl Banners {
         let now = Instant::now();
         let n = notifications::changes();
         // A fallback: if Windows never raises the change flag (no WNF on this build), re-read
-        // anyway every few minutes. Banners would otherwise never come up. Cheap: it is a flag.
+        // often. Banners would otherwise never come up. Cheap: it is a flag.
+        let poll = if notifications::watched() { Self::POLL } else { Self::POLL_FAST };
         if self.on && self.last_poll.is_none() {
             self.last_poll = Some(now);
-        } else if self.on && now.duration_since(self.last_poll.unwrap_or(now)) >= Self::POLL {
+        } else if self.on && now.duration_since(self.last_poll.unwrap_or(now)) >= poll {
             self.last_poll = Some(now);
             if n == self.seen {
-                (self.seen, self.retry) = (n, None);
-                self.waiting = true;
-                read();
+                self.read_now(n);
             }
         }
         if self.on && (n != self.seen || self.retry.is_some_and(|t| now >= t)) {
-            (self.seen, self.retry) = (n, None);
-            self.waiting = true;
-            read();
+            if n != self.seen {
+                self.retries = 0;
+            }
+            self.read_now(n);
         }
         let taken = std::mem::take(&mut *TAKEN.lock().unwrap_or_else(|e| e.into_inner()));
         if self.on {
@@ -391,10 +408,19 @@ impl Banners {
         }
     }
 
+    /// Read the list if no read is running; `seen` is `changes()` now.
+    fn read_now(&mut self, seen: u64) {
+        if read() {
+            self.seen = seen;
+            self.retry = None;
+            self.waiting = true;
+        }
+    }
+
     /// A read came: banners for the notifications that weren't there before.
     fn arrived(&mut self, list: Option<Vec<Note>>, docks: &[Dock], panel_open: bool) {
-        // A read is done: no more retries for it, whatever it said.
-        self.waiting = false;
+        // A change asked for this read: an empty answer is worth another look shortly.
+        let asked = std::mem::take(&mut self.waiting);
         self.retry = None;
         let Some(list) = list else {
             // Windows won't let us read the notifications (a hardened app, a policy, no permission):
@@ -403,20 +429,24 @@ impl Banners {
             return;
         };
         eprintln!("banners: {} in the center, {} already known", list.len(), self.known.as_ref().map_or(0, |k| k.len()));
-        let ids: HashSet<u32> = list.iter().map(|n| n.id).collect();
+        let key = |n: &Note| (n.id, n.stamp);
+        let ids: HashSet<(u32, u64)> = list.iter().map(key).collect();
         let Some(known) = self.known.replace(ids) else {
             take_all(); // the first read: from now on they're Z LAG Dock's
             return;
         };
         // Oldest first: their turn.
-        let new: Vec<&Note> = list.iter().filter(|n| !known.contains(&n.id)).rev().collect();
+        let new: Vec<&Note> = list.iter().filter(|n| !known.contains(&key(n))).rev().collect();
         if new.is_empty() {
-            // Nothing new: only a callback that arrived before the list had it is worth a read.
-            if std::mem::take(&mut self.waiting) {
+            // Nothing new yet: the list can lag the change Windows sent (the toast is posted
+            // first). Ask again a few times, so a notification in the center gets its banner.
+            if asked && self.retries < RETRIES {
+                self.retries += 1;
                 self.retry = Some(Instant::now() + RETRY);
             }
             return;
         }
+        self.retries = 0;
         // An app's first notification: Windows showed its banner (it had no switch yet); not again.
         let fresh: Vec<&str> = new.iter().map(|n| n.aumid.as_str()).filter(|a| !a.is_empty()).collect();
         if !fresh.is_empty() {
@@ -427,7 +457,7 @@ impl Banners {
             }
         }
         // Held back (as Windows does) or already in the panel: no banner.
-        let full = docks.iter().find(|d| d.mon.key == "main").or(docks.first()).is_some_and(|d| d.hidden);
+        let full = docks.iter().find(|d| d.mon.key == "main").or(docks.first()).is_some_and(|d| d.fullscreen());
         if panel_open || quiet(full) {
             return;
         }
@@ -445,7 +475,7 @@ impl Banners {
         }
         let Some(n) = self.queue.pop_front() else { return };
         let Some(d) = docks.iter().find(|d| d.mon.key == "main").or(docks.first()) else { return };
-        if panel_open || quiet(d.hidden) {
+        if panel_open || quiet(d.fullscreen()) {
             self.queue.clear();
             return;
         }
@@ -481,9 +511,13 @@ impl Banners {
         (self.items.iter().any(|it| it.fresh || it.gone.is_some()) || w.layer.win.has_active_animations()).then_some(w.hz)
     }
 
-    /// When the loop must wake for a banner's time or a second read.
+    /// When the loop must wake for a banner's time, a second read or the fallback poll.
     pub fn next_wake(&self) -> Option<Instant> {
-        self.items.iter().filter(|it| it.gone.is_none()).map(|it| it.until).chain(self.retry).min()
+        let poll = (self.on && self.last_poll.is_some()).then(|| {
+            let period = if notifications::watched() { Self::POLL } else { Self::POLL_FAST };
+            self.last_poll.unwrap_or_else(Instant::now) + period
+        });
+        self.items.iter().filter(|it| it.gone.is_none()).map(|it| it.until).chain(self.retry).chain(poll).min()
     }
 }
 

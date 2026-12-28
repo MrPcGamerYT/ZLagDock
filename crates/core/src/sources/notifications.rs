@@ -43,6 +43,9 @@ pub fn count() -> Option<u32> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
     pub id: u32,
+    /// When Windows made it (100 ns ticks): a toast that replaces another has a new one, even if
+    /// Windows keeps its id.
+    pub stamp: u64,
     /// The app's name as Windows shows it, and its AppUserModelID (`shell:AppsFolder\<it>` opens
     /// the app and is the key of its icon).
     pub app: String,
@@ -182,7 +185,7 @@ pub fn list() -> Option<Vec<Note>> {
             _ = FileTimeToSystemTime(&ft, &mut utc);
             _ = SystemTimeToTzSpecificLocalTime(None, &utc, &mut when);
         }
-        out.push((t, Note { id: n.Id().unwrap_or(0), app, aumid, lines, when, logo, extra: Default::default() }));
+        out.push((t, Note { id: n.Id().unwrap_or(0), stamp: t, app, aumid, lines, when, logo, extra: Default::default() }));
     }
     out.sort_by(|a, b| b.0.cmp(&a.0));
     let extras = super::toast::extras(&out.iter().map(|(_, n)| (n.id, n.aumid.clone())).collect::<Vec<_>>());
@@ -398,6 +401,14 @@ const COUNT: u64 = 0x0D83_063E_A3BC_1035;
 /// Bumped on every change of the notifications (see [`subscribe`]).
 static CHANGES: AtomicU64 = AtomicU64::new(0);
 static CHANGED_CB: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+/// [`subscribe`]'s answer (None: not called yet).
+static SUBSCRIBED: Mutex<Option<bool>> = Mutex::new(None);
+
+/// Whether Windows tells Z LAG Dock of every notification change (no need to poll the list).
+pub fn watched() -> bool {
+    let on = SUBSCRIBED.lock().unwrap_or_else(|e| e.into_inner());
+    (*on).unwrap_or(false)
+}
 
 /// How many times the notifications changed since Z LAG Dock started: a reader keeps the last value it
 /// acted on and reads the list again when this moved.
@@ -409,8 +420,7 @@ pub fn changes() -> u64 {
 /// and wake). Subscribes once: no thread of Z LAG Dock's waits meanwhile. False if this Windows can't
 /// tell (then [`changes`] never moves).
 pub fn subscribe(cb: fn()) -> bool {
-    static ON: Mutex<Option<bool>> = Mutex::new(None);
-    let mut on = ON.lock().unwrap_or_else(|e| e.into_inner());
+    let mut on = SUBSCRIBED.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(ok) = *on {
         return ok;
     }
