@@ -45,47 +45,53 @@
 //!   these (`out_hover`, `out_click`, `out_wheel`).
 //! Tray widgets (the clock embedded next to the tray, `Place::Tray`) are widgets.rs': they take their
 //! room next to these slots when merged.
-mod look; // the row's and the panel's measures per style
-mod system; // the icons Z LAG Dock draws itself: network, volume, battery...
-mod input; // the row's and the panel's clicks and drags
-mod panel; // the hidden icons' panel
+mod clicks;
 mod draw; // the arrow, a dragged icon
-mod clicks; // a press outside the open panel
+mod input; // the row's and the panel's clicks and drags
+mod look; // the row's and the panel's measures per style
+mod panel; // the hidden icons' panel
+mod system; // the icons Z LAG Dock draws itself: network, volume, battery... // a press outside the open panel
 
-pub use system::{System, shape};
-use look::*;
-use system::*;
-use draw::*;
-use clicks::*;
 use crate::bar::dock::{Dock, TrayCtx, TrayIn, TrayWhat};
 use crate::bar::layout::Seg;
 use crate::platform::{self, Button, Layered, Msg};
 use crate::popups::menu;
 use crate::popups::pour::{self, Pour, Pours};
-use crate::widgets::grow::{Origin, RIM};
 use crate::ui::{DockUi, PanelIcon, TrayGhost, TrayPanel, TraySlot, TrayTip, WData};
-use crate::widgets::notifications::BellLook;
+use crate::widgets::grow::{Origin, RIM};
 use crate::widgets::keyboard as kbd;
-use crate::widgets::{HOSTED, beside_px, IconLook, IconText, has_panel, icon_look, on_click, text_w};
+use crate::widgets::notifications::BellLook;
+use crate::widgets::{
+    HOSTED, IconLook, IconText, beside_px, has_panel, icon_look, on_click, text_w,
+};
+use clicks::*;
+use draw::*;
+use look::*;
+use slint::{
+    ComponentHandle, Image, Model, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel,
+};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+use system::*;
+pub use system::{System, shape};
+use windows::Win32::Foundation::{LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use zlagdock_core::media::volume;
 use zlagdock_core::settings::{Position, Settings, SysIcon, load_state, update_state};
 use zlagdock_core::shell::flyouts::{self, Flyout};
 use zlagdock_core::shell::sysicons::{self, Tint};
-use zlagdock_core::sources::{battery, bluetooth, keyboard, network, notifications, toggles};
-use std::collections::BTreeMap;
 use zlagdock_core::shell::tray as core;
-use slint::{ComponentHandle, Image, Model, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel};
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
-use std::sync::{Arc, LazyLock, Mutex};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
-use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use zlagdock_core::sources::{battery, bluetooth, keyboard, network, notifications, toggles};
 
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_ESCAPE, keybd_event};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetDoubleClickTime, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_ESCAPE, keybd_event,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetCursorPos, HHOOK, MSLLHOOKSTRUCT, SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE_LL,
-    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN,
+    CallNextHookEx, GetCursorPos, HHOOK, MSLLHOOKSTRUCT, SetWindowsHookExW, UnhookWindowsHookEx,
+    WH_MOUSE_LL, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN,
 };
 
 /// The panel's open / close animation (tray.slint).
@@ -99,7 +105,13 @@ const GHOST: f32 = 30.0;
 const LABEL_GAP: f32 = 6.0;
 /// Icon `r` with its text (`label_of`) as the row and the panel draw it for `look` at scale `k`;
 /// its pictures are `old`'s when it has them (the same pixels).
-fn item(r: core::RawItem, (label, inside, text_box): Label, look: &Look, k: f32, old: Option<&Item>) -> Item {
+fn item(
+    r: core::RawItem,
+    (label, inside, text_box): Label,
+    look: &Look,
+    k: f32,
+    old: Option<&Item>,
+) -> Item {
     let (cpx, cw, ch) = centred(&r.icon);
     let aspect = (cw as f32 / ch.max(1) as f32).clamp(1.0, 3.0);
     let own = System::of(&r.id).is_some();
@@ -107,24 +119,48 @@ fn item(r: core::RawItem, (label, inside, text_box): Label, look: &Look, k: f32,
     let halo_on = look.win8 && own;
     // On the bar only: the panel is dark on any glass. Not under the battery's own dark text.
     let dark = look.light && !halo_on && !(inside && text_box.1 > 0.0);
-    let (img, pin) = old.map(|i| (i.img.clone(), i.pin.clone())).unwrap_or_else(|| {
-        // Drawn 1:1 at the sizes they are shown at (resample.rs), for `k`.
-        let at = |size: f32, dark: bool| {
-            let px = (size * k).round() as u32;
-            let mut buf = crate::platform::resample::resize(&cpx, cw, ch, (px as f32 * aspect).round() as u32, px);
-            if halo_on {
-                halo(&mut buf, (k.round() as usize).max(1));
-            }
-            if dark {
-                ink(&mut buf, own);
-            }
-            Image::from_rgba8(buf)
-        };
-        (at(look.panel_icon, false), at(look.pin_icon, dark))
-    });
+    let (img, pin) = old
+        .map(|i| (i.img.clone(), i.pin.clone()))
+        .unwrap_or_else(|| {
+            // Drawn 1:1 at the sizes they are shown at (resample.rs), for `k`.
+            let at = |size: f32, dark: bool| {
+                let px = (size * k).round() as u32;
+                let mut buf = crate::platform::resample::resize(
+                    &cpx,
+                    cw,
+                    ch,
+                    (px as f32 * aspect).round() as u32,
+                    px,
+                );
+                if halo_on {
+                    halo(&mut buf, (k.round() as usize).max(1));
+                }
+                if dark {
+                    ink(&mut buf, own);
+                }
+                Image::from_rgba8(buf)
+            };
+            (at(look.panel_icon, false), at(look.pin_icon, dark))
+        });
     // Measured as tray.slint draws it (`TrayGlyph`).
-    let label_w = if label.is_empty() || inside { 0.0 } else { LABEL_GAP + text_w(&label, beside_px(look.pin_icon), 600) };
-    Item { key: r.key, id: r.id, tip: r.tip, img, pin, px: r.icon.px, aspect, label, inside, label_w, text_box }
+    let label_w = if label.is_empty() || inside {
+        0.0
+    } else {
+        LABEL_GAP + text_w(&label, beside_px(look.pin_icon), 600)
+    };
+    Item {
+        key: r.key,
+        id: r.id,
+        tip: r.tip,
+        img,
+        pin,
+        px: r.icon.px,
+        aspect,
+        label,
+        inside,
+        label_w,
+        text_box,
+    }
 }
 
 /// The battery's text as its option `text` asks (`label_of`): its percentage on it or beside it,
@@ -137,7 +173,11 @@ pub(crate) fn power_label(text: IconText, b: &sysicons::BatteryNow) -> Label {
             (b.pct.to_string(), true, (t.0, t.2))
         }
         IconText::Beside => (pct(), false, (0.0, 0.0)),
-        IconText::Time => (b.left.filter(|_| !b.plugged).map_or_else(pct, hours), false, (0.0, 0.0)),
+        IconText::Time => (
+            b.left.filter(|_| !b.plugged).map_or_else(pct, hours),
+            false,
+            (0.0, 0.0),
+        ),
         IconText::None => (String::new(), false, (0.0, 0.0)),
     }
 }
@@ -149,10 +189,36 @@ pub(crate) fn power_label(text: IconText, b: &sysicons::BatteryNow) -> Label {
 pub(crate) fn sample_card(s: &Settings, name: &str, icon: core::Rgba, label: Label) -> WData {
     let look = Look::from(s);
     let k = (unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() } as f32 / 96.0).max(1.0);
-    let id = SYS_IDS.iter().find(|&&(_, n)| n == name).map_or(name, |&(g, _)| g);
-    let it = item(core::RawItem { key: id.into(), id: id.into(), tip: String::new(), icon }, label, &look, k, None);
+    let id = SYS_IDS
+        .iter()
+        .find(|&&(_, n)| n == name)
+        .map_or(name, |&(g, _)| g);
+    let it = item(
+        core::RawItem {
+            key: id.into(),
+            id: id.into(),
+            tip: String::new(),
+            icon,
+        },
+        label,
+        &look,
+        k,
+        None,
+    );
     let g = look.slot(&it, look.slot_w(&it));
-    let mut d = crate::widgets::data(g.w, &[g.label.as_str()], &[g.size, g.aspect, g.inside as u8 as f32, g.label_w, g.text_l, g.text_w, 0.0]);
+    let mut d = crate::widgets::data(
+        g.w,
+        &[g.label.as_str()],
+        &[
+            g.size,
+            g.aspect,
+            g.inside as u8 as f32,
+            g.label_w,
+            g.text_l,
+            g.text_w,
+            0.0,
+        ],
+    );
     d.img = g.img;
     d
 }
@@ -217,6 +283,8 @@ struct Tip {
     layer: Layered,
     /// Over a pinned icon on the bar (else over a panel cell).
     bar: bool,
+    /// The monitor this tooltip belongs to.
+    mon: windows::Win32::Foundation::RECT,
 }
 
 struct Ghost {
@@ -246,9 +314,21 @@ struct Panel {
 impl Panel {
     /// Screen point `p` is on it.
     fn has(&self, p: POINT) -> bool {
-        let rim = if self.pour.is_some() { (RIM * self.ctx.scale).round() as i32 } else { 0 };
+        let rim = if self.pour.is_some() {
+            (RIM * self.ctx.scale).round() as i32
+        } else {
+            0
+        };
         let r = self.rect;
-        inside(&RECT { left: r.left - rim, top: r.top - rim, right: r.right + rim, bottom: r.bottom + rim }, p)
+        inside(
+            &RECT {
+                left: r.left - rim,
+                top: r.top - rim,
+                right: r.right + rim,
+                bottom: r.bottom + rim,
+            },
+            p,
+        )
     }
 
     /// The poured one as it is now, `h` tall (logical px).
@@ -270,7 +350,12 @@ struct Flags {
 
 impl Pours for Tray {
     fn each(&mut self, f: &mut dyn FnMut(Seg, &mut Pour, POINT, f32)) {
-        for p in self.panel.iter_mut().filter(|p| !p.fresh).chain(self.closing.as_mut().map(|c| &mut c.0)) {
+        for p in self
+            .panel
+            .iter_mut()
+            .filter(|p| !p.fresh)
+            .chain(self.closing.as_mut().map(|c| &mut c.0))
+        {
             if let (Some((seg, _)), Some(q)) = (p.from, &mut p.pour) {
                 f(seg, q, p.layer.pos, p.ctx.scale);
             }
@@ -354,7 +439,11 @@ pub struct Tray {
     /// percent, plugged, energy saver, the percentage on it, its colours; and its last reading, for
     /// the tooltip and its text). (The network: its kind and Wi-Fi signal bars.)
     net: Option<((sysicons::Net, Option<u8>), core::Rgba)>,
-    bat: Option<((u8, bool, bool, bool, Tint), core::Rgba, sysicons::BatteryNow)>,
+    bat: Option<(
+        (u8, bool, bool, bool, Tint),
+        core::Rgba,
+        sysicons::BatteryNow,
+    )>,
     /// The volume, network and battery icons' look: what goes with them, the battery's colours,
     /// the volume's wheel (their options, `widgets::icon_look`).
     vol_look: IconLook,
@@ -482,7 +571,10 @@ impl Tray {
         };
         // Network and battery are made here (nothing registers them): look again every so often.
         let f = t.flags.clone();
-        t.virt_t.start(TimerMode::Repeated, Duration::from_secs(15), move || f.virt.set(true));
+        t.virt_t
+            .start(TimerMode::Repeated, Duration::from_secs(15), move || {
+                f.virt.set(true)
+            });
         t.build_row();
         t
     }
@@ -508,24 +600,60 @@ impl Tray {
         self.link = crate::lang::tr(self.es)("Customize…", "Personalizar…");
         self.movable = s.tray_movable;
         self.flat = crate::ui::flat(s);
-        let clicks: Vec<&'static str> = HOSTED.iter().map(|&(n, _)| n).filter(|n| on_click(n, s)).collect();
+        let clicks: Vec<&'static str> = HOSTED
+            .iter()
+            .map(|&(n, _)| n)
+            .filter(|n| on_click(n, s))
+            .collect();
         let own_changed = clicks != std::mem::replace(&mut self.on_click, clicks.clone());
         // Windows 7's style is its clock flyout only: the bell opens Windows' center.
         // Windows 7's and 8.1's flyouts are the calendar alone: the bell opens Windows' center.
-        self.own_panel = s.notify_panel == "Z LAG Dock" && !matches!(s.notify_style.as_str(), "win7" | "win8");
+        self.own_panel =
+            s.notify_panel == "Z LAG Dock" && !matches!(s.notify_style.as_str(), "win7" | "win8");
         self.shape = s.tray_hover.clone();
-        let hidden = |m: &BTreeMap<String, SysIcon>| m.iter().filter(|(_, c)| !c.show).map(|(k, _)| k.clone()).collect::<Vec<_>>();
+        let hidden = |m: &BTreeMap<String, SysIcon>| {
+            m.iter()
+                .filter(|(_, c)| !c.show)
+                .map(|(k, _)| k.clone())
+                .collect::<Vec<_>>()
+        };
         let hide_changed = hidden(&self.sys) != hidden(&s.tray_system);
         // The language indicator's texts or click (its tooltip says what a click does), when the
         // status icons show, and what goes beside keep awake's.
-        let own_changed = own_changed || ["keyboard", "mic", "awake"].iter().any(|n| self.sys.get(*n) != s.tray_system.get(*n));
+        let own_changed = own_changed
+            || ["keyboard", "mic", "awake"]
+                .iter()
+                .any(|n| self.sys.get(*n) != s.tray_system.get(*n));
         self.sys = s.tray_system.clone();
-        let look = |n: &str| icon_look(n, &s.tray_system.get(n).map(|c| c.opts.clone()).unwrap_or_default());
+        let look = |n: &str| {
+            icon_look(
+                n,
+                &s.tray_system
+                    .get(n)
+                    .map(|c| c.opts.clone())
+                    .unwrap_or_default(),
+            )
+        };
         let looks = (look("volume"), look("network"), look("power"));
-        let outs: Vec<&'static str> = HOSTED.iter().map(|&(n, _)| n).filter(|n| s.taken_out(n).is_some()).collect();
-        let bell_look = crate::widgets::notifications::look(&s.tray_system.get("notifications").map(|c| c.opts.clone()).unwrap_or_default());
-        let by_privacy = s.widgets.iter().any(|w| w.kind == "privacy" && w.opts.get("mic").and_then(|v| v.as_bool()) != Some(false));
-        let hide_changed = hide_changed || looks != (self.vol_look, self.net_look, self.bat_look) || outs != self.outs || bell_look != self.bell_look || by_privacy != self.by_privacy;
+        let outs: Vec<&'static str> = HOSTED
+            .iter()
+            .map(|&(n, _)| n)
+            .filter(|n| s.taken_out(n).is_some())
+            .collect();
+        let bell_look = crate::widgets::notifications::look(
+            &s.tray_system
+                .get("notifications")
+                .map(|c| c.opts.clone())
+                .unwrap_or_default(),
+        );
+        let by_privacy = s.widgets.iter().any(|w| {
+            w.kind == "privacy" && w.opts.get("mic").and_then(|v| v.as_bool()) != Some(false)
+        });
+        let hide_changed = hide_changed
+            || looks != (self.vol_look, self.net_look, self.bat_look)
+            || outs != self.outs
+            || bell_look != self.bell_look
+            || by_privacy != self.by_privacy;
         self.by_privacy = by_privacy;
         (self.vol_look, self.net_look, self.bat_look) = looks;
         self.bell_look = bell_look;
@@ -616,7 +744,9 @@ impl Tray {
         // the PC at 98 % and charging, hours later); with them there `made` wouldn't read the state
         // and the text beside them froze too. Z LAG Dock draws both from what Windows says now.
         let bat = sysicons::battery().is_some();
-        raw.retain(|r| !r.id.eq_ignore_ascii_case(NETWORK) && !(bat && r.id.eq_ignore_ascii_case(POWER)));
+        raw.retain(|r| {
+            !r.id.eq_ignore_ascii_case(NETWORK) && !(bat && r.id.eq_ignore_ascii_case(POWER))
+        });
         let made = self.made(&raw);
         raw.extend(made);
         raw.retain(|r| self.shown(&r.id));
@@ -626,9 +756,22 @@ impl Tray {
         let labels: Vec<Label> = raw.iter().map(|r| self.label_of(&r.id)).collect();
         let same = n_out == self.out.len()
             && raw.len() == self.items.len() + self.out.len()
-            && raw.iter().zip(&labels).zip(self.items.iter().chain(&self.out)).all(|((r, l), i)| r.key == i.key && r.id == i.id && Arc::ptr_eq(&r.icon.px, &i.px) && l.0 == i.label && l.1 == i.inside);
+            && raw
+                .iter()
+                .zip(&labels)
+                .zip(self.items.iter().chain(&self.out))
+                .all(|((r, l), i)| {
+                    r.key == i.key
+                        && r.id == i.id
+                        && Arc::ptr_eq(&r.icon.px, &i.px)
+                        && l.0 == i.label
+                        && l.1 == i.inside
+                });
         if same {
-            for (r, i) in raw.into_iter().zip(self.items.iter_mut().chain(self.out.iter_mut())) {
+            for (r, i) in raw
+                .into_iter()
+                .zip(self.items.iter_mut().chain(self.out.iter_mut()))
+            {
                 i.tip = r.tip; // a tooltip changed: nothing to redraw
             }
             return;
@@ -637,7 +780,11 @@ impl Tray {
             .into_iter()
             .zip(labels)
             .map(|(r, l)| {
-                let old = self.items.iter().chain(&self.out).find(|i| i.key == r.key && Arc::ptr_eq(&i.px, &r.icon.px));
+                let old = self
+                    .items
+                    .iter()
+                    .chain(&self.out)
+                    .find(|i| i.key == r.key && Arc::ptr_eq(&i.px, &r.icon.px));
                 item(r, l, &self.look, self.scale, old)
             })
             .collect();
@@ -654,11 +801,23 @@ impl Tray {
     /// The notifications bell likewise, at the end (where Windows 11 has it, after the clock).
     fn pin_status(&mut self) {
         let fresh = |end: bool| -> Vec<String> {
-            self.items.iter().filter(|i| System::of(&i.id).and_then(System::auto_pin) == Some(end) && !self.pins.contains(&i.id) && !self.order.contains(&i.id)).map(|i| i.id.clone()).collect()
+            self.items
+                .iter()
+                .filter(|i| {
+                    System::of(&i.id).and_then(System::auto_pin) == Some(end)
+                        && !self.pins.contains(&i.id)
+                        && !self.order.contains(&i.id)
+                })
+                .map(|i| i.id.clone())
+                .collect()
         };
         let (front, back) = (fresh(false), fresh(true));
         if !front.is_empty() || !back.is_empty() {
-            self.pins = front.into_iter().chain(std::mem::take(&mut self.pins)).chain(back).collect();
+            self.pins = front
+                .into_iter()
+                .chain(std::mem::take(&mut self.pins))
+                .chain(back)
+                .collect();
             self.save();
         }
     }
@@ -681,7 +840,9 @@ impl Tray {
 
     /// Icon `name`'s options (none saved: its type's defaults).
     fn opts(&self, name: &str) -> &serde_json::Value {
-        self.sys.get(name).map_or(&serde_json::Value::Null, |c| &c.opts)
+        self.sys
+            .get(name)
+            .map_or(&serde_json::Value::Null, |c| &c.opts)
     }
 
     /// One of Windows' icons taken out onto the bar: its card shows it, not the tray.
@@ -696,27 +857,59 @@ impl Tray {
         let none = (String::new(), false, (0.0, 0.0));
         match System::of(id) {
             Some(System::Power) => {
-                let Some((_, _, b)) = &self.bat else { return none };
+                let Some((_, _, b)) = &self.bat else {
+                    return none;
+                };
                 power_label(self.bat_look.text, b)
             }
             // Muted: its crossed speaker says it; the level would still read what it was before.
-            Some(System::Volume) if self.vol_look.text != IconText::None && !self.vol_muted => self.vol.map_or(none, |v| (format!("{v}%"), false, (0.0, 0.0))),
+            Some(System::Volume) if self.vol_look.text != IconText::None && !self.vol_muted => self
+                .vol
+                .map_or(none, |v| (format!("{v}%"), false, (0.0, 0.0))),
             // The number of notifications in a badge over the bell's corner ("on it" with no box:
             // tray.slint `TrayGlyph`); not with Do not disturb, its own bell.
             Some(System::Notifications) if self.bell_look.count => {
-                let n = NOTE_NOW.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_default();
+                let n = NOTE_NOW
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .unwrap_or_default();
                 match n.count.filter(|&c| c > 0 && !n.dnd) {
-                    Some(c) => (if c > 9 { "9+".to_string() } else { c.to_string() }, true, (0.0, 0.0)),
+                    Some(c) => (
+                        if c > 9 {
+                            "9+".to_string()
+                        } else {
+                            c.to_string()
+                        },
+                        true,
+                        (0.0, 0.0),
+                    ),
                     None => none,
                 }
             }
             // Keep awake: the time left or its end, while it ends by itself.
-            Some(System::Awake) => (crate::widgets::awake::beside(self.opts("awake"), self.es), false, (0.0, 0.0)),
+            Some(System::Awake) => (
+                crate::widgets::awake::beside(self.opts("awake"), self.es),
+                false,
+                (0.0, 0.0),
+            ),
             Some(System::Network) if self.net_look.text != IconText::None => {
                 use sysicons::Net;
                 let name = match self.net.as_ref().map_or(Net::Off, |((k, _), _)| *k) {
-                    Net::Off => (if self.es { "Sin conexión" } else { crate::lang::en("Not connected") }).to_string(),
-                    k => NET_NOW.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|d| d.kind == k && !d.name.is_empty()).map_or_else(|| (if k == Net::Wifi { "Wi-Fi" } else { "Ethernet" }).to_string(), |d| d.name.clone()),
+                    Net::Off => (if self.es {
+                        "Sin conexión"
+                    } else {
+                        crate::lang::en("Not connected")
+                    })
+                    .to_string(),
+                    k => NET_NOW
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_ref()
+                        .filter(|d| d.kind == k && !d.name.is_empty())
+                        .map_or_else(
+                            || (if k == Net::Wifi { "Wi-Fi" } else { "Ethernet" }).to_string(),
+                            |d| d.name.clone(),
+                        ),
                 };
                 (name, false, (0.0, 0.0))
             }
@@ -731,7 +924,14 @@ impl Tray {
         if !std::mem::take(&mut self.glyphs_new) {
             return None;
         }
-        Some(self.out.iter().filter_map(|it| Some((sys_name(&it.id)?, self.look.slot(it, self.look.slot_w(it))))).collect())
+        Some(
+            self.out
+                .iter()
+                .filter_map(|it| {
+                    Some((sys_name(&it.id)?, self.look.slot(it, self.look.slot_w(it))))
+                })
+                .collect(),
+        )
     }
 
     /// The pointer came onto an icon taken out onto the bar (its name, its card's box on screen,
@@ -744,13 +944,25 @@ impl Tray {
         self.out_hot = on.map(|o| o.0);
         self.forget_tip();
         let Some((n, r, ctx)) = on else { return };
-        let tip = self.out.iter().find(|i| sys_name(&i.id) == Some(n)).map(|i| i.tip.clone()).filter(|t| !t.trim().is_empty());
+        let tip = self
+            .out
+            .iter()
+            .find(|i| sys_name(&i.id) == Some(n))
+            .map(|i| i.tip.clone())
+            .filter(|t| !t.trim().is_empty());
         // Its tooltip: set to it, or "panel" on one without a panel (the bell) or whose click opens it.
         let wants = self.sys.get(n).map_or("panel", |c| c.hover.as_str());
-        if let (true, Some(text)) = (wants == "tip" || (wants == "panel" && (!has_panel(n) || self.opens_on_click(n))), tip) {
+        if let (true, Some(text)) = (
+            wants == "tip" || (wants == "panel" && (!has_panel(n) || self.opens_on_click(n))),
+            tip,
+        ) {
             self.tip_next = Some((text, r, ctx));
             let f = self.flags.clone();
-            self.tip_t.start(TimerMode::SingleShot, Duration::from_millis(TIP_MS), move || f.tip.set(true));
+            self.tip_t.start(
+                TimerMode::SingleShot,
+                Duration::from_millis(TIP_MS),
+                move || f.tip.set(true),
+            );
         }
     }
 
@@ -758,6 +970,47 @@ impl Tray {
     pub fn out_press(&mut self) {
         self.forget_tip();
         self.dismiss_menu();
+    }
+
+    /// Shows a short tooltip for a bar control (for example the Start button).
+    pub fn show_bar_tip(&mut self, text: String, at: RECT, ctx: TrayCtx) {
+        if text.trim().is_empty() {
+            self.hide_bar_tip();
+            return;
+        }
+        self.tip_next = None;
+        self.tip_t.stop();
+        self.show_tip(text, at, ctx.edge, ctx.mon, ctx.scale, 8.0, true);
+    }
+
+    /// Hides a bar tooltip (for example when the dock hides).
+    pub fn hide_bar_tip(&mut self) {
+        if self.tip.as_ref().is_some_and(|t| t.bar) {
+            self.tip = None;
+        }
+        if self.bar_hot.is_none() {
+            self.tip_next = None;
+            self.tip_t.stop();
+        }
+    }
+
+    /// Hides any tooltip whose monitor is currently hidden (the dock tucked away).
+    pub fn clear_tip_if_hidden(&mut self, hidden: &[windows::Win32::Foundation::RECT]) {
+        let hide = self
+            .tip
+            .as_ref()
+            .is_some_and(|tip| hidden.iter().any(|r| *r == tip.mon))
+            || self
+                .tip_next
+                .as_ref()
+                .is_some_and(|(_, _, ctx)| hidden.iter().any(|r| *r == ctx.mon));
+        if hide {
+            self.unpop();
+            self.tip_t.stop();
+            self.tip_next = None;
+            self.tip = None;
+            self.bar_hot = None;
+        }
     }
 
     /// A left click on an icon taken out: what the user set for it, as on the row.
@@ -786,7 +1039,11 @@ impl Tray {
                 self.on_changed();
             }
         }
-        if self.menu.is_some_and(|t| t.elapsed() > Duration::from_millis(300)) && !core::menu_open() {
+        if self
+            .menu
+            .is_some_and(|t| t.elapsed() > Duration::from_millis(300))
+            && !core::menu_open()
+        {
             self.menu = None;
             self.maybe_close();
         }
@@ -794,19 +1051,35 @@ impl Tray {
 
     /// The panel is animating open or closed: the loop must keep drawing frames.
     pub fn animating(&self) -> bool {
-        self.closing.is_some() || self.panel.as_ref().is_some_and(|p| p.fresh || p.layer.win.has_active_animations() || p.pour.as_ref().is_some_and(|q| q.moving(self.look.panel(p.list.len()).1)))
+        self.closing.is_some()
+            || self.panel.as_ref().is_some_and(|p| {
+                p.fresh
+                    || p.layer.win.has_active_animations()
+                    || p.pour
+                        .as_ref()
+                        .is_some_and(|q| q.moving(self.look.panel(p.list.len()).1))
+            })
     }
 
     /// After Slint's timers ran: what they and the mouse hook flagged, then draw the popups.
     pub fn frame(&mut self) {
         if CLICKED.swap(false, Ordering::Acquire) {
-            let p = POINT { x: CLICK_X.load(Ordering::Relaxed), y: CLICK_Y.load(Ordering::Relaxed) };
-            if self.panel.as_ref().is_some_and(|pn| !pn.has(p) && !inside(&pn.ctx.bar, p)) {
+            let p = POINT {
+                x: CLICK_X.load(Ordering::Relaxed),
+                y: CLICK_Y.load(Ordering::Relaxed),
+            };
+            if self
+                .panel
+                .as_ref()
+                .is_some_and(|pn| !pn.has(p) && !inside(&pn.ctx.bar, p))
+            {
                 self.close();
             }
         }
         // `|`, not `||`: every flag is taken.
-        let new = NET_NEW.swap(false, Ordering::Acquire) | BT_NEW.swap(false, Ordering::Acquire) | NOTE_NEW.swap(false, Ordering::Acquire);
+        let new = NET_NEW.swap(false, Ordering::Acquire)
+            | BT_NEW.swap(false, Ordering::Acquire)
+            | NOTE_NEW.swap(false, Ordering::Acquire);
         // Keep awake: a timed one whose time came ends, and a change from anywhere (the bar's menu,
         // the widget, its timer) brings the cup, takes it away or changes its tooltip.
         crate::awake::check();
@@ -825,11 +1098,13 @@ impl Tray {
         if rested && let Some((key, r)) = self.rest_next.take() {
             self.rest_on(&key, r);
         }
-        if rested
-            && let Some((text, r, ctx)) = self.tip_next.clone()
-        {
+        if rested && let Some((text, r, ctx)) = self.tip_next.clone() {
             // An app's icon: what it says now (some only write it with the pointer there), or its own.
-            let app = self.bar_hot.as_deref().filter(|i| System::of(i).is_none()).and_then(|i| self.items.iter().find(|it| it.id == i));
+            let app = self
+                .bar_hot
+                .as_deref()
+                .filter(|i| System::of(i).is_none())
+                .and_then(|i| self.items.iter().find(|it| it.id == i));
             let app = app.map(|i| (i.key.clone(), i.tip.clone()));
             let text = match app {
                 Some((key, _)) if self.rest_on(&key, r) => String::new(),
@@ -837,7 +1112,19 @@ impl Tray {
                 None => text,
             };
             // Over the icon, beside the bar (above a bottom one).
-            let at = if ctx.edge.vertical() { RECT { top: r.top, bottom: r.bottom, ..ctx.bar } } else { RECT { left: r.left, right: r.right, ..ctx.bar } };
+            let at = if ctx.edge.vertical() {
+                RECT {
+                    top: r.top,
+                    bottom: r.bottom,
+                    ..ctx.bar
+                }
+            } else {
+                RECT {
+                    left: r.left,
+                    right: r.right,
+                    ..ctx.bar
+                }
+            };
             if text.trim().is_empty() {
                 self.tip = None;
             } else {
@@ -845,7 +1132,11 @@ impl Tray {
             }
         }
         let lk = self.look;
-        for p in self.panel.iter_mut().chain(self.closing.as_mut().map(|c| &mut c.0)) {
+        for p in self
+            .panel
+            .iter_mut()
+            .chain(self.closing.as_mut().map(|c| &mut c.0))
+        {
             p.pour_on(lk.panel(p.list.len()).1);
         }
         if let Some(p) = &mut self.panel {
@@ -854,7 +1145,11 @@ impl Tray {
                 p.ui.set_open(true); // animates in
             }
         }
-        if self.closing.as_ref().is_some_and(|(p, t)| p.pour.as_ref().map_or(t.elapsed() >= PANEL_ANIM, |q| q.g.gone())) {
+        if self.closing.as_ref().is_some_and(|(p, t)| {
+            p.pour
+                .as_ref()
+                .map_or(t.elapsed() >= PANEL_ANIM, |q| q.g.gone())
+        }) {
             self.closing = None;
         }
         if let Some((p, _)) = &mut self.closing {
@@ -871,31 +1166,56 @@ impl Tray {
     /// A tooltip over the hovered panel cell `i`, centred on it, as big as its text needs (None: gone).
     fn set_tip(&mut self, tip: Option<(String, usize)>) {
         self.tip = None;
-        let (Some((text, i)), Some(p)) = (tip.filter(|t| !t.0.trim().is_empty()), &self.panel) else { return };
+        let (Some((text, i)), Some(p)) = (tip.filter(|t| !t.0.trim().is_empty()), &self.panel)
+        else {
+            return;
+        };
         let (k, lk, mon) = (p.ctx.scale, self.look, p.ctx.mon);
         let step = lk.cell + lk.cell_gap;
         let (c, r) = ((i % lk.cols) as f32, (i / lk.cols) as f32);
         let cell_x = p.rect.left as f32 + (lk.pad + c * step + lk.cell / 2.0) * k;
         let cell_y = p.rect.top as f32 + (lk.pad + r * step) * k;
-        let at = RECT { left: cell_x.round() as i32, top: cell_y.round() as i32, right: cell_x.round() as i32, bottom: cell_y.round() as i32 };
+        let at = RECT {
+            left: cell_x.round() as i32,
+            top: cell_y.round() as i32,
+            right: cell_x.round() as i32,
+            bottom: cell_y.round() as i32,
+        };
         self.show_tip(text, at, Position::Bottom, mon, k, 4.0, false);
     }
 
     /// A tooltip next to `at` (screen px), centred on it, `gap` logical px off it on the side away
     /// from a bar at `edge` (above it for `Bottom`), inside monitor `mon`, as big as its text needs.
     #[allow(clippy::too_many_arguments)]
-    fn show_tip(&mut self, text: String, at: RECT, edge: Position, mon: RECT, k: f32, gap: f32, bar: bool) {
+    fn show_tip(
+        &mut self,
+        text: String,
+        at: RECT,
+        edge: Position,
+        mon: RECT,
+        k: f32,
+        gap: f32,
+        bar: bool,
+    ) {
         let (ui, win) = platform::create(|| TrayTip::new().unwrap());
         crate::ui::panel(&ui);
         ui.set_text(text.into());
         ui.show().unwrap();
         let (w, h) = (ui.get_need_w().max(40.0), ui.get_need_h());
-        let size = SIZE { cx: (w * k).round() as i32, cy: (h * k).round() as i32 };
+        let size = SIZE {
+            cx: (w * k).round() as i32,
+            cy: (h * k).round() as i32,
+        };
         let pos = crate::bar::beside(at, size, edge, (gap * k).round() as i32, mon, 0);
         let mut layer = Layered::new(win);
         layer.place(pos, size, k);
         layer.show(true);
-        self.tip = Some(Tip { _ui: ui, layer, bar });
+        self.tip = Some(Tip {
+            _ui: ui,
+            layer,
+            bar,
+            mon,
+        });
     }
 
     /// The pointer came onto pinned icon `id` (None: onto none of them, or off the row): its
@@ -919,11 +1239,20 @@ impl Tray {
         if panel.is_none()
             && let (Some(i), Some(r)) = (id.as_deref(), rect)
             && self.wants_tip(i)
-            && let Some(text) = self.items.iter().find(|it| it.id == i).map(|it| it.tip.clone()).filter(|t| !t.trim().is_empty() || System::of(i).is_none())
+            && let Some(text) = self
+                .items
+                .iter()
+                .find(|it| it.id == i)
+                .map(|it| it.tip.clone())
+                .filter(|t| !t.trim().is_empty() || System::of(i).is_none())
         {
             self.tip_next = Some((text, r, *ctx));
             let f = self.flags.clone();
-            self.tip_t.start(TimerMode::SingleShot, Duration::from_millis(TIP_MS), move || f.tip.set(true));
+            self.tip_t.start(
+                TimerMode::SingleShot,
+                Duration::from_millis(TIP_MS),
+                move || f.tip.set(true),
+            );
         }
         self.bar_hot = id;
     }
@@ -931,8 +1260,13 @@ impl Tray {
     /// The pointer is on icon `id`, on the bar or in the panel (None: on none): its app hears of it,
     /// as from Windows, and the one it left closes what it showed.
     fn tell_hover(&mut self, id: Option<&str>) {
-        let key = id.filter(|i| System::of(i).is_none()).and_then(|i| self.items.iter().find(|it| it.id == i)).map(|it| it.key.clone());
-        if self.popped != key && (self.popped.is_some() || self.rest_next.as_ref().map(|r| &r.0) != key.as_ref()) {
+        let key = id
+            .filter(|i| System::of(i).is_none())
+            .and_then(|i| self.items.iter().find(|it| it.id == i))
+            .map(|it| it.key.clone());
+        if self.popped != key
+            && (self.popped.is_some() || self.rest_next.as_ref().map(|r| &r.0) != key.as_ref())
+        {
             self.unpop();
         }
         let Some(key) = key else {
@@ -940,7 +1274,11 @@ impl Tray {
             return;
         };
         // (Not at the mouse's own rate.)
-        if self.told.as_ref().is_none_or(|(k, t)| *k != key || t.elapsed() > Duration::from_millis(50)) {
+        if self
+            .told
+            .as_ref()
+            .is_none_or(|(k, t)| *k != key || t.elapsed() > Duration::from_millis(50))
+        {
             core::tray_hover(&key, core::Hover::Over, None);
             self.told = Some((key, Instant::now()));
         }
@@ -957,14 +1295,24 @@ impl Tray {
 
     /// The icon under the pointer, in the panel or on the bar, and its tooltip.
     fn hot_tip(&self) -> Option<(String, String)> {
-        let id = self.panel.as_ref().and_then(|p| p.list.get(p.hot?)).or(self.bar_hot.as_ref())?;
-        self.items.iter().find(|i| i.id == *id).map(|i| (i.id.clone(), i.tip.clone()))
+        let id = self
+            .panel
+            .as_ref()
+            .and_then(|p| p.list.get(p.hot?))
+            .or(self.bar_hot.as_ref())?;
+        self.items
+            .iter()
+            .find(|i| i.id == *id)
+            .map(|i| (i.id.clone(), i.tip.clone()))
     }
 
     /// The hovered icon's tooltip changed (some apps write it once the pointer is there): the new one,
     /// if it's up or its moment has passed.
     fn retip(&mut self) {
-        let own = self.hot_tip().and_then(|(id, _)| self.items.iter().find(|i| i.id == id)).is_some_and(|i| core::own_tip(&i.key));
+        let own = self
+            .hot_tip()
+            .and_then(|(id, _)| self.items.iter().find(|i| i.id == id))
+            .is_some_and(|i| core::own_tip(&i.key));
         if own || self.press.is_some() {
             return;
         }
@@ -1028,19 +1376,36 @@ impl Tray {
     /* ---------------- the bar row ---------------- */
 
     fn pinned_items(&self) -> Vec<usize> {
-        self.pins.iter().filter_map(|id| self.items.iter().position(|i| i.id == *id)).collect()
+        self.pins
+            .iter()
+            .filter_map(|id| self.items.iter().position(|i| i.id == *id))
+            .collect()
     }
 
     /// Layout from the pins and the chevron's slot, then the model.
     fn build_row(&mut self) {
         self.pinned = self.pinned_items();
         let np = self.pinned.len();
-        let at = if self.chevron_at < 0 { np } else { (self.chevron_at as usize).min(np) };
+        let at = if self.chevron_at < 0 {
+            np
+        } else {
+            (self.chevron_at as usize).min(np)
+        };
         self.row.clear();
         let mut x = 0.0;
         for k in 0..=np {
-            let m = if k < at { k } else if k == at { np } else { k - 1 };
-            let w = if m == np { self.look.chev_w } else { self.look.slot_w(&self.items[self.pinned[m]]) };
+            let m = if k < at {
+                k
+            } else if k == at {
+                np
+            } else {
+                k - 1
+            };
+            let w = if m == np {
+                self.look.chev_w
+            } else {
+                self.look.slot_w(&self.items[self.pinned[m]])
+            };
             // Down a vertical bar each slot is a row across the bar (Windows 10's vertical taskbar
             // stacks them so), as tall as an icon's button is wide, its text under the icon
             // (tray.slint `TrayGlyph.below`).
@@ -1049,14 +1414,22 @@ impl Tray {
                 Some(col) if m == np => (self.look.chev_w, col),
                 Some(col) => {
                     let it = &self.items[self.pinned[m]];
-                    let below = if it.inside || it.label.is_empty() { 0.0 } else { beside_px(self.look.pin_icon) + 3.0 };
+                    let below = if it.inside || it.label.is_empty() {
+                        0.0
+                    } else {
+                        beside_px(self.look.pin_icon) + 3.0
+                    };
                     (self.look.pin_w + below, col)
                 }
             };
             self.row.push(Slot { m, x, a, w });
             x += a + self.look.slot_gap;
         }
-        self.width = if self.live { x - self.look.slot_gap } else { 0.0 };
+        self.width = if self.live {
+            x - self.look.slot_gap
+        } else {
+            0.0
+        };
         self.sync_slots();
     }
 
@@ -1072,7 +1445,12 @@ impl Tray {
                 // a panic here killed the very drag it was only drawing.
                 let s = self.row.iter().find(|s| s.m == m)?;
                 match self.pinned.get(m).and_then(|&i| self.items.get(i)) {
-                    Some(it) => Some(TraySlot { x: s.x, a: s.a, ghost: dragged == Some(it.id.as_str()), ..self.look.slot(it, s.w) }),
+                    Some(it) => Some(TraySlot {
+                        x: s.x,
+                        a: s.a,
+                        ghost: dragged == Some(it.id.as_str()),
+                        ..self.look.slot(it, s.w)
+                    }),
                     None => Some(TraySlot {
                         img: self.chev[0].clone(),
                         alt: self.chev[1].clone(),
@@ -1094,7 +1472,14 @@ impl Tray {
                 }
             })
             .collect();
-        let keys: Vec<String> = (0..=np).map(|m| self.pinned.get(m).and_then(|&i| self.items.get(i)).map_or_else(String::new, |it| it.id.clone())).collect();
+        let keys: Vec<String> = (0..=np)
+            .map(|m| {
+                self.pinned
+                    .get(m)
+                    .and_then(|&i| self.items.get(i))
+                    .map_or_else(String::new, |it| it.id.clone())
+            })
+            .collect();
         let mut old = self.slot_keys.borrow_mut();
         match patch(&old, &keys) {
             // The icons that stay keep their elements (their x glides); only one that comes is
@@ -1138,8 +1523,18 @@ pub fn close_quick_settings() {
     // Not twice: the press of this click already did (flyouts::press), and it may still be fading.
     if flyouts::pressed() != Some(Flyout::QuickSettings) && quick_settings_open() {
         unsafe {
-            keybd_event(VK_ESCAPE.0 as u8, 0, KEYBD_EVENT_FLAGS(0), zlagdock_core::shell::apps::SENT);
-            keybd_event(VK_ESCAPE.0 as u8, 0, KEYEVENTF_KEYUP, zlagdock_core::shell::apps::SENT);
+            keybd_event(
+                VK_ESCAPE.0 as u8,
+                0,
+                KEYBD_EVENT_FLAGS(0),
+                zlagdock_core::shell::apps::SENT,
+            );
+            keybd_event(
+                VK_ESCAPE.0 as u8,
+                0,
+                KEYEVENTF_KEYUP,
+                zlagdock_core::shell::apps::SENT,
+            );
         }
     }
 }
@@ -1184,7 +1579,11 @@ fn patch(old: &[String], new: &[String]) -> Option<Vec<Patch>> {
         return Some(ops); // the same icons (maybe in another order): rewritten in place
     }
     // Insert where they go, if the icons that stay kept their order.
-    if !new.iter().filter(|k| now.contains(k)).eq(now.iter().copied()) {
+    if !new
+        .iter()
+        .filter(|k| now.contains(k))
+        .eq(now.iter().copied())
+    {
         return None;
     }
     for (i, k) in new.iter().enumerate() {

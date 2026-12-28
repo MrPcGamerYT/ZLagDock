@@ -1,4 +1,4 @@
-name: Build and release
+name: Build and release (Windows 10/11 x64)
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version textbox: this becomes the release tag AND the real software version stamped into ZLagDock.exe and the installer (for example v6.6.0)'
+        description: 'Version/tag to release (example: v6.8.0). This version is stamped into ZLagDock.exe, ZLagDockShim.dll, and the installer.'
         required: true
         type: string
         default: 'v6.8.0'
@@ -14,77 +14,135 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref_name || inputs.version }}
+  cancel-in-progress: false
+
 jobs:
   release:
+    name: Build installer and publish release
     runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
-      - name: Resolve version (tag push, or the version textbox)
+      - name: Resolve version (tag push or manual input)
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           if ($env:GITHUB_EVENT_NAME -eq 'push') { $raw = $env:GITHUB_REF_NAME } else { $raw = '${{ inputs.version }}' }
           $raw = ([string]$raw).Trim()
-          if ($raw -notmatch '^v?\d+(\.\d+){0,2}$') { throw "Version '$raw' must look like v6.6.0" }
+          if ($raw -notmatch '^v?\d+(\.\d+){0,3}(-nightly\.\d+)?$') { throw "Version '$raw' must look like v6.8.0 or v6.8.0-nightly.1" }
           $num = $raw.TrimStart('v')
           $tag = "v$num"
           "RELEASE_VERSION=$num" | Add-Content $env:GITHUB_ENV
           "RELEASE_TAG=$tag" | Add-Content $env:GITHUB_ENV
           "ZLAGDOCK_BUILD_VERSION=$num" | Add-Content $env:GITHUB_ENV
-          Write-Host "::notice title=Version::Release $tag"
+          Write-Host "::notice title=Z LAG Dock release::Building $tag for Windows 10/11 x64"
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-windows-x64
 
       - name: Test
-        run: cargo test -p zlagdock-core -p zlagdock-dock
-
-      - name: Build ZLagDock.exe
-        run: cargo build --release -p zlagdock-dock
-
-      - name: Build ZLagDockShim.dll
-        run: cargo build --release -p zlagdock-shim
-
-      # The build gate: the released version must be the real version in the EXE.
-      - name: Version gate
-        shell: pwsh
-        run: |
-          $v = [string](Get-Item target/release/ZLagDock.exe).VersionInfo.FileVersion
-          Write-Host "ZLagDock.exe FileVersion=$v"
-          if (-not $v.StartsWith($env:RELEASE_VERSION)) { throw "ZLagDock.exe reports $v, expected $($env:RELEASE_VERSION).x - refusing to publish a mismatched build" }
-
-      - name: Build installer and zip
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $m = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
-          if (-not (Test-Path $m)) { choco install nsis -y --no-progress; $m = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
-          New-Item -ItemType Directory -Force target/release/bundle/nsis | Out-Null
-          & $m -V3 "-DVERSION=$env:RELEASE_VERSION" installer/installer.nsi
-          if ($LASTEXITCODE -ne 0) { throw "makensis failed with $LASTEXITCODE" }
-          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
-          if (-not $setup) { throw 'installer was not produced' }
-          Copy-Item $setup.FullName ZLagDockSetup.exe
-          Copy-Item target/release/ZLagDock.exe .
-          Copy-Item target/release/zlagdock_shim.dll ZLagDockShim.dll
-          Compress-Archive -Path ZLagDock.exe, ZLagDockShim.dll, LICENSE, NOTICE.md -DestinationPath ZLagDock.zip
-          foreach ($f in 'ZLagDock.zip', 'ZLagDockSetup.exe') {
-            $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
-            Set-Content "$f.sha256" "$h  $f"
-          }
-          Get-ChildItem ZLagDockSetup.exe, ZLagDockSetup.exe.sha256, ZLagDock.zip, ZLagDock.zip.sha256, $setup.FullName | Select-Object Name, Length
+          cargo test -p zlagdock-core -p zlagdock-dock
+          if ($LASTEXITCODE -ne 0) { throw "tests failed with exit code $LASTEXITCODE" }
 
-      - name: Publish release
+      - name: Build ZLagDock.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --release -p zlagdock-dock
+          if ($LASTEXITCODE -ne 0) { throw "dock build failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path target/release/ZLagDock.exe)) { throw 'target/release/ZLagDock.exe was not produced' }
+
+      - name: Build ZLagDockShim.dll (Explorer shell proxy)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --release -p zlagdock-shim
+          if ($LASTEXITCODE -ne 0) { throw "shim build failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path target/release/zlagdock_shim.dll)) { throw 'target/release/zlagdock_shim.dll was not produced' }
+
+      - name: Version gate (exe must match release version)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = [string](Get-Item target/release/ZLagDock.exe).VersionInfo.FileVersion
+          $p = [string](Get-Item target/release/ZLagDock.exe).VersionInfo.ProductVersion
+          Write-Host "ZLagDock.exe FileVersion=$v ProductVersion=$p"
+          if (-not $v.StartsWith($env:RELEASE_VERSION)) { throw "ZLagDock.exe reports $v, expected $($env:RELEASE_VERSION).x - refusing to publish a mismatched build" }
+
+      - name: Build installer (NSIS) and portable zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) {
+            choco install nsis -y --no-progress
+            $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          }
+          if (-not (Test-Path $makensis)) { throw 'NSIS makensis.exe was not found after install' }
+
+          New-Item -ItemType Directory -Force target/release/bundle/nsis | Out-Null
+          & $makensis -V3 "-DVERSION=$env:RELEASE_VERSION" installer/installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
+
+          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $setup) { throw 'installer was not produced' }
+
+          Copy-Item $setup.FullName ZLagDockSetup.exe -Force
+          Copy-Item target/release/ZLagDock.exe .\ZLagDock.exe -Force
+          Copy-Item target/release/zlagdock_shim.dll .\ZLagDockShim.dll -Force
+          if (Test-Path ZLagDock.zip) { Remove-Item ZLagDock.zip -Force }
+          Compress-Archive -Path ZLagDock.exe, ZLagDockShim.dll, LICENSE, NOTICE.md -DestinationPath ZLagDock.zip
+
+          foreach ($f in @('ZLagDockSetup.exe', 'ZLagDock.zip', $setup.Name)) {
+            $path = if ($f -eq $setup.Name) { $setup.FullName } else { $f }
+            $h = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower()
+            $out = if ($f -eq $setup.Name) { "$($setup.FullName).sha256" } else { "$f.sha256" }
+            Set-Content -Path $out -Value "$h  $f" -NoNewline
+          }
+
+          Write-Host 'Release files:'
+          Get-ChildItem ZLagDockSetup.exe, ZLagDockSetup.exe.sha256, ZLagDock.zip, ZLagDock.zip.sha256, $setup.FullName, "$($setup.FullName).sha256" | Select-Object Name, Length
+
+      - name: Publish GitHub release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          SETUP=$(ls target/release/bundle/nsis/*-setup.exe | head -1)
+          set -euo pipefail
+          SETUP=$(ls -1 target/release/bundle/nsis/*-setup.exe | head -1)
+          SETUP_SHA="${SETUP}.sha256"
+          NOTES_FILE="release-notes.md"
+          cat > "$NOTES_FILE" <<EOF
+          ## Z LAG Dock ${RELEASE_TAG}
+
+          Windows 10/11 x64 release.
+
+          - `$(basename "$SETUP")`: installer (recommended). Installs ZLagDock.exe + ZLagDockShim.dll and registers the Explorer shell proxy when Start with Windows is enabled.
+          - `ZLagDockSetup.exe`: same installer with a stable name.
+          - `ZLagDock.zip`: portable package (exe + shim + licenses).
+          - `*.sha256`: SHA-256 checksums.
+
+          The dock replaces the Windows taskbar while running and restores it on exit/uninstall.
+          EOF
+
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" ZLagDockSetup.exe ZLagDockSetup.exe.sha256 ZLagDock.zip ZLagDock.zip.sha256 "$SETUP" --clobber
-            gh release edit "$RELEASE_TAG" --title "Z LAG Dock $RELEASE_TAG"
+            gh release upload "$RELEASE_TAG" "$SETUP" "$SETUP_SHA" ZLagDockSetup.exe ZLagDockSetup.exe.sha256 ZLagDock.zip ZLagDock.zip.sha256 --clobber
+            gh release edit "$RELEASE_TAG" --title "Z LAG Dock $RELEASE_TAG" --notes-file "$NOTES_FILE" --latest
           else
-            gh release create "$RELEASE_TAG" ZLagDockSetup.exe ZLagDockSetup.exe.sha256 ZLagDock.zip ZLagDock.zip.sha256 "$SETUP" --target "$GITHUB_SHA" --title "Z LAG Dock $RELEASE_TAG" --generate-notes
+            gh release create "$RELEASE_TAG" "$SETUP" "$SETUP_SHA" ZLagDockSetup.exe ZLagDockSetup.exe.sha256 ZLagDock.zip ZLagDock.zip.sha256 --target "$GITHUB_SHA" --title "Z LAG Dock $RELEASE_TAG" --notes-file "$NOTES_FILE" --latest
           fi

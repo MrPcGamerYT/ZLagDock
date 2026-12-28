@@ -6,12 +6,12 @@ use std::sync::Once;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM};
-use windows::core::BOOL;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GetClassNameW, GetLayeredWindowAttributes, GetWindowLongPtrW, IsWindowVisible, LWA_ALPHA,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW,
-    SetWindowPos, WS_EX_LAYERED,
+    EnumWindows, GWL_EXSTYLE, GetClassNameW, GetLayeredWindowAttributes, GetWindowLongPtrW,
+    IsWindowVisible, LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, WS_EX_LAYERED,
 };
+use windows::core::BOOL;
 
 /// Opacity of Explorer windows, 0–255 (255: fully opaque, no layered style).
 static TARGET: AtomicU32 = AtomicU32::new(255);
@@ -22,18 +22,20 @@ pub fn set(alpha: f32) {
     let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
     TARGET.store(a, Ordering::Relaxed);
     START.call_once(|| {
-        let _ = std::thread::Builder::new().name("explorer".into()).spawn(|| {
-            let mut last = 255u32;
-            loop {
-                let t = TARGET.load(Ordering::Relaxed);
-                // Opaque: one pass to put any made see-through window back, then wait for a change.
-                if t != last || t < 255 {
-                    apply(t as u8);
+        let _ = std::thread::Builder::new()
+            .name("explorer".into())
+            .spawn(|| {
+                let mut last = 255u32;
+                loop {
+                    let t = TARGET.load(Ordering::Relaxed);
+                    // Opaque: one pass to put any made see-through window back, then wait for a change.
+                    if t != last || t < 255 {
+                        apply(t as u8);
+                    }
+                    last = t;
+                    std::thread::sleep(Duration::from_millis(250));
                 }
-                last = t;
-                std::thread::sleep(Duration::from_millis(250));
-            }
-        });
+            });
     });
 }
 
@@ -75,7 +77,15 @@ unsafe fn apply_to(h: HWND, alpha: u8) {
             unsafe {
                 _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
                 SetWindowLongPtrW(h, GWL_EXSTYLE, ex & !bit);
-                let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                let _ = SetWindowPos(
+                    h,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
             }
         }
         return;
@@ -86,7 +96,15 @@ unsafe fn apply_to(h: HWND, alpha: u8) {
         if ex & bit == 0 {
             SetWindowLongPtrW(h, GWL_EXSTYLE, ex | bit);
             _ = SetLayeredWindowAttributes(h, COLORREF(0), alpha, LWA_ALPHA);
-            let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            let _ = SetWindowPos(
+                h,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
             return;
         }
         let mut cur = 255u8;

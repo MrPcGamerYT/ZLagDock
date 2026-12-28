@@ -30,11 +30,18 @@ pub struct Update {
 impl Update {
     /// Release `r` of GitHub's list, if it has an installer.
     fn of(r: &Value) -> Option<Update> {
-        let asset = r["assets"].as_array()?.iter().find(|a| a["browser_download_url"].as_str().is_some_and(|u| u.ends_with("-setup.exe")))?;
+        let asset = r["assets"].as_array()?.iter().find(|a| {
+            a["browser_download_url"]
+                .as_str()
+                .is_some_and(|u| u.ends_with("-setup.exe"))
+        })?;
         Some(Update {
             version: r["tag_name"].as_str()?.trim_start_matches('v').to_string(),
             url: asset["browser_download_url"].as_str()?.into(),
-            sha256: asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(str::to_ascii_lowercase),
+            sha256: asset["digest"]
+                .as_str()
+                .and_then(|d| d.strip_prefix("sha256:"))
+                .map(str::to_ascii_lowercase),
         })
     }
 }
@@ -66,14 +73,19 @@ fn releases() -> Result<Value, String> {
 
 /// `version`'s release, if GitHub lists it.
 fn same(list: &Value, version: &str) -> Option<Update> {
-    list.as_array()?.iter().filter(|r| r["draft"] != true).filter_map(Update::of).find(|u| u.version == version)
+    list.as_array()?
+        .iter()
+        .filter(|r| r["draft"] != true)
+        .filter_map(Update::of)
+        .find(|u| u.version == version)
 }
 
 /// Whether `data` has the SHA-256 `hex` (lowercase).
 fn hashes_to(data: &[u8], hex: &str) -> bool {
     use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
     let mut hash = [0u8; 32];
-    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut hash) }.is_ok() && hash.iter().map(|b| format!("{b:02x}")).collect::<String>() == hex
+    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut hash) }.is_ok()
+        && hash.iter().map(|b| format!("{b:02x}")).collect::<String>() == hex
 }
 
 /// Download `u`'s installer to the temp folder, telling `progress` (bytes so far, the total
@@ -88,8 +100,15 @@ pub fn download(u: &Update, mut progress: impl FnMut(u64, Option<u64>)) -> Resul
     let fail = |e: &dyn std::fmt::Display| format!("Download failed ({e})");
     let path = std::env::temp_dir().join("Z LAG Dock-update-setup.exe");
     let part = path.with_extension("part");
-    let mut res = ureq::get(url).header("User-Agent", "Z LAG Dock").call().map_err(|e| fail(&e))?;
-    let total = res.headers().get("content-length").and_then(|v| v.to_str().ok()?.parse::<u64>().ok()).filter(|&t| t > 0);
+    let mut res = ureq::get(url)
+        .header("User-Agent", "Z LAG Dock")
+        .call()
+        .map_err(|e| fail(&e))?;
+    let total = res
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
+        .filter(|&t| t > 0);
     let mut body = res.body_mut().as_reader();
     let mut file = fs::File::create(&part).map_err(|e| fail(&e))?;
     let (mut buf, mut done) = (vec![0u8; 64 * 1024], 0u64);
@@ -124,7 +143,10 @@ pub fn download(u: &Update, mut progress: impl FnMut(u64, Option<u64>)) -> Resul
 /// page (`--updated`, see the Settings exe). The caller waits for it: if it ends and the caller is
 /// still alive, it didn't get to install (its exit code says why).
 pub fn run_installer(path: &Path) -> Result<std::process::Child, String> {
-    std::process::Command::new(path).args(["/S", "/UPDATE", "/R", "/ARGS", "--updated"]).spawn().map_err(|e| e.to_string())
+    std::process::Command::new(path)
+        .args(["/S", "/UPDATE", "/R", "/ARGS", "--updated"])
+        .spawn()
+        .map_err(|e| e.to_string())
 }
 
 fn newest(list: &Value, current: &str, nightly: bool) -> Option<Update> {
@@ -160,7 +182,12 @@ mod tests {
 
     #[test]
     fn picks_the_newest_on_the_channel() {
-        let list = json!([rel("v0.2.70", true), rel("v0.2.65", false), rel("v0.2.9", false), rel("v0.2.71", true)]);
+        let list = json!([
+            rel("v0.2.70", true),
+            rel("v0.2.65", false),
+            rel("v0.2.9", false),
+            rel("v0.2.71", true)
+        ]);
         assert_eq!(newest(&list, "0.2.60", true).unwrap().version, "0.2.71");
         assert_eq!(newest(&list, "0.2.60", false).unwrap().version, "0.2.65"); // 65 > 9: numeric, not text
         assert_eq!(newest(&list, "0.2.71", true), None);
@@ -171,15 +198,29 @@ mod tests {
 
     #[test]
     fn a_nightly_comes_before_its_release() {
-        let mut list = vec![rel("v0.4.355", true), rel("v0.5.0-nightly.99", true), rel("v0.5.0-nightly.356", true)];
-        let up = |l: &[Value], from: &str, nightly| newest(&json!(l), from, nightly).map(|u| u.version);
-        assert_eq!(up(&list, "0.4.355", true).as_deref(), Some("0.5.0-nightly.356"));
+        let mut list = vec![
+            rel("v0.4.355", true),
+            rel("v0.5.0-nightly.99", true),
+            rel("v0.5.0-nightly.356", true),
+        ];
+        let up =
+            |l: &[Value], from: &str, nightly| newest(&json!(l), from, nightly).map(|u| u.version);
+        assert_eq!(
+            up(&list, "0.4.355", true).as_deref(),
+            Some("0.5.0-nightly.356")
+        );
         assert_eq!(up(&list, "0.4.355", false), None);
         list.push(rel("v0.5.0", false));
-        assert_eq!(up(&list, "0.5.0-nightly.356", true).as_deref(), Some("0.5.0"));
+        assert_eq!(
+            up(&list, "0.5.0-nightly.356", true).as_deref(),
+            Some("0.5.0")
+        );
         assert_eq!(up(&list, "0.4.297", false).as_deref(), Some("0.5.0"));
         list.push(rel("v0.5.1-nightly.360", true));
-        assert_eq!(up(&list, "0.5.0", true).as_deref(), Some("0.5.1-nightly.360"));
+        assert_eq!(
+            up(&list, "0.5.0", true).as_deref(),
+            Some("0.5.1-nightly.360")
+        );
         assert_eq!(up(&list, "0.5.0", false), None);
         assert_eq!(order("0.5.0-beta.1"), None);
     }
@@ -187,7 +228,10 @@ mod tests {
     #[test]
     fn reinstalls_its_own_version() {
         let list = json!([rel("v0.2.71", true), rel("v0.2.65", false)]);
-        assert_eq!(same(&list, "0.2.65").unwrap().url, format!("{DOWNLOADS}v0.2.65/ZLagDock_x64-setup.exe"));
+        assert_eq!(
+            same(&list, "0.2.65").unwrap().url,
+            format!("{DOWNLOADS}v0.2.65/ZLagDock_x64-setup.exe")
+        );
         assert_eq!(same(&list, "0.2.60"), None);
     }
 

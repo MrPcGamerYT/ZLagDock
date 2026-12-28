@@ -10,8 +10,12 @@
 use std::process::Command;
 use std::sync::OnceLock;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification};
-use windows::Win32::UI::Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW};
+use windows::Win32::System::RemoteDesktop::{
+    NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
+};
+use windows::Win32::UI::Shell::{
+    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, w};
 
@@ -51,9 +55,28 @@ impl NotifyIcon {
     pub fn add() -> Option<Self> {
         unsafe {
             let inst = crate::platform::module();
-            let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst.into(), lpszClassName: zlagdock_core::shell::dock::CLASS, ..Default::default() };
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(proc),
+                hInstance: inst.into(),
+                lpszClassName: zlagdock_core::shell::dock::CLASS,
+                ..Default::default()
+            };
             RegisterClassW(&wc);
-            let h = CreateWindowExW(WS_EX_TOOLWINDOW, zlagdock_core::shell::dock::CLASS, w!("Z LAG Dock"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None).ok()?;
+            let h = CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                zlagdock_core::shell::dock::CLASS,
+                w!("Z LAG Dock"),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                Some(inst.into()),
+                None,
+            )
+            .ok()?;
             _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
             _ = Shell_NotifyIconW(NIM_ADD, &data(h));
             Some(NotifyIcon(h))
@@ -95,14 +118,20 @@ fn logo() -> isize {
     const ICO: &[u8] = include_bytes!("../assets/icon.ico");
     let want = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
     let u16_at = |o: usize| u16::from_le_bytes([ICO[o], ICO[o + 1]]) as usize;
-    let u32_at = |o: usize| u32::from_le_bytes([ICO[o], ICO[o + 1], ICO[o + 2], ICO[o + 3]]) as usize;
+    let u32_at =
+        |o: usize| u32::from_le_bytes([ICO[o], ICO[o + 1], ICO[o + 2], ICO[o + 3]]) as usize;
     let entries = (0..u16_at(4)).map(|i| 6 + 16 * i).map(|e| {
         let w = if ICO[e] == 0 { 256 } else { ICO[e] as i32 };
         (w, &ICO[u32_at(e + 12)..u32_at(e + 12) + u32_at(e + 8)])
     });
-    let best = entries.clone().filter(|e| e.0 >= want).min_by_key(|e| e.0).or_else(|| entries.max_by_key(|e| e.0));
+    let best = entries
+        .clone()
+        .filter(|e| e.0 >= want)
+        .min_by_key(|e| e.0)
+        .or_else(|| entries.max_by_key(|e| e.0));
     let Some((_, bits)) = best else { return 0 };
-    unsafe { CreateIconFromResourceEx(bits, true, 0x0003_0000, want, want, LR_DEFAULTCOLOR) }.map_or(0, |h| h.0 as isize)
+    unsafe { CreateIconFromResourceEx(bits, true, 0x0003_0000, want, want, LR_DEFAULTCOLOR) }
+        .map_or(0, |h| h.0 as isize)
 }
 
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -122,8 +151,18 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             crate::platform::push(h, crate::platform::Msg::TaskbarCreated);
         }
         WM_DISPLAYCHANGE => crate::platform::push(h, crate::platform::Msg::Displays),
-        WM_POWERBROADCAST if wp.0 as u32 == PBT_APMRESUMEAUTOMATIC => crate::platform::push(h, crate::platform::Msg::Displays),
-        WM_WTSSESSION_CHANGE if matches!(wp.0 as u32, WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT | WTS_REMOTE_DISCONNECT | WTS_SESSION_UNLOCK) => {
+        WM_POWERBROADCAST if wp.0 as u32 == PBT_APMRESUMEAUTOMATIC => {
+            crate::platform::push(h, crate::platform::Msg::Displays)
+        }
+        WM_WTSSESSION_CHANGE
+            if matches!(
+                wp.0 as u32,
+                WTS_CONSOLE_CONNECT
+                    | WTS_REMOTE_CONNECT
+                    | WTS_REMOTE_DISCONNECT
+                    | WTS_SESSION_UNLOCK
+            ) =>
+        {
             crate::platform::push(h, crate::platform::Msg::Displays);
         }
         WM_CREATE => zlagdock_core::shell::apps::mark_own(h.0 as isize),
@@ -140,12 +179,24 @@ fn menu(h: HWND) {
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
         let t = crate::lang::tr(crate::lang::is_es(&zlagdock_core::settings::get().lang));
-        _ = AppendMenuW(m, MF_STRING, ID_SETTINGS, &HSTRING::from(t("Z LAG Dock settings", "Ajustes de Z LAG Dock")));
+        _ = AppendMenuW(
+            m,
+            MF_STRING,
+            ID_SETTINGS,
+            &HSTRING::from(t("Z LAG Dock settings", "Ajustes de Z LAG Dock")),
+        );
         let mut p = POINT::default();
         _ = GetCursorPos(&mut p);
         // Without the foreground the menu wouldn't close on a click elsewhere.
         _ = SetForegroundWindow(h);
-        let cmd = TrackPopupMenuEx(m, (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN).0, p.x, p.y, h, None);
+        let cmd = TrackPopupMenuEx(
+            m,
+            (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN).0,
+            p.x,
+            p.y,
+            h,
+            None,
+        );
         _ = PostMessageW(Some(h), WM_NULL, WPARAM(0), LPARAM(0));
         _ = DestroyMenu(m);
         if cmd.0 as usize == ID_SETTINGS {
@@ -161,13 +212,22 @@ mod tests {
     #[test]
     fn reconnect_and_display_broadcasts_queue_layout_checks() {
         let h = HWND::default();
-        for code in [WTS_REMOTE_CONNECT, WTS_REMOTE_DISCONNECT, WTS_CONSOLE_CONNECT, WTS_SESSION_UNLOCK] {
+        for code in [
+            WTS_REMOTE_CONNECT,
+            WTS_REMOTE_DISCONNECT,
+            WTS_CONSOLE_CONNECT,
+            WTS_SESSION_UNLOCK,
+        ] {
             unsafe { proc(h, WM_WTSSESSION_CHANGE, WPARAM(code as usize), LPARAM(0)) };
         }
         unsafe { proc(h, WM_DISPLAYCHANGE, WPARAM(32), LPARAM(0)) };
         let events = crate::platform::take_msgs();
         assert_eq!(events.len(), 5);
-        assert!(events.iter().all(|(_, msg)| matches!(msg, crate::platform::Msg::Displays)));
+        assert!(
+            events
+                .iter()
+                .all(|(_, msg)| matches!(msg, crate::platform::Msg::Displays))
+        );
     }
 
     #[test]

@@ -30,8 +30,8 @@ use crate::bar::arrange::{Change, Dest, Pos};
 use crate::platform::{Msg, set_cursor};
 use crate::ui::{AItem, ArrState};
 use crate::widgets::card_key;
-use zlagdock_core::settings as cfg;
 use windows::Win32::UI::WindowsAndMessaging::IDC_SIZEALL;
+use zlagdock_core::settings as cfg;
 
 /// Px the pointer travels before a press becomes a drag (tiles.rs: the same).
 const DRAG_AFTER: f32 = 6.0;
@@ -40,26 +40,60 @@ const LIFT: f32 = 6.0;
 
 #[test]
 fn start_accepts_drops_before_the_button_and_keeps_app_drops_separate() {
-    let widget = |place, rank: usize| WLay { id: rank.to_string(), place, rank, card: format!("w:{rank}"), w: 40.0, edge: false };
+    let widget = |place, rank: usize| WLay {
+        id: rank.to_string(),
+        place,
+        rank,
+        card: format!("w:{rank}"),
+        w: 40.0,
+        edge: false,
+    };
     let snap = Snap {
         bubbles: vec![("main".into(), 100.0, 400.0)],
-        zones: vec![(Target::BeforeStart, 100.0, 60.0, 0.0), (Target::Row, 100.0, 400.0, 16.0)],
+        zones: vec![
+            (Target::BeforeStart, 100.0, 60.0, 0.0),
+            (Target::Row, 100.0, 400.0, 16.0),
+        ],
         wl: vec![widget(Place::Dock, 0)],
         wbox: vec![(400.0, 40.0)],
-        full: false, spread: false, side: 0,
+        full: false,
+        spread: false,
+        side: 0,
     };
-    let mut d = Drag { grab: Grab::Widget(0), carry: Some(0), x0: 420.0, bx: 400.0, bw: 40.0, x: 420.0, away: false, to: None, snap };
-    assert_eq!(Dock::land_at(&d, 120.0, 600.0), Some(Land::Into(Target::BeforeStart, 0)));
+    let mut d = Drag {
+        grab: Grab::Widget(0),
+        carry: Some(0),
+        x0: 420.0,
+        bx: 400.0,
+        bw: 40.0,
+        x: 420.0,
+        away: false,
+        to: None,
+        snap,
+    };
+    assert_eq!(
+        Dock::land_at(&d, 120.0, 600.0),
+        Some(Land::Into(Target::BeforeStart, 0))
+    );
     assert_eq!(Dock::land_at(&d, 220.0, 600.0), None);
     assert_eq!(Dock::land_at(&d, 90.0, 600.0), Some(Land::Gap(0)));
     d.snap.full = true;
     d.snap.bubbles.clear();
     d.snap.wl.push(widget(Place::BeforeStart, 1));
     d.snap.wbox.push((110.0, 40.0));
-    assert_eq!(Dock::land_at(&d, 115.0, 600.0), Some(Land::Into(Target::BeforeStart, 0)));
-    assert_eq!(Dock::land_at(&d, 148.0, 600.0), Some(Land::Into(Target::BeforeStart, 1)));
+    assert_eq!(
+        Dock::land_at(&d, 115.0, 600.0),
+        Some(Land::Into(Target::BeforeStart, 0))
+    );
+    assert_eq!(
+        Dock::land_at(&d, 148.0, 600.0),
+        Some(Land::Into(Target::BeforeStart, 1))
+    );
     d.snap.wl[0].place = Place::BeforeStart;
-    assert_eq!(Dock::land_at(&d, 220.0, 600.0), Some(Land::Into(Target::Row, 0)));
+    assert_eq!(
+        Dock::land_at(&d, 220.0, 600.0),
+        Some(Land::Into(Target::Row, 0))
+    );
 }
 /// Dragged this far off the bar, the drop changes nothing (a way to let go).
 const AWAY: f32 = 70.0;
@@ -171,7 +205,9 @@ fn home(l: &WLay, full: bool) -> Target {
 
 /// The widgets in target `t` in their order, `skip` left out.
 fn peers(s: &Snap, t: &Target, skip: Option<usize>) -> Vec<usize> {
-    let mut v: Vec<usize> = (0..s.wl.len()).filter(|&i| Some(i) != skip && s.wbox[i].1 > 0.0 && home(&s.wl[i], s.full) == *t).collect();
+    let mut v: Vec<usize> = (0..s.wl.len())
+        .filter(|&i| Some(i) != skip && s.wbox[i].1 > 0.0 && home(&s.wl[i], s.full) == *t)
+        .collect();
     v.sort_by_key(|&i| s.wl[i].rank);
     v
 }
@@ -181,7 +217,14 @@ fn peers(s: &Snap, t: &Target, skip: Option<usize>) -> Vec<usize> {
 fn preview(real: &[WLay], s: &Settings) -> Vec<WLay> {
     real.iter()
         .map(|l| match s.widgets.iter().position(|w| w.id == l.id) {
-            Some(r) => WLay { id: l.id.clone(), place: s.widgets[r].place, card: card_key(&s.widgets[r]), w: l.w, rank: r, edge: l.edge },
+            Some(r) => WLay {
+                id: l.id.clone(),
+                place: s.widgets[r].place,
+                card: card_key(&s.widgets[r]),
+                w: l.w,
+                rank: r,
+                edge: l.edge,
+            },
             None => l.clone(),
         })
         .collect()
@@ -195,7 +238,11 @@ impl Dock {
 
     /// The left button went down at logical (x, y): what it may drag.
     pub(super) fn arr_press(&mut self, px: f32, py: f32) {
-        self.grab = if self.locked || !self.grown.is_empty() { None } else { self.arr_grab_at(px, py).map(|g| (g, px, py)) };
+        self.grab = if self.locked || !self.grown.is_empty() {
+            None
+        } else {
+            self.arr_grab_at(px, py).map(|g| (g, px, py))
+        };
     }
 
     /// The pointer moved with something pressed: past `DRAG_AFTER` it's a drag.
@@ -209,13 +256,26 @@ impl Dock {
         // Whatever else the pointer was doing ends here.
         self.layer.forward(Msg::Leave, self.mon.scale);
         self.ts.release(None);
-        (self.pointer, self.hovered, self.whov, self.tray_in, self.no_label, self.sd_hot) = (None, None, None, false, false, false);
+        (
+            self.pointer,
+            self.hovered,
+            self.whov,
+            self.tray_in,
+            self.no_label,
+            self.sd_hot,
+        ) = (None, None, None, false, false, false);
         self.ui.set_whot(-1);
         self.ui.set_sd_hot(false);
         let (bubs, wids) = (Rc::new(VecModel::default()), Rc::new(VecModel::default()));
         self.ui.set_arr_bubbles(bubs.clone().into());
         self.ui.set_arr_widgets(wids.clone().into());
-        self.arr = Some(Arr { anim: crate::bar::arrange::animations(), drag, real: None, bubs, wids });
+        self.arr = Some(Arr {
+            anim: crate::bar::arrange::animations(),
+            drag,
+            real: None,
+            bubs,
+            wids,
+        });
         self.moving = true;
         set_cursor(Some(IDC_SIZEALL));
         self.arr_sync();
@@ -228,7 +288,14 @@ impl Dock {
             self.arr_show(&mut a, None);
         }
         set_cursor(None);
-        self.ui.set_arr(ArrState { on: false, held: -1, ghost_on: false, caret_on: false, target_on: false, ..self.ui.get_arr() });
+        self.ui.set_arr(ArrState {
+            on: false,
+            held: -1,
+            ghost_on: false,
+            caret_on: false,
+            target_on: false,
+            ..self.ui.get_arr()
+        });
         self.moving = true;
     }
 
@@ -250,7 +317,9 @@ impl Dock {
     /// The registry's layout changed (a widget's width) while a preview stands in for it: keep the
     /// new one as the saved one, preview on top of it. True: handled.
     pub(super) fn arr_widgets(&mut self, wl: &[WLay]) -> bool {
-        let Some(mut a) = self.arr.take() else { return false };
+        let Some(mut a) = self.arr.take() else {
+            return false;
+        };
         let stood_in = a.real.is_some();
         if let Some(r) = &mut a.real {
             r.wl = wl.to_vec();
@@ -269,7 +338,13 @@ impl Dock {
         let k = self.mon.scale;
         // Window px to the bar's axes (along it, across it), as `on_msg`.
         let vert = self.vert;
-        let at = |x: i32, y: i32| if vert { (y as f32 / k, x as f32 / k) } else { (x as f32 / k, y as f32 / k) };
+        let at = |x: i32, y: i32| {
+            if vert {
+                (y as f32 / k, x as f32 / k)
+            } else {
+                (x as f32 / k, y as f32 / k)
+            }
+        };
         match m {
             Msg::Move(x, y) | Msg::Up(Button::Left, x, y) => {
                 let mut a = self.arr.take()?;
@@ -315,7 +390,14 @@ impl Dock {
     /// Widget `i` is alone in its bubble card: that card's key (its card's grip moves it).
     fn lone(&self, i: usize) -> Option<String> {
         let l = self.wl.get(i)?;
-        let alone = self.shape != Shape::Full && l.place == Place::Bubble && self.wl.iter().filter(|x| x.w > 0.0 && x.place == Place::Bubble && x.card == l.card).count() == 1;
+        let alone = self.shape != Shape::Full
+            && l.place == Place::Bubble
+            && self
+                .wl
+                .iter()
+                .filter(|x| x.w > 0.0 && x.place == Place::Bubble && x.card == l.card)
+                .count()
+                == 1;
         alone.then(|| l.card.clone())
     }
 
@@ -331,16 +413,30 @@ impl Dock {
                 None => Grab::Widget(i),
             });
         }
-        if self.shape == Shape::Full || self.arrow_at(px, py) != 0 || matches!(self.menu_at(px, py), Some(MenuAt::App(_))) {
+        if self.shape == Shape::Full
+            || self.arrow_at(px, py) != 0
+            || matches!(self.menu_at(px, py), Some(MenuAt::App(_)))
+        {
             return None;
         }
-        self.target.iter().find(|p| px >= p.x && px < p.x + p.w).and_then(|p| self.seg_key(p.seg)).map(Grab::Bubble)
+        self.target
+            .iter()
+            .find(|p| px >= p.x && px < p.x + p.w)
+            .and_then(|p| self.seg_key(p.seg))
+            .map(Grab::Bubble)
     }
 
     /// The layout as it is now, for a drag.
     fn arr_snap(&self) -> Snap {
         let full = self.shape == Shape::Full;
-        let bubbles: Vec<(String, f32, f32)> = if full { Vec::new() } else { self.target.iter().filter_map(|p| Some((self.seg_key(p.seg)?, p.x, p.w))).collect() };
+        let bubbles: Vec<(String, f32, f32)> = if full {
+            Vec::new()
+        } else {
+            self.target
+                .iter()
+                .filter_map(|p| Some((self.seg_key(p.seg)?, p.x, p.w)))
+                .collect()
+        };
         let edge = |w: f32| (w / 4.0).min(16.0);
         let mut zones = Vec::new();
         // Start itself accepts the first drop, even with no widgets on its left. Give this
@@ -356,7 +452,13 @@ impl Dock {
             };
             zones.push((Target::BeforeStart, left, start + self.tile - left, 0.0));
         }
-        let tray_end = self.wl.iter().zip(&self.wbox).filter(|(l, b)| l.place == Place::Tray && b.1 > 0.0).map(|(_, b)| b.0 + b.1).fold(self.tray_x + self.tray_w, f32::max);
+        let tray_end = self
+            .wl
+            .iter()
+            .zip(&self.wbox)
+            .filter(|(l, b)| l.place == Place::Tray && b.1 > 0.0)
+            .map(|(_, b)| b.0 + b.1)
+            .fold(self.tray_x + self.tray_w, f32::max);
         if self.tray_split {
             if let Some(b) = bubbles.iter().find(|b| b.0 == "tray") {
                 zones.push((Target::Tray, b.1, b.2, edge(b.2)));
@@ -379,7 +481,15 @@ impl Dock {
         if self.apart {
             zones.retain(|z| matches!(z.0, Target::Card(_) | Target::Tray)); // in Islands only tray icons go back (arr_begin)
         }
-        Snap { bubbles, zones, wl: self.wl.clone(), wbox: self.wbox.iter().map(|b| (b.0, b.1)).collect(), full, spread: self.shape == Shape::Spread, side: self.main_at }
+        Snap {
+            bubbles,
+            zones,
+            wl: self.wl.clone(),
+            wbox: self.wbox.iter().map(|b| (b.0, b.1)).collect(),
+            full,
+            spread: self.shape == Shape::Spread,
+            side: self.main_at,
+        }
     }
 
     /// A press on `g` at `x0` became a drag.
@@ -392,7 +502,11 @@ impl Dock {
             }
             Grab::Bubble(key) => {
                 let &(_, x, w) = snap.bubbles.iter().find(|b| b.0 == *key)?;
-                let mut inside = (0..snap.wl.len()).filter(|&i| snap.wbox[i].1 > 0.0 && snap.wl[i].place == Place::Bubble && snap.wl[i].card == *key);
+                let mut inside = (0..snap.wl.len()).filter(|&i| {
+                    snap.wbox[i].1 > 0.0
+                        && snap.wl[i].place == Place::Bubble
+                        && snap.wl[i].card == *key
+                });
                 let carry = match (inside.next(), inside.next()) {
                     (Some(i), None) => Some(i),
                     _ => None,
@@ -402,16 +516,33 @@ impl Dock {
         };
         // One of Windows' icons taken out: the tray must always be there to drop it back on, in any
         // design, even emptied, and over its whole width.
-        let icon = carry.and_then(|i| snap.wl.get(i)).is_some_and(|l| self.saved().widgets.iter().any(|w| w.id == l.id && cfg::icon_of(&w.kind).is_some()));
+        let icon = carry.and_then(|i| snap.wl.get(i)).is_some_and(|l| {
+            self.saved()
+                .widgets
+                .iter()
+                .any(|w| w.id == l.id && cfg::icon_of(&w.kind).is_some())
+        });
         if icon {
             match snap.zones.iter_mut().find(|z| z.0 == Target::Tray) {
                 Some(z) => z.3 = 0.0,
-                None => snap.zones.insert(0, (Target::Tray, self.tray_x - 16.0, 32.0, 0.0)),
+                None => snap
+                    .zones
+                    .insert(0, (Target::Tray, self.tray_x - 16.0, 32.0, 0.0)),
             }
         } else if self.apart {
             snap.zones.retain(|z| z.0 != Target::Tray);
         }
-        Some(Drag { grab: g.clone(), carry, x0, bx, bw, x: x0, away: false, to: None, snap })
+        Some(Drag {
+            grab: g.clone(),
+            carry,
+            x0,
+            bx,
+            bw,
+            x: x0,
+            away: false,
+            to: None,
+            snap,
+        })
     }
 
     /// Too far off the bar for a drop.
@@ -432,14 +563,42 @@ impl Dock {
         // A spread-out bar's main bar: the place (`place` with each `side`) nearest to where its
         // middle is held. The order stays, so the other bubbles keep their edges.
         if s.spread && d.grab.is_main() {
-            let items: Vec<(Seg, f32)> = s.bubbles.iter().enumerate().map(|(n, b)| (if b.0 == "main" { Seg::Main } else { Seg::Card(n) }, b.2)).collect();
+            let items: Vec<(Seg, f32)> = s
+                .bubbles
+                .iter()
+                .enumerate()
+                .map(|(n, b)| {
+                    (
+                        if b.0 == "main" {
+                            Seg::Main
+                        } else {
+                            Seg::Card(n)
+                        },
+                        b.2,
+                    )
+                })
+                .collect();
             let held = d.bx + d.bw / 2.0 + px - d.x0;
-            let off = |side: i32| place(win_w, Shape::Spread, side, &items).into_iter().find(|p| p.seg == Seg::Main).map_or(f32::MAX, |m| (m.x + m.w / 2.0 - held).abs());
-            let side = [0, -1, 1].into_iter().map(|v| (v, off(v))).min_by(|p, q| p.1.total_cmp(&q.1)).map_or(s.side, |v| v.0);
+            let off = |side: i32| {
+                place(win_w, Shape::Spread, side, &items)
+                    .into_iter()
+                    .find(|p| p.seg == Seg::Main)
+                    .map_or(f32::MAX, |m| (m.x + m.w / 2.0 - held).abs())
+            };
+            let side = [0, -1, 1]
+                .into_iter()
+                .map(|v| (v, off(v)))
+                .min_by(|p, q| p.1.total_cmp(&q.1))
+                .map_or(s.side, |v| v.0);
             return (side != s.side).then_some(Land::Side(side));
         }
         let own = d.carry.map(|i| home(&s.wl[i], s.full));
-        let index = |t: &Target| peers(s, t, d.carry).iter().filter(|&&i| s.wbox[i].0 + s.wbox[i].1 / 2.0 < px).count();
+        let index = |t: &Target| {
+            peers(s, t, d.carry)
+                .iter()
+                .filter(|&&i| s.wbox[i].0 + s.wbox[i].1 / 2.0 < px)
+                .count()
+        };
         // The first zone under the pointer (the in-row tray before the bar around it).
         let hit = s.zones.iter().find(|z| px >= z.1 && px < z.1 + z.2);
         if let (Grab::Widget(i), Some(z)) = (&d.grab, hit)
@@ -447,7 +606,10 @@ impl Dock {
         {
             // Among its neighbours; where it is: nothing.
             let j = index(&z.0);
-            let was = peers(s, &z.0, Some(*i)).iter().filter(|&&p| s.wl[p].rank < s.wl[*i].rank).count();
+            let was = peers(s, &z.0, Some(*i))
+                .iter()
+                .filter(|&&p| s.wl[p].rank < s.wl[*i].rank)
+                .count();
             return (j != was).then(|| Land::Into(z.0.clone(), j));
         }
         // Onto another card, the bar or the tray (away from their ends, which are the gaps beside them).
@@ -466,7 +628,11 @@ impl Dock {
             Grab::Bubble(k) => Some(k.as_str()),
             Grab::Widget(_) => None,
         };
-        let j = s.bubbles.iter().filter(|b| Some(b.0.as_str()) != skip && b.1 + b.2 / 2.0 < px).count();
+        let j = s
+            .bubbles
+            .iter()
+            .filter(|b| Some(b.0.as_str()) != skip && b.1 + b.2 / 2.0 < px)
+            .count();
         // A bubble back in its own place: nothing.
         let was = skip.and_then(|k| s.bubbles.iter().position(|b| b.0 == k));
         (was != Some(j)).then_some(Land::Gap(j))
@@ -476,7 +642,13 @@ impl Dock {
     fn arr_change(&self, d: &Drag) -> Option<Change> {
         let s = &d.snap;
         let id = |i: usize| s.wl.get(i).map(|l| l.id.clone());
-        let keys = |skip: &str| -> Vec<String> { s.bubbles.iter().map(|b| b.0.clone()).filter(|b| b != skip).collect() };
+        let keys = |skip: &str| -> Vec<String> {
+            s.bubbles
+                .iter()
+                .map(|b| b.0.clone())
+                .filter(|b| b != skip)
+                .collect()
+        };
         match (d.to.as_ref()?, &d.grab) {
             (Land::Side(v), _) => Some(Change::Align(
                 match *v {
@@ -496,7 +668,11 @@ impl Dock {
                 let key = format!("w:{id}");
                 let mut o = keys(key.as_str());
                 o.insert((*j).min(o.len()), key);
-                Some(Change::Widget { id, to: Dest::Own(o), at: Pos::End })
+                Some(Change::Widget {
+                    id,
+                    to: Dest::Own(o),
+                    at: Pos::End,
+                })
             }
             (Land::Into(t, j), _) => {
                 let i = d.carry?;
@@ -541,7 +717,14 @@ impl Dock {
         let stays = |s: &Settings| !matches!(c, Some(Change::Widget { id, .. }) if !s.widgets.iter().any(|w| w.id == *id));
         match after.filter(stays) {
             Some(s) => {
-                let real = a.real.get_or_insert_with(|| Real { wl: self.wl.clone(), order: self.saved_order.clone(), side: self.main_at }).clone();
+                let real = a
+                    .real
+                    .get_or_insert_with(|| Real {
+                        wl: self.wl.clone(),
+                        order: self.saved_order.clone(),
+                        side: self.main_at,
+                    })
+                    .clone();
                 self.wl = preview(&real.wl, &s);
                 self.main_at = main_side(&s.align);
                 self.saved_order = s.bubble_order;
@@ -577,9 +760,20 @@ impl Dock {
         let lone = d.carry.filter(|_| !bubs.iter().any(|b| b.held));
         let wids: Vec<AItem> = (0..self.wl.len())
             .map(|i| {
-                let (x, w) = if i < self.wbox.len() { self.wx(i) } else { (0.0, 0.0) };
-                let mate = w > 0.0 && !full && self.wl[i].place == Place::Bubble && self.lone(i).is_none();
-                AItem { x, w, held: w > 0.0 && lone == Some(i), in_ghost: mate && matches!(&d.grab, Grab::Bubble(key) if *key == self.wl[i].card) }
+                let (x, w) = if i < self.wbox.len() {
+                    self.wx(i)
+                } else {
+                    (0.0, 0.0)
+                };
+                let mate =
+                    w > 0.0 && !full && self.wl[i].place == Place::Bubble && self.lone(i).is_none();
+                AItem {
+                    x,
+                    w,
+                    held: w > 0.0 && lone == Some(i),
+                    in_ghost: mate
+                        && matches!(&d.grab, Grab::Bubble(key) if *key == self.wl[i].card),
+                }
             })
             .collect();
         for (model, rows) in [(&a.bubs, bubs), (&a.wids, wids)] {
@@ -595,7 +789,11 @@ impl Dock {
         }
         // A solid surface matching the glass (its text colour tells dark from light): the veil over a
         // dragged bubble's place.
-        let surface = if self.ui.get_fg().red() > 128 { Color::from_rgb_u8(0x2b, 0x2d, 0x33) } else { Color::from_rgb_u8(0xf7, 0xf8, 0xfa) };
+        let surface = if self.ui.get_fg().red() > 128 {
+            Color::from_rgb_u8(0x2b, 0x2d, 0x33)
+        } else {
+            Color::from_rgb_u8(0xf7, 0xf8, 0xfa)
+        };
         let mut st = ArrState {
             on: true,
             anim: a.anim,
@@ -621,13 +819,31 @@ impl Dock {
                     st.ghost_x -= LIFT;
                     st.ghost_w += 2.0 * LIFT;
                 }
-                st.ghost_cx = if st.ghost_kind == 1 { LIFT + WPAD } else { self.pad + WPAD };
+                st.ghost_cx = if st.ghost_kind == 1 {
+                    LIFT + WPAD
+                } else {
+                    self.pad + WPAD
+                };
                 st.ghost_cw = s.wl[i].w;
             }
             match &d.to {
                 // Another card: lit, with its place in it.
-                Some(Land::Into(t, _)) if a.real.is_some() && d.carry.is_some_and(|i| home(&s.wl[i], s.full) != *t) => {
-                    if let Some(b) = d.carry.and_then(|i| bubble_of(&self.wl, self.cards.iter().map(String::as_str), &self.placed, i)).and_then(|n| a.bubs.row_data(n)) {
+                Some(Land::Into(t, _))
+                    if a.real.is_some()
+                        && d.carry.is_some_and(|i| home(&s.wl[i], s.full) != *t) =>
+                {
+                    if let Some(b) = d
+                        .carry
+                        .and_then(|i| {
+                            bubble_of(
+                                &self.wl,
+                                self.cards.iter().map(String::as_str),
+                                &self.placed,
+                                i,
+                            )
+                        })
+                        .and_then(|n| a.bubs.row_data(n))
+                    {
                         (st.target_on, st.target_x, st.target_w) = (true, b.x, b.w);
                     }
                 }
@@ -646,7 +862,10 @@ impl Dock {
                             // No widgets there yet: after the apps / after the tray's icons.
                             (None, None) => match t {
                                 Target::BeforeStart => (z.1 + z.2 - self.tile - 3.0).max(z.1 + 2.0),
-                                Target::Row => (0..self.tiles.row_count()).last().and_then(|n| self.tiles.row_data(n)).map_or(z.1 + self.pad, |r| r.x + r.size + 12.0),
+                                Target::Row => (0..self.tiles.row_count())
+                                    .last()
+                                    .and_then(|n| self.tiles.row_data(n))
+                                    .map_or(z.1 + self.pad, |r| r.x + r.size + 12.0),
                                 _ => z.1 + z.2 - TRAY_WPAD - 3.0,
                             },
                         };
