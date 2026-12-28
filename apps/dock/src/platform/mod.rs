@@ -862,6 +862,13 @@ pub struct Layered {
     memdc: HDC,
     dib: Option<HBITMAP>,
     bits: *mut Bgra,
+    /// The stamped copy pushed to the screen: Slint's own buffer (`bits`) must stay exactly
+    /// what Slint rendered, or its reused-buffer damage tracking skips the pixels our stamps
+    /// zeroed (holes, faint) and the surface never heals.
+    smemdc: HDC,
+    sdib: Option<HBITMAP>,
+    sbits: *mut Bgra,
+    ssize: SIZE,
     /// Physical px, screen coords.
     pub pos: POINT,
     pub size: SIZE,
@@ -939,13 +946,15 @@ impl Layered {
             CreateWindowExW(ex, w!("Z LAG Dock-layered"), w!("Z LAG Dock"), WS_POPUP, 0, 0, 1, 1, None, None, Some(inst.into()), None).unwrap()
         };
         let memdc = unsafe { CreateCompatibleDC(None) };
-        Layered { hwnd, win, memdc, dib: None, bits: std::ptr::null_mut(), pos: POINT::default(), size: SIZE::default(), scale: 1.0, full: true, fade: Default::default(), alpha: 255, off: POINT::default(), passage: None, over: Vec::new(), laid: Vec::new(), cast: None, caster: None, lost: false, melt: Vec::new(), whole: false, melted: false, tmp: Vec::new(), hi: Default::default() }
+        let smemdc = unsafe { CreateCompatibleDC(None) };
+        Layered { hwnd, win, memdc, dib: None, bits: std::ptr::null_mut(), smemdc, sdib: None, sbits: std::ptr::null_mut(), ssize: SIZE::default(), pos: POINT::default(), size: SIZE::default(), scale: 1.0, full: true, fade: Default::default(), alpha: 255, off: POINT::default(), passage: None, over: Vec::new(), laid: Vec::new(), cast: None, caster: None, lost: false, melt: Vec::new(), whole: false, melted: false, tmp: Vec::new(), hi: Default::default() }
     }
 
     /// One with no window behind it: drawn in memory only.
     pub fn headless(win: Rc<MinimalSoftwareWindow>) -> Self {
         let memdc = unsafe { CreateCompatibleDC(None) };
-        Layered { hwnd: HWND::default(), win, memdc, dib: None, bits: std::ptr::null_mut(), pos: POINT::default(), size: SIZE::default(), scale: 1.0, full: true, fade: Default::default(), alpha: 255, off: POINT::default(), passage: None, over: Vec::new(), laid: Vec::new(), cast: None, caster: None, lost: false, melt: Vec::new(), whole: false, melted: false, tmp: Vec::new(), hi: Default::default() }
+        let smemdc = unsafe { CreateCompatibleDC(None) };
+        Layered { hwnd: HWND::default(), win, memdc, dib: None, bits: std::ptr::null_mut(), smemdc, sdib: None, sbits: std::ptr::null_mut(), ssize: SIZE::default(), pos: POINT::default(), size: SIZE::default(), scale: 1.0, full: true, fade: Default::default(), alpha: 255, off: POINT::default(), passage: None, over: Vec::new(), laid: Vec::new(), cast: None, caster: None, lost: false, melt: Vec::new(), whole: false, melted: false, tmp: Vec::new(), hi: Default::default() }
     }
 
     /// What was drawn, row by row (nothing before it has a size).
@@ -1303,6 +1312,25 @@ impl Layered {
         }
     }
 
+    /// A second DIB the size of the picture, for stamping a copy in [`Layered::push`].
+    fn scratch(&mut self) -> Option<()> {
+        if self.ssize == self.size && !self.sbits.is_null() {
+            return Some(());
+        }
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: self.size.cx, biHeight: -self.size.cy, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let dib = unsafe { CreateDIBSection(Some(self.smemdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok()? };
+        unsafe { SelectObject(self.smemdc, HGDIOBJ(dib.0)) };
+        if let Some(old) = self.sdib.replace(dib) {
+            unsafe { _ = DeleteObject(HGDIOBJ(old.0)) };
+        }
+        (self.sbits, self.ssize) = (bits as *mut Bgra, self.size);
+        Some(())
+    }
+
     /// The next picture covers the whole window again (a watchdog's remedy for a surface
     /// Slint believes is current but isn't).
     pub fn invalidate(&mut self) {
@@ -1313,10 +1341,31 @@ impl Layered {
     fn push(&mut self, dirty: RECT) {
         let (ccx, ccy) = (self.size.cx / 2, self.size.cy / 2);
         let pre_a = self.alpha_at(ccx, ccy);
-        self.stamp_solids();
-        self.stamp_holes();
-        self.clear_faint();
-        let post_a = self.alpha_at(ccx, ccy);
+        // Stamp a copy, never Slint's buffer: with a reused buffer Slint redraws only what
+        // it thinks changed, so pixels we zeroed in place would stay zero on screen for good.
+        let scratched = !self.bits.is_null() && self.size.cx > 0 && self.size.cy > 0 && self.scratch().is_some();
+        let src_dc;
+        if scratched {
+            let n = (self.size.cx * self.size.cy) as usize;
+            unsafe { std::ptr::copy_nonoverlapping(self.bits, self.sbits, n) };
+            let mine = self.bits;
+            self.bits = self.sbits;
+            self.stamp_solids();
+            self.stamp_holes();
+            self.clear_faint();
+            self.bits = mine;
+            src_dc = self.smemdc;
+        } else {
+            self.stamp_solids();
+            self.stamp_holes();
+            self.clear_faint();
+            src_dc = self.memdc;
+        }
+        let post_a = if scratched && !self.sbits.is_null() {
+            unsafe { (*self.sbits.add((ccy * self.size.cx + ccx) as usize)).a }
+        } else {
+            self.alpha_at(ccx, ccy)
+        };
         {
             static PREV: std::sync::Mutex<Option<(isize, u8)>> = std::sync::Mutex::new(None);
             let h = self.hwnd.0 as isize;
@@ -1337,7 +1386,7 @@ impl Layered {
             cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
             pptDst: &at,
             psize: &self.size,
-            hdcSrc: self.memdc,
+            hdcSrc: src_dc,
             pptSrc: &src,
             pblend: &blend,
             dwFlags: ULW_ALPHA,
@@ -1354,10 +1403,11 @@ impl Layered {
             let nowp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
             if nowp >= LASTP.load(std::sync::atomic::Ordering::Relaxed) + 1 {
                 LASTP.store(nowp, std::sync::atomic::Ordering::Relaxed);
+                let pb = if scratched { self.sbits } else { self.bits };
                 let mut op = 0u32;
                 let mut i = 0usize;
                 while i < (self.size.cx.max(0) * self.size.cy.max(0)) as usize {
-                    if unsafe { (*self.bits.add(i)).a } >= 128 {
+                    if unsafe { (*pb.add(i)).a } >= 128 {
                         op += 1;
                     }
                     i += 7;
