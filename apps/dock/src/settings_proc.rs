@@ -1,6 +1,5 @@
 //! The Settings process (this same exe, `Z LAG Dock.exe --settings`: settings_app) and the dock's own
-//! icon in the notification area: left click opens Settings, right click a menu with Settings /
-//! Quit.
+//! icon in the notification area: left click opens Settings, right click a menu with Settings.
 //!
 //! The icon goes through `Shell_NotifyIcon` in both modes. With --dev-overlay that's Explorer's
 //! tray. In shell mode `FindWindow("Shell_TrayWnd")` finds our own tray window (crates/core/src/shell/tray.rs, on
@@ -43,7 +42,6 @@ pub fn open_settings_at(section: Option<&str>, widget: Option<&str>) {
 
 const WM_ICON: u32 = WM_APP + 1;
 const ID_SETTINGS: usize = 1;
-const ID_QUIT: usize = 2;
 
 /// The icon and its (hidden, top-level: message-only windows miss broadcasts) callback window.
 /// Dropped before the tray is handed back to Explorer.
@@ -143,7 +141,6 @@ fn menu(h: HWND) {
         let Ok(m) = CreatePopupMenu() else { return };
         let t = crate::lang::tr(crate::lang::is_es(&zlagdock_core::settings::get().lang));
         _ = AppendMenuW(m, MF_STRING, ID_SETTINGS, &HSTRING::from(t("Z LAG Dock settings", "Ajustes de Z LAG Dock")));
-        _ = AppendMenuW(m, MF_STRING, ID_QUIT, &HSTRING::from(t("Quit Z LAG Dock", "Salir de Z LAG Dock")));
         let mut p = POINT::default();
         _ = GetCursorPos(&mut p);
         // Without the foreground the menu wouldn't close on a click elsewhere.
@@ -151,13 +148,8 @@ fn menu(h: HWND) {
         let cmd = TrackPopupMenuEx(m, (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN).0, p.x, p.y, h, None);
         _ = PostMessageW(Some(h), WM_NULL, WPARAM(0), LPARAM(0));
         _ = DestroyMenu(m);
-        match cmd.0 as usize {
-            ID_SETTINGS => open_settings(None),
-            ID_QUIT => {
-                zlagdock_core::shell::taskband::give_back(); // for good: Explorer's taskbar gets its badges back
-                PostQuitMessage(0)
-            }
-            _ => {}
+        if cmd.0 as usize == ID_SETTINGS {
+            open_settings(None);
         }
     }
 }

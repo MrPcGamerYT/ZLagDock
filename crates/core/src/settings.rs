@@ -618,7 +618,7 @@ impl Default for Settings {
             update_told: String::new(),
             split_tray: false,
             floating: true,
-            start_icon: "grid".into(),
+            start_icon: "Z LAG Dock".into(),
             start_image: String::new(),
             start_color: "auto".into(),
             start_menu: "grid".into(),
@@ -636,7 +636,7 @@ impl Default for Settings {
             notify_corner: "bottom-right".into(),
             notify_sound: String::new(),
             charms: false,
-            alt_tab: false,
+            alt_tab: true,
             alt_tab_view: "thumbs".into(),
             alt_tab_size: "medium".into(),
         alt_tab_place: "center".into(),
@@ -676,8 +676,11 @@ impl Default for Settings {
 /// taken out onto the bar (`take_out_widgets`). 3: an app started from a folder leaves it open
 /// (`folder_close_on_launch` was on by default for its first hours). 4: the Keep awake widget is its
 /// tray icon taken out onto the bar (`awake_icon`). 5: the clock's panel starts with the time, the
-/// date and the week too (`fuller_clock`), and the AI usage panel says what's left.
-pub const SCHEMA: u32 = 7;
+/// date and the week too (`fuller_clock`), and the AI usage panel says what's left. 6: the sound
+/// panel's header naming the output device goes. 7: `hide_mode` (`smart` / `auto` / `never`) from
+/// the old auto-hide switch, and the Quick Settings icons' click "auto". 8: Z LAG Dock's Alt+Tab and
+/// its own Start button icon are the defaults.
+pub const SCHEMA: u32 = 8;
 
 impl Settings {
     /// Previews (nightly builds) are offered as updates, not only stable releases.
@@ -880,6 +883,17 @@ pub fn parse(text: Option<&str>) -> Settings {
                     icon.click = "auto".into();
                 }
             }
+        }
+    }
+    if !(schema >= 8.0) {
+        // Alt+Tab is Z LAG Dock's by default now (it was Windows'), and so is the Start button's
+        // icon: Z LAG Dock's (it was the grid of dots). A file that never changed them takes the
+        // new defaults.
+        if saved.get("altTab").is_none_or(|v| v == &Value::Bool(false)) {
+            s.alt_tab = true;
+        }
+        if saved.get("startIcon").and_then(Value::as_str).is_none_or(|v| v == "grid") {
+            s.start_icon = "Z LAG Dock".into();
         }
     }
     back_in_tray(&mut s);
@@ -1516,7 +1530,12 @@ mod tests {
         assert_eq!((fresh.icon_size, fresh.radius, fresh.magnify_scale), (28.0, 22.0, 1.6));
         // The "Dock" design's layout (presets.rs), without its magnifier: centred, floating, nothing split off.
         assert!(fresh.floating && !fresh.full_width && !fresh.spread && !fresh.split_start && !fresh.split_tray);
-        assert!(!fresh.magnify && fresh.start_separator && fresh.start_icon == "grid" && fresh.start_menu == "grid");
+        assert!(!fresh.magnify && fresh.start_separator && fresh.start_icon == "Z LAG Dock" && fresh.start_menu == "grid");
+        // Alt+Tab is Z LAG Dock's from a fresh install; an older file that had it off takes it on.
+        assert!(fresh.alt_tab && parse(Some(r#"{"schema":7,"altTab":false,"startIcon":"grid"}"#)).alt_tab);
+        assert!(parse(Some(r#"{"schema":7,"startIcon":"grid"}"#)).start_icon == "Z LAG Dock");
+        assert!(parse(Some(r#"{"schema":8,"altTab":false,"startIcon":"grid"}"#)).start_icon == "grid");
+        assert!(!parse(Some(r#"{"schema":8,"altTab":false}"#)).alt_tab);
         assert_eq!((fresh.monitors.as_str(), fresh.align.as_str()), ("all", "center"));
         assert_eq!(parse(Some(r#"{"schema":1,"align":"left"}"#)).align, "left");
         // The welcome: a fresh install only, not one from before it.

@@ -315,79 +315,7 @@ impl App {
                     self.close_popups();
                 }
             }
-            Event::Settings(s) => {
-                crate::crash::mark("applying a live settings change");
-                // Previews are built from the old settings. The menu stays: its quick toggles
-                // (menu.rs `Cmd::Set`) are what changed them, and it already shows the new state.
-                self.preview.hide();
-                // The bar goes to another edge: what's open by it would stay where it was.
-                if self.settings.position != s.position {
-                    self.close_popups();
-                }
-                if self.settings.monitors != s.monitors {
-                    self.display_changed();
-                }
-                let new_start = self.settings.start_menu != s.start_menu;
-                self.settings = s;
-                crate::ui::set_panel_look(&self.settings);
-                if self.settings.start_menu == "windows" {
-                    self.start_menu.close();
-                }
-                if self.settings.notify_panel != "Z LAG Dock" {
-                    self.notify.close();
-                }
-                // Not for a template held on the bar: Windows' banners and Start would go and come back.
-                if self.args.shell && !zlagdock_core::presets::peeking() {
-                    self.banners.set(&self.settings);
-                    debloat::set(debloat::opts(&self.settings));
-                    banners::set_sound(&self.settings);
-                }
-                crate::keyhook::set(self.settings.start_menu != "windows");
-                if self.settings.start_menu != "windows" {
-                    zlagdock_core::shell::startdata::watch_windows_pins();
-                    zlagdock_core::shell::winsettings::refresh();
-                }
-                start::crawl(&self.settings); // read again only if its folders or rules changed
-                crate::keyhook::set_charms(self.settings.charms && !self.settings.charms_items.is_empty());
-                crate::keyhook::set_notes(self.settings.notify_panel == "Z LAG Dock");
-                crate::keyhook::set_volume_keys(self.settings.osd_volume);
-                crate::keyhook::set_tabs(&self.settings);
-                crate::keyhook::set_numbers(self.args.shell && self.settings.win_numbers);
-                self.osd.settings(&self.settings);
-                if !self.settings.charms {
-                    self.charms.close();
-                }
-                self.apps.set_settings(&self.settings);
-                let scale = self.docks.iter().map(|d| d.mon.scale).fold(1.0, f32::max);
-                self.apps.set_icon_px(icon_px(&self.settings, scale));
-                if new_start {
-                    self.start_menu.warm(&self.settings, scale);
-                }
-                self.widgets.sync(&self.settings);
-                self.tray.set_style(&self.settings);
-                // Icons taken out or back: their cards get the tray's pictures before the layout.
-                if let Some(g) = self.tray.take_glyphs() {
-                    self.widgets.set_glyphs(g);
-                }
-                for d in &mut self.docks {
-                    d.configure(&self.settings);
-                    d.set_tiles(&self.apps);
-                }
-                self.peeked = zlagdock_core::presets::peeking();
-                if self.peeked {
-                    self.docks.iter_mut().for_each(Dock::reveal);
-                }
-                self.sync_widgets();
-                // The quick editor changed it: its panel follows the card (moved, wider, back on).
-                if let Some((id, dock)) = self.quick.clone() {
-                    self.pin(&id, &dock);
-                }
-                // The editor shows it too (Undo, a change from Settings); its widget gone, it closes.
-                if let Some(out) = self.editor.settings(&self.settings) {
-                    self.editor_out(out);
-                }
-                crate::crash::mark("");
-            }
+            Event::Settings(s) => self.settings_changed(s),
             Event::Tray => {
                 self.tray.on_changed();
                 self.sync_tray();
@@ -786,6 +714,101 @@ impl App {
         let outside = crate::bar::arrange::take_click().is_some_and(|h| !self.docks.iter().any(|d| d.hwnd() == h) && !self.widgets.owns(h));
         if crate::bar::arrange::take_escape() || outside {
             self.widgets.close();
+        }
+    }
+
+    /// A live settings change (Settings, the bar's menu, the quick editor): apply what changed on
+    /// the UI thread. A panic while applying one is logged and the dock keeps running with the
+    /// new settings, instead of the dock crashing and the watchdog starting it again.
+    fn settings_changed(&mut self, s: Arc<Settings>) {
+        crate::crash::mark("applying a live settings change");
+        // Previews are built from the old settings. The menu stays: its quick toggles
+        // (menu.rs `Cmd::Set`) are what changed them, and it already shows the new state.
+        self.preview.hide();
+        let old = self.settings.clone();
+        // The bar goes to another edge: what's open by it would stay where it was.
+        if old.position != s.position {
+            self.close_popups();
+        }
+        if old.monitors != s.monitors {
+            self.display_changed();
+        }
+        let new_start = old.start_menu != s.start_menu;
+        self.settings = s;
+        let applied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.apply_settings(&old, new_start)));
+        if applied.is_err() {
+            crate::crash::note("a live settings change failed; the new settings stay");
+        }
+        crate::crash::mark("");
+    }
+
+    /// The body of a live settings change; `old` is what was in use before it.
+    fn apply_settings(&mut self, old: &Settings, new_start: bool) {
+        crate::ui::set_panel_look(&self.settings);
+        if self.settings.start_menu == "windows" {
+            self.start_menu.close();
+        }
+        if self.settings.notify_panel != "Z LAG Dock" {
+            self.notify.close();
+        }
+        // Not for a template held on the bar: Windows' banners and Start would go and come back.
+        // Only what changed: the rest would just do the same work again on every slider tick.
+        if self.args.shell && !zlagdock_core::presets::peeking() {
+            if self.settings.notify_banners != old.notify_banners {
+                self.banners.set(&self.settings);
+            }
+            if debloat::opts(&self.settings) != debloat::opts(old) {
+                debloat::set(debloat::opts(&self.settings));
+            }
+            if self.settings.notify_sound != old.notify_sound {
+                banners::set_sound(&self.settings);
+            }
+        }
+        crate::keyhook::set(self.settings.start_menu != "windows");
+        if self.settings.start_menu != "windows" {
+            zlagdock_core::shell::startdata::watch_windows_pins();
+            if new_start {
+                zlagdock_core::shell::winsettings::refresh();
+            }
+        }
+        start::crawl(&self.settings); // read again only if its folders or rules changed
+        crate::keyhook::set_charms(self.settings.charms && !self.settings.charms_items.is_empty());
+        crate::keyhook::set_notes(self.settings.notify_panel == "Z LAG Dock");
+        crate::keyhook::set_volume_keys(self.settings.osd_volume);
+        crate::keyhook::set_tabs(&self.settings);
+        crate::keyhook::set_numbers(self.args.shell && self.settings.win_numbers);
+        self.osd.settings(&self.settings);
+        if !self.settings.charms {
+            self.charms.close();
+        }
+        self.apps.set_settings(&self.settings);
+        let scale = self.docks.iter().map(|d| d.mon.scale).fold(1.0, f32::max);
+        self.apps.set_icon_px(icon_px(&self.settings, scale));
+        if new_start {
+            self.start_menu.warm(&self.settings, scale);
+        }
+        self.widgets.sync(&self.settings);
+        self.tray.set_style(&self.settings);
+        // Icons taken out or back: their cards get the tray's pictures before the layout.
+        if let Some(g) = self.tray.take_glyphs() {
+            self.widgets.set_glyphs(g);
+        }
+        for d in &mut self.docks {
+            d.configure(&self.settings);
+            d.set_tiles(&self.apps);
+        }
+        self.peeked = zlagdock_core::presets::peeking();
+        if self.peeked {
+            self.docks.iter_mut().for_each(Dock::reveal);
+        }
+        self.sync_widgets();
+        // The quick editor changed it: its panel follows the card (moved, wider, back on).
+        if let Some((id, dock)) = self.quick.clone() {
+            self.pin(&id, &dock);
+        }
+        // The editor shows it too (Undo, a change from Settings); its widget gone, it closes.
+        if let Some(out) = self.editor.settings(&self.settings) {
+            self.editor_out(out);
         }
     }
 

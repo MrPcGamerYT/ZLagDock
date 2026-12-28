@@ -170,6 +170,13 @@ const INDEX: &[(&str, &[E])] = &[
             Row("Top highlight", "Brillo superior", "Light along the top edge", "Luz en el borde de arriba"),
             Row("Edge line", "Línea de borde", "The thin 1 px rim", "El filo fino de 1 px"),
             Row("Neon", "Neón", "A glow around the bar in the accent color", "Un brillo alrededor de la barra en el color de énfasis"),
+            Group("Windows Explorer", "Explorador de Windows"),
+            Row(
+                "Windows Explorer transparency",
+                "Transparencia del Explorador de Windows",
+                "How see-through the taskbar and the shell surfaces are (menus, the notifications panel and banners). The icons stay sharp, and where the background is fully transparent, clicks pass through to the windows behind. Also called shell transparency.",
+                "Qué tan transparentes son la barra de tareas y las superficies del shell (menús, el panel de notificaciones y los banners). Los íconos se mantienen nítidos y, donde el fondo es totalmente transparente, los clics pasan a las ventanas detrás. También llamada transparencia del shell.",
+            ),
             Group("Menus and panels", "Menús y paneles"),
             Row(
                 "Opacity",

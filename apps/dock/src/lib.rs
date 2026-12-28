@@ -380,17 +380,22 @@ pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
         return 0;
     }
     if shell && !hosted && (has("--autostart") || has("--logon")) {
-        // Let Explorer come up and load its shell service object (the proxy DLL) first: at logon
-        // the task starts before the shim, and taking the mutex first is what left the exe as
-        // the dock while the hosted instance gave up on the mutex.
         // Arm the taskbar hook before Explorer is up: the logon task can run before Explorer
         // draws its taskbar, and hide() then catches it the moment it shows. The hosted dock (or
         // this exe as the dock) keeps it hidden after.
         taskbar::hide();
-        autostart::wait_for_shell();
-        let tries = if autostart::shim_registered(&exe) { 150 } else { 30 };
-        if signal_host_wait(tries) {
+        // The fast start is the proxy DLL inside Explorer, which starts the dock as the shell
+        // comes up. Hand off to it at once when it is there: waiting for the whole desktop first
+        // left the screen with no bar meanwhile.
+        let shim = autostart::shim_registered(&exe);
+        if shim && signal_host_wait(20) {
             return 0; // a hosted dock is the instance (it ignores the signal while running)
+        }
+        // No hosted dock yet: wait for Explorer's taskbar and desktop, so taking the taskbar over
+        // in between doesn't catch Explorer halfway through starting.
+        autostart::wait_for_shell();
+        if signal_host_wait(30) {
+            return 0;
         }
     } else if shell && !hosted && !has("--dev-overlay") && !respawn {
         if has("--updated") {

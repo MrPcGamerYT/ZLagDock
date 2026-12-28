@@ -69,10 +69,10 @@ static WANT: Mutex<Option<Opts>> = Mutex::new(None);
 /// Wakes the thread for a new `WANT` (a HANDLE, as isize: shared between threads).
 static WAKE: Mutex<isize> = Mutex::new(0);
 
-/// Do what `o` asks from now on (startup, settings changed).
+/// Do what `o` asks from now on (startup, settings changed). Returns at once: the worker does the
+/// work (process scans, COM calls, the registry), so the UI thread never waits on it.
 pub fn set(o: Opts) {
     *WANT.lock().unwrap_or_else(|e| e.into_inner()) = Some(o);
-    bing(o.bing);
     let mut wake = WAKE.lock().unwrap_or_else(|e| e.into_inner());
     if *wake == 0 {
         let Ok(e) = (unsafe { CreateEventW(None, false, false, None) }) else { return };
@@ -85,8 +85,8 @@ pub fn set(o: Opts) {
 /// Everything back as Windows had it (quitting, a crash, `--restore-taskbar`). Quick: a few
 /// calls per process and the registry.
 pub fn restore() {
-    let mut want = WANT.lock().unwrap_or_else(|e| e.into_inner()); // held: the thread can't lighten one again meanwhile
-    *want = None;
+    // Put back once, under the lock; the work then runs without it so `set` never waits on it.
+    *WANT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     for (i, g) in GROUPS.iter().enumerate() {
         for pid in pids(g) {
             lighten(pid, false);
@@ -106,10 +106,15 @@ pub fn session_end() {
 fn watch() {
     unsafe { _ = CoInitializeEx(None, COINIT_MULTITHREADED) };
     let mut was = [false; 5];
+    let mut was_bing: Option<bool> = None;
     loop {
-        let want_now = WANT.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(o) = *want_now else { return };
+        let Some(o) = *WANT.lock().unwrap_or_else(|e| e.into_inner()) else { return };
         let want = wants(&o);
+        // Bing out of Windows' search (or back): the registry and its restart, once per change.
+        if was_bing != Some(o.bing) {
+            was_bing = Some(o.bing);
+            bing(o.bing);
+        }
         let mut roots = Vec::new();
         for (i, g) in GROUPS.iter().enumerate() {
             if want[i] || was[i] {
@@ -118,6 +123,10 @@ fn watch() {
                     note_awake(&pids);
                 }
                 for pid in pids {
+                    // The settings changed meanwhile (put back, or this switch off): stop at once.
+                    if wishing(i) != want[i] {
+                        break;
+                    }
                     lighten(pid, want[i]);
                     if (i == START || i == NOTIFY) && !want[i] {
                         wake(pid);
@@ -129,7 +138,6 @@ fn watch() {
             }
         }
         was = want;
-        drop(want_now);
         let mut handles = vec![HANDLE(*WAKE.lock().unwrap_or_else(|e| e.into_inner()) as _)];
         handles.extend(roots.iter().take(63).filter_map(|&pid| unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid).ok() }));
         let mut idle = Vec::new();
@@ -155,10 +163,12 @@ fn watch() {
 /// showing nothing at the last look; still so at this one, they sleep (never one waking up to show
 /// something). How long until the next look, ms: soon while one is on its way.
 fn doze(want: &[bool; 5], idle: &mut Vec<u32>) -> u32 {
-    let held = WANT.lock().unwrap_or_else(|e| e.into_inner()); // `restore` waits: nothing falls asleep after it
-    if held.is_none() {
+    if WANT.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
         return INFINITE; // quitting; `set` wakes it
     }
+    // WANT is not held while this runs: `set` (the UI thread, on every settings change) takes it,
+    // and one COM call here (a suspend) can take seconds. `wishing` is checked before each rest
+    // instead, so nothing falls asleep after `restore` or a switch went off.
     let (was, mut soon) = (std::mem::take(idle), false);
     let all = procs(); // (the dear part: every process there is)
     let running = |i: usize| all.iter().filter(move |p| p.2.eq_ignore_ascii_case(GROUPS[i][0])).map(|p| p.0);
@@ -167,6 +177,9 @@ fn doze(want: &[bool; 5], idle: &mut Vec<u32>) -> u32 {
     // it creeps back in.
     for i in [SEARCH, 2, 3].into_iter().filter(|&i| want[i]) {
         for pid in running(i) {
+            if !wishing(i) {
+                break;
+            }
             if now(pid).is_some_and(|n| n.ram > 8) && !showing(pid) {
                 lighten(pid, true);
             }
@@ -174,13 +187,19 @@ fn doze(want: &[bool; 5], idle: &mut Vec<u32>) -> u32 {
     }
     for i in [START, NOTIFY].into_iter().filter(|&i| want[i]) {
         for pid in running(i) {
+            if !wishing(i) {
+                break;
+            }
             let Some((debug, pkg)) = package(pid) else { continue };
             unsafe {
                 if debug.GetPackageExecutionState(&pkg).is_ok_and(|s| s == PES_SUSPENDED) {
-                    if now(pid).is_some_and(|n| n.ram > 0) {
+                    if now(pid).is_some_and(|n| n.ram > 0) && wishing(i) {
                         lighten(pid, true);
                     }
                 } else if !showing(pid) {
+                    if !wishing(i) {
+                        break;
+                    }
                     if was.contains(&pid) {
                         // Windows only suspends a package in debug mode: without EnableDebugging
                         // Suspend fails and the package never sleeps. Debug mode goes off again at
@@ -199,6 +218,14 @@ fn doze(want: &[bool; 5], idle: &mut Vec<u32>) -> u32 {
         }
     }
     if soon || !idle.is_empty() { 2000 } else { 30_000 }
+}
+
+/// Switch `i` is still wanted (the settings didn't turn it off or put everything back meanwhile).
+fn wishing(i: usize) -> bool {
+    match *WANT.lock().unwrap_or_else(|e| e.into_inner()) {
+        Some(o) => wants(&o)[i],
+        None => false,
+    }
 }
 
 /// Process `pid` has something on the screen. Its windows are always there, "cloaked" while
