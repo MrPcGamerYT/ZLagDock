@@ -5,7 +5,8 @@
 use std::sync::Once;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
-use windows::Win32::Foundation::{BOOL, COLORREF, HWND, LPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM};
+use windows::core::BOOL;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetClassNameW, GetLayeredWindowAttributes, GetWindowLongPtrW, IsWindowVisible, LWA_ALPHA,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW,
