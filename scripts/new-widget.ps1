@@ -86,13 +86,26 @@ $patches = @(
         fn = {
             param($t)
             $lines = Split-Lines $t
-            $re = '^(\s*pub const WIDGET_TYPES\b[^=]*=\s*&?\[)([^\]]*?)(\s*\];.*)$'
-            $i = $lines.FindIndex({ param($l) $l -match $re })
-            if ($i -lt 0) { throw 'the `pub const WIDGET_TYPES … = [ … ];` line not found' }
-            $m = [regex]::Match($lines[$i], $re)
-            $line = $m.Groups[1].Value + $m.Groups[2].Value + ", `"$Kind`"" + $m.Groups[3].Value
-            $line = [regex]::Replace($line, '\[&str; (\d+)\]', { param($c) "[&str; $([int]$c.Groups[1].Value + 1)]" })
-            $lines[$i] = $line
+            $start = $lines.FindIndex({ param($l) $l -match 'pub const WIDGET_TYPES\b' })
+            if ($start -lt 0) { throw 'the `pub const WIDGET_TYPES … = [ … ];` line not found' }
+            $close = -1
+            for ($j = $start; $j -lt $lines.Count; $j++) {
+                if ($lines[$j] -match '\];') { $close = $j; break }
+            }
+            if ($close -lt 0) { throw 'the `pub const WIDGET_TYPES … = [ … ];` line not found' }
+            $indent = '    '
+            for ($j = $start + 1; $j -lt $close; $j++) {
+                if ($lines[$j].Trim() -ne '' -and $lines[$j].Trim() -notmatch '^\]') {
+                    $indent = ($lines[$j] -replace '\S.*$', '')
+                    break
+                }
+            }
+            $prev = $close - 1
+            while ($prev -gt $start -and $lines[$prev].Trim() -eq '') { $prev-- }
+            if ($prev -gt $start -and $lines[$prev].Trim() -ne '' -and -not $lines[$prev].Trim().EndsWith(',')) {
+                $lines[$prev] = $lines[$prev].TrimEnd() + ','
+            }
+            $lines.Insert($close, "$indent`"$Kind`",")
             $lines -join (Get-Eol $t)
         }
     }
