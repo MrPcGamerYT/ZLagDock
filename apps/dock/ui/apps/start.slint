@@ -91,14 +91,23 @@ export component StartGlyph inherits Rectangle {
             border-width: max(1px, root.width * 6 / 1024);
             border-color: #ffffff2a;
         }
-        // A Z bolt (assets/app-icon.svg): bold Z whose diagonal kinks like lightning.
+        // The Z of assets/app-icon.svg: three round-ended strokes, drawn as one filled outline.
         Path {
             width: root.width;
             height: root.height;
             viewbox-width: 1024;
             viewbox-height: 1024;
             fill: white;
-            commands: "M280 288 L744 288 L744 376 L488 540 L716 540 L716 628 L308 628 L308 540 L540 376 L280 376 Z M280 628 L308 736 L452 628 Z";
+            commands: "M296 374L728 374C758.9 374 784 348.9 784 318 C784 287.1 758.9 262 728 262L296 262C265.1 262 240 287.1 240 318 C240 348.9 265.1 374 296 374ZM690.6 276.3L258.6 664.3C235.6 685 233.7 720.4 254.3 743.4 C275 766.4 310.4 768.3 333.4 747.7L765.4 359.7C788.4 339 790.3 303.6 769.7 280.6 C749 257.6 713.6 255.7 690.6 276.3ZM296 762L728 762C758.9 762 784 736.9 784 706 C784 675.1 758.9 650 728 650L296 650C265.1 650 240 675.1 240 706 C240 736.9 265.1 762 296 762Z";
+        }
+        // The dock indicator dot under the Z.
+        Rectangle {
+            x: root.width * 482 / 1024;
+            y: root.height * 806 / 1024;
+            width: root.width * 60 / 1024;
+            height: root.width * 60 / 1024;
+            border-radius: self.width / 2;
+            background: #ffffffe6;
         }
     }
     if icon == "custom": Image {
