@@ -1325,7 +1325,7 @@ impl Layered {
                 if ph == h && (pa >= HIT_ALPHA) != (post_a >= HIT_ALPHA) {
                     let nsol = SOLIDS.with_borrow(|v| v.iter().filter(|x| x.0 == h).count());
                     let nhole = HOLES.with_borrow(|v| v.iter().filter(|x| x.0 == h).count()) + HOLE1.with_borrow(|v| v.iter().filter(|x| x.0 == h).count());
-                    crate::widgets::diaglog(&format!("vpush: hw={} {}->{} preA={} dirty={}x{}@{},{} full={} pos={}x{} size={}x{} cast={} whole={} melt={} off={} a={} solids={} holes={}", h, pa, post_a, pre_a, dirty.right - dirty.left, dirty.bottom - dirty.top, dirty.left, dirty.top, self.full as u8, self.pos.x, self.pos.y, self.size.cx, self.size.cy, self.cast.is_some() as u8, self.whole as u8, self.melt.len(), self.alpha, nsol, nhole));
+                    crate::widgets::diaglog(&format!("vpush: hw={} {}->{} preA={} dirty={}x{}@{},{} full={} pos={}x{} size={}x{} cast={} whole={} melt={} off={}x{} a={} solids={} holes={}", h, pa, post_a, pre_a, dirty.right - dirty.left, dirty.bottom - dirty.top, dirty.left, dirty.top, self.full as u8, self.pos.x, self.pos.y, self.size.cx, self.size.cy, self.cast.is_some() as u8, self.whole as u8, self.melt.len(), self.off.x, self.off.y, self.alpha, nsol, nhole));
                 }
             }
             *prev = Some((h, post_a));
