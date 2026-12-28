@@ -515,9 +515,9 @@ pub struct Settings {
     pub charms_items: Vec<String>,
     /// How opaque menus and panels are (0.8–1: there's no blur behind them).
     pub panel_opacity: f32,
-    /// How opaque the dock's own shell is (0–1): the bar's background and, multiplied with
-    /// `panel_opacity`, the popups and banners. Icons stay sharp; where the bar's background
-    /// reaches 0 the clicks pass through it (platform/mod.rs alpha hit-testing).
+    /// How opaque Windows File Explorer windows are (0–1): 1 is solid, 0.7 the default. A small
+    /// worker in `shell/explorer.rs` applies it to every open and new Explorer window. It does
+    /// not change Z LAG Dock's own bar or panels.
     pub shell_transparency: f32,
     /// "auto" (follows Windows) | "en" | "es" | a language of the dock's lang.rs (LANGS).
     pub lang: String,
@@ -652,7 +652,7 @@ impl Default for Settings {
             osd_toggles: true,
             charms_items: ["search", "start", "devices", "settings"].map(String::from).to_vec(),
             panel_opacity: 1.0,
-            shell_transparency: 1.0,
+            shell_transparency: 0.7,
             lang: "auto".into(),
             updates: "stable".into(),
             widgets: Vec::new(),
@@ -679,8 +679,9 @@ impl Default for Settings {
 /// date and the week too (`fuller_clock`), and the AI usage panel says what's left. 6: the sound
 /// panel's header naming the output device goes. 7: `hide_mode` (`smart` / `auto` / `never`) from
 /// the old auto-hide switch, and the Quick Settings icons' click "auto". 8: Z LAG Dock's Alt+Tab and
-/// its own Start button icon are the defaults.
-pub const SCHEMA: u32 = 8;
+/// its own Start button icon are the defaults. 9: `shell_transparency` is File Explorer windows'
+/// opacity (default 0.7) and no longer fades Z LAG Dock's own bar and panels.
+pub const SCHEMA: u32 = 9;
 
 impl Settings {
     /// Previews (nightly builds) are offered as updates, not only stable releases.
@@ -894,6 +895,14 @@ pub fn parse(text: Option<&str>) -> Settings {
         }
         if saved.get("startIcon").and_then(Value::as_str).is_none_or(|v| v == "grid") {
             s.start_icon = "Z LAG Dock".into();
+        }
+    }
+    if !(schema >= 9.0) {
+        // The setting used to fade Z LAG Dock's own bar and panels (its default was solid, 1.0).
+        // Now it is File Explorer windows' opacity: a file left at the old default takes the new
+        // default, 70%.
+        if saved.get("shellTransparency").and_then(Value::as_f64).is_none_or(|v| (v - 1.0).abs() < 1e-6) {
+            s.shell_transparency = 0.7;
         }
     }
     back_in_tray(&mut s);

@@ -496,6 +496,7 @@ pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
     }
     app::run(app); // until WM_QUIT; drops the docks (and their appbars)
     EXITING.store(true, Ordering::Relaxed); // a clean quit: the watchdog stops
+    zlagdock_core::shell::explorer::restore(); // solid Explorer windows again
     drop(icon); // before the tray goes back to Explorer
     if shell {
         zlagdock_core::shell::tray::stop();

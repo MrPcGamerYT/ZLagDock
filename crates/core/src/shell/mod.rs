@@ -9,6 +9,7 @@ pub mod debloat;
 pub mod dialogs;
 pub mod dock;
 pub mod dragdrop;
+pub mod explorer;
 pub mod finder;
 pub mod flyouts;
 pub mod picture;

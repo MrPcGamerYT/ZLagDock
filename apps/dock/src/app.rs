@@ -105,6 +105,7 @@ impl App {
     pub fn new(args: Args) -> Self {
         let s = settings::get();
         crate::ui::set_panel_look(&s);
+        zlagdock_core::shell::explorer::set(s.shell_transparency);
         settings::watch();
         apps::watch_start();
         wallpaper::watch();
@@ -754,6 +755,7 @@ impl App {
     fn apply_settings(&mut self, old: &Settings, new_start: bool) {
         crate::crash::mark("live settings: look");
         crate::ui::set_panel_look(&self.settings);
+        zlagdock_core::shell::explorer::set(self.settings.shell_transparency);
         if self.settings.start_menu == "windows" {
             self.start_menu.close();
         }

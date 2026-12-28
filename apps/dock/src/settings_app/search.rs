@@ -174,8 +174,8 @@ const INDEX: &[(&str, &[E])] = &[
             Row(
                 "Windows Explorer transparency",
                 "Transparencia del Explorador de Windows",
-                "How see-through the taskbar and the shell surfaces are (menus, the notifications panel and banners). The icons stay sharp, and where the background is fully transparent, clicks pass through to the windows behind. Also called shell transparency.",
-                "Qué tan transparentes son la barra de tareas y las superficies del shell (menús, el panel de notificaciones y los banners). Los íconos se mantienen nítidos y, donde el fondo es totalmente transparente, los clics pasan a las ventanas detrás. También llamada transparencia del shell.",
+                "How see-through File Explorer windows are. Their text and icons fade with them, and at 100% they are solid.",
+                "Qué tan transparentes son las ventanas del Explorador de archivos. Su texto e íconos se atenúan con ellas, y al 100% son sólidas.",
             ),
             Group("Menus and panels", "Menús y paneles"),
             Row(
