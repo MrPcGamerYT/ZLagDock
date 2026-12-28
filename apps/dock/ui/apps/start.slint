@@ -80,26 +80,14 @@ export component StartGlyph inherits Rectangle {
             background: tint;
         }
     }
-    if icon == "Z LAG Dock": Rectangle {
-        Rectangle {
-            x: root.width * 0.0625;
-            y: root.height * 0.0625;
-            width: root.width * 0.875;
-            height: root.height * 0.875;
-            border-radius: root.width * 0.2266;
-            background: @linear-gradient(180deg, #0c1640 0%, #03050f 100%);
-            border-width: max(1px, root.width * 6 / 1024);
-            border-color: #ffffff1f;
-        }
-        // The Z of assets/app-icon.svg: a sharp, slanted chrome-blue Z.
-        Path {
-            width: root.width;
-            height: root.height;
-            viewbox-width: 1024;
-            viewbox-height: 1024;
-            fill: @linear-gradient(160deg, #d9f0ff 0%, #4aa3ff 25%, #1f4fff 55%, #5b8cff 100%);
-            commands: "M356.0 327.1 L787.0 327.1 L432.5 624.6 L700.3 613.6 L649.3 692.6 L237.0 696.9 L591.5 399.4 L343.3 399.4 Z";
-        }
+    if icon == "Z LAG Dock": Path {
+        // The clean Z of assets/start-icon.svg: chrome blue, no tile.
+        width: root.width;
+        height: root.height;
+        viewbox-width: 1024;
+        viewbox-height: 1024;
+        fill: @linear-gradient(160deg, #d9f0ff 0%, #4aa3ff 25%, #1f4fff 55%, #5b8cff 100%);
+        commands: "M343.2 311.9 L809.6 311.9 L426.0 633.9 L715.8 621.9 L660.6 707.5 L214.4 712.1 L598.0 390.1 L329.4 390.1 Z";
     }
     if icon == "custom": Image {
         width: 100%;
