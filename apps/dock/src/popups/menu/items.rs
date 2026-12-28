@@ -535,7 +535,9 @@ pub fn start_app_items(es: bool, key: &str, name: &str, img: Image, apps: &Apps)
         if std::path::Path::new(key).is_file() {
             m.push(row(t("Open with…", "Abrir con…"), icon::APPS, Cmd::OpenWith(key.into())));
         }
-        m.push(row(t("Open file location", "Abrir ubicación del archivo"), icon::FOLDER, Cmd::Locate(key.into())));
+        // "Open file location" opens Documents, as asked: not the file's own folder.
+        let docs = zlagdock_core::shell::startdata::documents().unwrap_or_else(|| key.into());
+        m.push(row(t("Open file location", "Abrir ubicación del archivo"), icon::FOLDER, Cmd::Locate(docs)));
     }
     // A shell item, not an app (the Recycle Bin, This PC), however Windows' Start named it.
     let item = core::canonical_app(key);
@@ -544,7 +546,9 @@ pub fn start_app_items(es: bool, key: &str, name: &str, img: Image, apps: &Apps)
     }
     if let Some(p) = &path {
         m.push(row(t("Run as administrator", "Ejecutar como administrador"), icon::SHIELD, Cmd::Admin(p.clone())));
-        m.push(row(t("Open file location", "Abrir ubicación del archivo"), icon::FOLDER, Cmd::Locate(p.clone())));
+        // "Open file location" opens Documents, as asked: not the program's own folder.
+        let docs = zlagdock_core::shell::startdata::documents().unwrap_or_else(|| key.into());
+        m.push(row(t("Open file location", "Abrir ubicación del archivo"), icon::FOLDER, Cmd::Locate(docs)));
     }
     m.push(Item::Sep);
     let st = cfg::load_state();
