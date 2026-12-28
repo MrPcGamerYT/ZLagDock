@@ -87,27 +87,18 @@ export component StartGlyph inherits Rectangle {
             width: root.width * 0.875;
             height: root.height * 0.875;
             border-radius: root.width * 0.2266;
-            background: @linear-gradient(135deg, #8b5cf6 0%, #6d28d9 45%, #1e40af 100%);
+            background: @linear-gradient(180deg, #0c1640 0%, #03050f 100%);
             border-width: max(1px, root.width * 6 / 1024);
-            border-color: #ffffff2a;
+            border-color: #ffffff1f;
         }
-        // The Z of assets/app-icon.svg: three round-ended strokes, drawn as one filled outline.
+        // The Z of assets/app-icon.svg: a sharp, slanted chrome-blue Z.
         Path {
             width: root.width;
             height: root.height;
             viewbox-width: 1024;
             viewbox-height: 1024;
-            fill: white;
-            commands: "M296 374L728 374C758.9 374 784 348.9 784 318 C784 287.1 758.9 262 728 262L296 262C265.1 262 240 287.1 240 318 C240 348.9 265.1 374 296 374ZM690.6 276.3L258.6 664.3C235.6 685 233.7 720.4 254.3 743.4 C275 766.4 310.4 768.3 333.4 747.7L765.4 359.7C788.4 339 790.3 303.6 769.7 280.6 C749 257.6 713.6 255.7 690.6 276.3ZM296 762L728 762C758.9 762 784 736.9 784 706 C784 675.1 758.9 650 728 650L296 650C265.1 650 240 675.1 240 706 C240 736.9 265.1 762 296 762Z";
-        }
-        // The dock indicator dot under the Z.
-        Rectangle {
-            x: root.width * 482 / 1024;
-            y: root.height * 806 / 1024;
-            width: root.width * 60 / 1024;
-            height: root.width * 60 / 1024;
-            border-radius: self.width / 2;
-            background: #ffffffe6;
+            fill: @linear-gradient(160deg, #d9f0ff 0%, #4aa3ff 25%, #1f4fff 55%, #5b8cff 100%);
+            commands: "M356.0 327.1 L787.0 327.1 L432.5 624.6 L700.3 613.6 L649.3 692.6 L237.0 696.9 L591.5 399.4 L343.3 399.4 Z";
         }
     }
     if icon == "custom": Image {
