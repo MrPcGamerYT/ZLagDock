@@ -262,14 +262,18 @@ pub fn restart_shell() {
     _ = std::process::Command::new(format!("{windows}\\System32\\taskkill.exe"))
         .args(["/F", "/IM", "explorer.exe"])
         .status();
-    for i in 0..40 {
+    // Windows restarts its shell by itself (AutoRestartShell), usually in a second or two. Give it
+    // up to 8 s before starting explorer.exe ourselves: a second explorer.exe launched while the
+    // shell is on its way opens only a folder window and leaves the desktop empty. Start it once.
+    let mut started = false;
+    for i in 0..100 {
         thread::sleep(Duration::from_millis(300));
         if ready() {
             return;
         }
-        // Windows didn't bring it back (AutoRestartShell off): start it ourselves.
-        if i >= 6 {
+        if i >= 25 && !started {
             start_shell();
+            started = true;
         }
     }
 }

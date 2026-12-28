@@ -147,24 +147,37 @@ LangString deleteAppData ${LANG_SPANISHINTERNATIONAL} "Eliminar también los aju
 !macroend
 
 ; Restart Explorer so it loads the (new) proxy shim and the dock runs inside it: no ZLagDock.exe
-; process is left running. Windows usually restarts Explorer by itself; wait for its taskbar a few
-; seconds and start it when it doesn't come back on its own.
+; process is left running. Windows restarts its shell by itself within a few seconds; wait for its
+; desktop (Progman) or taskbar (Shell_TrayWnd) before doing anything. Starting explorer.exe while
+; Windows is already bringing the shell back opens only a folder window and leaves the desktop
+; empty. Start it ourselves once, and only when Windows did not bring it back (AutoRestartShell off).
+; Then wake the dock: the shell's shim starts it, and --autostart wakes it if it is dormant.
 !macro RestartExplorer
   nsExec::Exec 'taskkill /F /IM explorer.exe'
   Pop $0
   StrCpy $1 0
+  StrCpy $2 0
   ${Do}
-    Sleep 300
+    Sleep 250
     FindWindow $0 "Shell_TrayWnd" ""
+    FindWindow $3 "Progman" ""
     ${If} $0 <> 0
+    ${OrIf} $3 <> 0
       ${Break}
     ${EndIf}
     IntOp $1 $1 + 1
-    ${If} $1 >= 10
-      Exec 'explorer.exe'
+    ${If} $1 >= 60
+    ${AndIf} $2 = 0
+      Exec '"$WINDIR\explorer.exe"'
+      StrCpy $2 1
+      StrCpy $1 0
+    ${ElseIf} $1 >= 80
       ${Break}
     ${EndIf}
   ${Loop}
+  ${If} ${FileExists} "$INSTDIR\ZLagDock.exe"
+    Exec '"$INSTDIR\ZLagDock.exe" --autostart'
+  ${EndIf}
   Sleep 500
 !macroend
 

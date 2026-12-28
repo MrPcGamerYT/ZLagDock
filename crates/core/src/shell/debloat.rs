@@ -35,7 +35,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Shell::{IPackageDebugSettings, PES_SUSPENDED, PackageDebugSettings};
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId, IsWindowVisible};
-use windows::core::{HSTRING, PWSTR, w};
+use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Opts {
@@ -134,7 +134,9 @@ fn watch() {
         handles.extend(roots.iter().take(63).filter_map(|&pid| unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid).ok() }));
         let mut idle = Vec::new();
         let r = loop {
-            let again = if want[START] || want[NOTIFY] || want[SEARCH] { doze(&want, &mut idle) } else { INFINITE };
+            // Look in on the parts that can be rested even when only Widgets or Copilot are on:
+            // their pages creep back in while they run.
+            let again = if want.iter().any(|&w| w) { doze(&want, &mut idle) } else { INFINITE };
             let r = unsafe { WaitForMultipleObjects(&handles, false, again) };
             if r != WAIT_TIMEOUT {
                 break r;
@@ -160,9 +162,11 @@ fn doze(want: &[bool; 5], idle: &mut Vec<u32>) -> u32 {
     let (was, mut soon) = (std::mem::take(idle), false);
     let all = procs(); // (the dear part: every process there is)
     let running = |i: usize| all.iter().filter(move |p| p.2.eq_ignore_ascii_case(GROUPS[i][0])).map(|p| p.0);
-    // Search can't sleep: what it took while it was open goes, once it's closed.
-    if want[SEARCH] {
-        for pid in running(SEARCH) {
+    // Search, Widgets and Copilot can't sleep (Search also draws the emoji and clipboard panels):
+    // what they took while they were open goes out of RAM once they show nothing, and again when
+    // it creeps back in.
+    for i in [SEARCH, 2, 3].into_iter().filter(|&i| want[i]) {
+        for pid in running(i) {
             if now(pid).is_some_and(|n| n.ram > 8) && !showing(pid) {
                 lighten(pid, true);
             }
@@ -178,7 +182,15 @@ fn doze(want: &[bool; 5], idle: &mut Vec<u32>) -> u32 {
                     }
                 } else if !showing(pid) {
                     if was.contains(&pid) {
-                        soon |= debug.Suspend(&pkg).is_ok();
+                        // Windows only suspends a package in debug mode: without EnableDebugging
+                        // Suspend fails and the package never sleeps. Debug mode goes off again at
+                        // once, so Windows still resumes the package when the user opens it.
+                        let enabled = debug.EnableDebugging(&pkg, PCWSTR::null(), PCWSTR::null()).is_ok();
+                        let ok = enabled && debug.Suspend(&pkg).is_ok();
+                        if enabled {
+                            let _ = debug.DisableDebugging(&pkg);
+                        }
+                        soon |= ok;
                     } else {
                         idle.push(pid);
                     }
@@ -208,7 +220,14 @@ fn showing(pid: u32) -> bool {
 /// Awake again, if it slept.
 fn wake(pid: u32) {
     if let Some((debug, pkg)) = package(pid) {
-        unsafe { _ = debug.Resume(&pkg) };
+        unsafe {
+            // Resume needs debug mode too (the same rule as Suspend); it is off again at once.
+            let enabled = debug.EnableDebugging(&pkg, PCWSTR::null(), PCWSTR::null()).is_ok();
+            _ = debug.Resume(&pkg);
+            if enabled {
+                _ = debug.DisableDebugging(&pkg);
+            }
+        }
     }
 }
 
@@ -380,13 +399,15 @@ impl Use {
 /// Each switch's processes now (`GROUPS`' order). ~1 ms.
 pub fn usage() -> [Use; 5] {
     let awake = read_awake(&std::fs::read_to_string(rest_file()).unwrap_or_default());
-    GROUPS.map(|g| {
+    std::array::from_fn(|i| {
         let mut u = Use::default();
-        for pid in pids(g) {
+        for pid in pids(GROUPS[i]) {
             let Some(n) = now(pid) else { continue };
-            // The group's own process decides (its web views inherit its priority).
+            // The group's own process decides. Start and notifications are rested only when
+            // Windows says their package is really suspended; the rest, when they're in
+            // efficiency mode (their web views inherit its priority).
             if !u.running {
-                u.rested = n.rested;
+                u.rested = if i == START || i == NOTIFY { suspended(pid) } else { n.rested };
             }
             u.running = true;
             u.before += awake_mb(&awake, pid, &n);
@@ -394,6 +415,12 @@ pub fn usage() -> [Use; 5] {
         }
         u
     })
+}
+
+/// The package `pid` belongs to is suspended: by Z LAG Dock's `Suspend` or by Windows itself.
+fn suspended(pid: u32) -> bool {
+    let Some((debug, pkg)) = package(pid) else { return false };
+    unsafe { debug.GetPackageExecutionState(&pkg).is_ok_and(|s| s == PES_SUSPENDED) }
 }
 
 /* ---------------- Bing in Windows' search ---------------- */

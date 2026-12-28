@@ -129,7 +129,7 @@ export component DebloatPage inherits VerticalLayout {
             label: Kit.t("RAM these parts of Windows take now", "RAM que ocupan ahora estas partes de Windows");
             hint: Debloat.usage.length == 0 ? ""
                 : !Debloat.any-open() ? Kit.t("None of them is open.", "Ninguna está abierta.")
-                : root.before > root.now ? Kit.t("Before resting: ", "Antes del reposo: ") + root.before + " MB"
+                : root.before > root.now ? Kit.t("Before resting: ", "Antes del reposo: ") + root.before + " MB · " + Kit.t("Saved: ", "Ahorro: ") + (root.before - root.now) + " MB"
                 : Debloat.total(2) > 0 ? Kit.t("Turn on the optimizations below and they'll take less.", "Activa las optimizaciones de abajo y ocuparán menos.") : "";
             if Debloat.any-open(): Text {
                 text: root.now + " MB";
