@@ -346,6 +346,36 @@ fn entry_target(key: &str) -> Option<String> {
     }
 }
 
+/// What a folder's shell name opens, as that folder's own path: Documents, Pictures, Videos,
+/// Music or Downloads. `shell:Personal` is Documents, the user's own. `None`: not a folder.
+///
+/// The shell's library (Documents redirected, or a library) would open in Explorer at a different
+/// path, but this gives the known folder's own location: Start shows the path Explorer opens.
+pub fn shell_folder_open(key: &str) -> Option<String> {
+    known(&folder_id(key)?)
+}
+
+/// The user's Documents folder, the path Explorer opens. `None` when Windows won't say.
+pub fn documents() -> Option<String> {
+    use windows::Win32::UI::Shell::FOLDERID_Documents;
+    known(&FOLDERID_Documents)
+}
+
+/// The folder a Start/launch key is, as its Windows folder ID, or `None` when it isn't a folder.
+/// `shell:Personal` is Documents; the "My ..." names are their folder IDs; anything else is no.
+fn folder_id(key: &str) -> Option<GUID> {
+    use windows::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos};
+    // `shell:Personal` is Documents (the user's own); "My ..." names are their folder IDs.
+    match key.to_ascii_lowercase().as_str() {
+        "shell:personal" | "shell:my documents" => Some(FOLDERID_Documents),
+        "shell:my music" => Some(FOLDERID_Music),
+        "shell:my pictures" => Some(FOLDERID_Pictures),
+        "shell:my video" => Some(FOLDERID_Videos),
+        "shell:downloads" => Some(FOLDERID_Downloads),
+        _ => None,
+    }
+}
+
 pub(crate) fn known(id: &GUID) -> Option<String> {
     use windows::Win32::UI::Shell::{KF_FLAG_DEFAULT, SHGetKnownFolderPath};
     unsafe {
@@ -795,6 +825,22 @@ mod tests {
             assert!(!is_recent(&n), "{n}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn folder_shell_names() {
+        // The GUID a shell folder name maps to, compared by value (a GUID's Debug is not its name).
+        use windows::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos};
+        let id = |k: &str| folder_id(k);
+        assert_eq!(id("shell:Personal"), Some(FOLDERID_Documents));
+        assert_eq!(id("shell:my documents"), Some(FOLDERID_Documents));
+        assert_eq!(id("shell:my music"), Some(FOLDERID_Music));
+        assert_eq!(id("shell:my pictures"), Some(FOLDERID_Pictures));
+        assert_eq!(id("shell:my video"), Some(FOLDERID_Videos));
+        assert_eq!(id("shell:downloads"), Some(FOLDERID_Downloads));
+        assert_eq!(id("shell:AppsFolder\\A.B!App"), None); // an app, not a folder
+        assert_eq!(id("C:\\Windows"), None);
+        assert_eq!(id(""), None);
     }
 
     #[test]

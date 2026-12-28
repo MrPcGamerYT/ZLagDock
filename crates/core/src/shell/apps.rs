@@ -627,6 +627,15 @@ pub fn launch(app: String) {
     open(&app, &app);
 }
 
+/// `app`, but a folder's shell name (`shell:Personal`, ...) as that folder's own path: Start's
+/// Documents opens the real folder, not a shell item it can't follow. Other keys are unchanged.
+fn folder_path(app: &str) -> String {
+    match super::startdata::shell_folder_open(app) {
+        Some(p) => p,
+        None => app.to_string(),
+    }
+}
+
 /// A dock tile's app, started as its windows ask to be (the shortcut `app_key` kept of their
 /// relaunch command): Edge's tile opens its own profile, not the one last used. Start's entries
 /// start as Windows' Start does (`launch`).
@@ -636,11 +645,13 @@ pub fn launch_tile(app: String) {
     open(&app, own.as_deref().unwrap_or(&app));
 }
 
-/// Start `what` for `app`.
+/// Start `what` for `app`: a folder's shell name (`shell:Personal`, ...) as that folder's own
+/// path, so Start's Documents opens the real folder. Other keys are unchanged.
 fn open(app: &str, what: &str) {
+    let app = folder_path(app);
     // A shell item without a file (the Recycle Bin, `::{GUID}`) opens through its shell: name.
     let what = if what.starts_with("::{") { format!("shell:{what}") } else { what.to_string() };
-    start(app, move || shell(w!("open"), &what, ""));
+    start(&app, move || shell(w!("open"), &what, ""));
 }
 
 /// The shell's `verb` on `what`; false: it couldn't. It may take long (the app updates itself first,

@@ -648,7 +648,7 @@ impl Default for Settings {
             peek: true,
             preview_media: true,
             preview_volume: true,
-            hover_label: true,
+            hover_label: false,
             hover_style: "slide".into(),
             indicator: "dots".into(),
             show_desktop: false,

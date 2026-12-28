@@ -231,7 +231,6 @@ const INDEX: &[(&str, &[E])] = &[
                 |u| if b(u, "magnify") { Some(MAGNIFY) } else { (s(u, "indicator") == "flat").then_some(("Open apps", "Apps abiertas")) },
                 &Row("Highlight", "Resaltado", "Button: the app under the pointer lights up like on Windows 7", "Botón: la app bajo el ratón se ilumina como en Windows 7"),
             ),
-            Row("Name on hover", "Nombre al pasar", "", ""),
             Group("Thumbnails", "Miniaturas"),
             Row("Show on hover", "Mostrar al pasar el ratón", "Rest the pointer on an open app to see its windows", "Deja el ratón sobre una app abierta para ver sus ventanas"),
             When(|u| (!b(u, "previews")).then_some(THUMBS), &Row("Wait before showing", "Espera antes de mostrarlas", "", "")),
