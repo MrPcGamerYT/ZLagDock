@@ -456,7 +456,9 @@ try {
     $preEx = 'none'; $mwPre = 'none'
     try { $preEx = [ZT]::Exs([long]$bar.Hwnd) } catch { $preEx = 'threw' }
     try { if ($marker.MainWindowHandle -ne 0) { $mwPre = [ZT]::RectOf($marker.MainWindowHandle) } } catch { $mwPre = 'threw' }
-    $preProbe = "map={0} wfp={1} segs={2} exs={3} mw={4}" -f $wm9, ([ZT]::Wfp(512, $bar.PillY)), @(Get-Segments $bar.PillY).Count, $preEx, $mwPre
+    $mEx = 'none'
+    try { if ($marker.MainWindowHandle -ne 0) { $mEx = [ZT]::Exs([long]$marker.MainWindowHandle) } } catch { $mEx = 'threw' }
+    $preProbe = "map={0} wfp={1} segs={2} exs={3} mw={4} mexs={5}" -f $wm9, ([ZT]::Wfp(512, $bar.PillY)), @(Get-Segments $bar.PillY).Count, $preEx, $mwPre, $mEx
 } catch { $preProbe = 'threw' }
 $prof1c = @()
 foreach ($off1 in @(45, 65, 75, 85, 95)) { $prof1c += @(Get-Segments ($bar.T + $off1)).Count }
