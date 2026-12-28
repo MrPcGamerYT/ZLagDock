@@ -61,6 +61,22 @@ function Save-Screen {
 }
 # Runs of non-marker pixels along a screen row: the dock's pills (glass over
 # the navy marker), gaps of navy between them. Returns @{L;R;W} segments.
+# The dock's reserved strip shrinks a maximized marker to the workarea (and workarea
+# changes from relayouts can minimize a restored one): put it back over the whole
+# screen whenever its rect no longer covers the strip the bar sits on.
+function Ensure-Marker {
+    try {
+        if ($marker.MainWindowHandle -ne 0) {
+            $sb9 = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $mr = ([ZT]::RectOf($marker.MainWindowHandle) -split ' ')
+            if ([int]$mr[3] -lt $sb9.Height -or [int]$mr[1] -lt 0) {
+                [ZT]::ShowWindow($marker.MainWindowHandle, 9) | Out-Null
+                [ZT]::SetWindowPos($marker.MainWindowHandle, [IntPtr]::Zero, 0, 0, $sb9.Width, $sb9.Height, 0x44) | Out-Null
+                Start-Sleep -Milliseconds 300
+            }
+        }
+    } catch { }
+}
 function Get-Segments([int]$Y) {
     $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $bmp = New-Object Drawing.Bitmap $bounds.Width, 1
@@ -363,7 +379,7 @@ function Get-SoundSeg($main) {
 }
 # Total drawn width on the pill row: the window is monitor-wide whatever the pill holds, so
 # an icon joining/leaving the tray shows here, not in the window width.
-function Row-W1 { $s = (@(Get-Segments $bar.PillY) | Measure-Object -Property W -Sum).Sum; if ($null -eq $s) { 0 } else { $s } }
+function Row-W1 { Ensure-Marker; $s = (@(Get-Segments $bar.PillY) | Measure-Object -Property W -Sum).Sum; if ($null -eq $s) { 0 } else { $s } }
 function Row-W { $a = Row-W1; Start-Sleep -Milliseconds 500; $b = Row-W1; [Math]::Min($a, $b) }
 $script:panelTries = 0
 function Open-Panel {
@@ -430,16 +446,15 @@ if ($main -and $sound) {
 }
 
 # --- 3: drag the tray app in, out, and back in ---
-try {
-    $sb9 = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-    if ($marker.MainWindowHandle -ne 0) {
-        [ZT]::ShowWindow($marker.MainWindowHandle, 9) | Out-Null
-        [ZT]::SetWindowPos($marker.MainWindowHandle, [IntPtr]::Zero, 0, 0, $sb9.Width, $sb9.Height, 0x44) | Out-Null
-    }
-} catch { }
+Ensure-Marker
 Start-Sleep -Milliseconds 700
 $preProbe = 'none'
-try { [ZT]::Move(512, $bar.PillY); Start-Sleep -Milliseconds 700; $preProbe = "wfp={0} segs={1}" -f ([ZT]::Wfp(512, $bar.PillY)), @(Get-Segments $bar.PillY).Count } catch { $preProbe = 'threw' }
+try {
+    [ZT]::Move(512, $bar.PillY); Start-Sleep -Milliseconds 700
+    $wm9 = ''
+    foreach ($wx in @(140, 224, 308, 392, 476, 560, 644, 728, 812, 896, 980)) { try { $wh9 = ([ZT]::Wfp($wx, $bar.PillY) -split ' ')[0]; if ($wh9 -eq "$($bar.Hwnd)") { $wm9 += 'L' } else { $wm9 += '.' } } catch { $wm9 += '?' } }
+    $preProbe = "map={0} wfp={1} segs={2}" -f $wm9, ([ZT]::Wfp(512, $bar.PillY)), @(Get-Segments $bar.PillY).Count
+} catch { $preProbe = 'threw' }
 $prof1c = @()
 foreach ($off1 in @(45, 65, 75, 85, 95)) { $prof1c += @(Get-Segments ($bar.T + $off1)).Count }
 $panel = Open-Panel
@@ -768,8 +783,8 @@ $firstDllName = ''
 try {
     $hk0 = @((& reg query 'HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects' 2>&1) | ForEach-Object { if ($_ -match 'ShellServiceObjects\\(\{[0-9A-Fa-f-]+\})') { $Matches[1] } })
     if ($hk0.Count) {
-        $cd0 = (((& reg query "HKLM\Software\Classes\CLSID\$($hk0[0])\InprocServer32" /ve 2>&1) -join ' ') -replace '\s+', ' ')
-        if ($cd0 -match '(\S+\.dll)') { $firstDllName = Split-Path $Matches[1] -Leaf }
+        $cd0 = ((& reg query "HKLM\Software\Classes\CLSID\$($hk0[0])\InprocServer32" /ve 2>&1) -join "`n")
+        if ($cd0 -match 'REG_SZ\s+(.+)') { $firstDllName = Split-Path $Matches[1].Trim() -Leaf }
     }
 } catch { }
 $stockMods = ''
@@ -833,7 +848,7 @@ try {
     $o1 = (((& reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjects\$clsid" 2>&1) -join ' ') -replace '\s+', ' ')
     $o2 = (((& reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\ShellServiceObjectDelayLoad" 2>&1) -join ' ') -replace '\s+', ' ')
     $ourSso = "SSO=[$o1] DELAY=[$o2]"
-    if ($ourSso.Length -gt 170) { $ourSso = $ourSso.Substring(0, 170) }
+    if ($ourSso.Length -gt 120) { $ourSso = $ourSso.Substring(0, 120) }
 } catch { $ourSso = 'threw' }
 Record 'diag-sec6' $true ("{0}; {1}; {2}; cocreate: {3}; restart: {4}; crashNow: [{11}]; wer: [{12}]; expNow: [{13}]; stockSSODL: [{10}]; tl: [{14}]; diagg: [{15}]; widgets: {5}; {6}; hklm: {7}; stockreg: [{18}] oursso: [{19}] reg: [{16}]; delayAll: [{17}]" -f $loadProbe, $shimExp, $diagMain, $ccRes, $restartPath, $wl2, $regShort, $hklmRes, $expMods, $enumMods, $stockMods, $crashTail2, $evLine, $expNow, ($expTl -join ' '), $hostDiag, $regBack, $delayAll, $stockReg, $ourSso)
 Save-Screen '10-hosted-in-explorer'
