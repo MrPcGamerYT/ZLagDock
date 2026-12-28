@@ -106,7 +106,7 @@ fn restart_event() -> HANDLE {
 /// Inside Explorer (the proxy DLL): point the dock at the DLL's module and the exe beside it,
 /// then run the dock on this thread until it quits, give the shell back, and wait to be asked
 /// again (`ZLagDock.exe --autostart` signals the restart event). A panic unwinds to here —
-/// logged by the crash hook, the shell already given back by the shell hook — instead of taking
+/// logged by the crash hook, the tray given back below once it has unwound — instead of taking
 /// Explorer down with the dock.
 pub fn hosted_entry(module: usize) -> i32 {
     platform::set_module(module);
@@ -135,7 +135,8 @@ pub fn hosted_entry(module: usize) -> i32 {
         }
         if crashed {
             // Keep Windows' taskbar and notifications hidden while the dock comes back: only its
-            // tray is stopped (the panic hook does that too; belt and braces if it died doing so).
+            // tray is stopped. Done here, after unwinding, not in the panic hook: a hook that
+            // takes locks can deadlock on one the panicking thread still holds.
             zlagdock_core::shell::tray::stop();
             zlagdock_core::shell::taskbar::hide();
         } else {
@@ -203,8 +204,6 @@ fn exe_beside() -> PathBuf {
 /// The single-instance mutex's handle when this process took it (leaked: it guards the dock
 /// for the process's life; a hosted re-entry finds it here and simply runs on).
 static DOCK_MUTEX: OnceLock<usize> = OnceLock::new();
-/// The shell-restore panic hook, installed once: a hosted restart must not wrap it again.
-static SHELL_HOOK: std::sync::Once = std::sync::Once::new();
 
 /// Take the dock's single-instance mutex. False: this process holds it now. True: another
 /// instance holds it. A plain start exits at once; the hosted dock waits for the holder to go
@@ -244,8 +243,12 @@ pub fn exe_main(args: Vec<String>) -> i32 {
                 if once {
                     return 1;
                 }
-                // The panic hook wrote crash.log and stopped the tray; Windows' taskbar and
-                // notifications stay hidden. Back off so a dock that dies at once doesn't spin.
+                // The panic hook wrote crash.log (the panic text is not held up by any lock:
+                // the hook only logs). The dock is back right below; the tray is given back
+                // here, after unwinding, and Windows' taskbar and notifications stay hidden.
+                zlagdock_core::shell::tray::stop();
+                crate::crash::note("dock crashed (panic); restarting it");
+                // Back off so a dock that dies at once doesn't spin.
                 backoff = if started.elapsed() < std::time::Duration::from_secs(5) { (backoff * 2).min(30_000) } else { 1000 };
                 std::thread::sleep(std::time::Duration::from_millis(backoff));
             }
@@ -263,7 +266,8 @@ fn watch_ui() {
     WATCH.call_once(|| {
     _ = std::thread::Builder::new().name("watchdog".into()).spawn(|| {
         use windows::Win32::Foundation::{LPARAM, WPARAM};
-        use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, WM_NULL};
+        use windows::Win32::System::Threading::GetCurrentProcessId;
+        use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SMTO_BLOCK, SendMessageTimeoutW, WM_NULL};
         let mut misses = 0u32;
         while !EXITING.load(Ordering::Relaxed) {
             std::thread::sleep(std::time::Duration::from_secs(4));
@@ -271,6 +275,14 @@ fn watch_ui() {
                 return;
             }
             let Ok(h) = (unsafe { FindWindowW(zlagdock_core::shell::dock::CLASS, None) }) else { continue };
+            // Only this process's dock window: another dock's (a hosted one, or one on its way
+            // out) has its own watchdog, and its health says nothing of ours.
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+            if pid != unsafe { GetCurrentProcessId() } {
+                misses = 0;
+                continue;
+            }
             let mut out = 0usize;
             let ok = unsafe { SendMessageTimeoutW(h, WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 4000, Some(&mut out)) }.0 != 0;
             if ok {
@@ -444,18 +456,9 @@ pub fn entry(args: Vec<String>, hosted: bool) -> i32 {
     zlagdock_core::presets::recover_peek();
     if shell {
         platform::SHELL.store(true, Ordering::Relaxed);
-        // Installed once: a hosted restart runs this again, and wrapping the hook each time
-        // nested another copy. It only stops the tray; a crash keeps the stock taskbar hidden.
-        SHELL_HOOK.call_once(|| {
-            let default_hook = std::panic::take_hook();
-            std::panic::set_hook(Box::new(move |info| {
-                // Only the tray goes back: the dock restarts right after a panic (hosted_entry in
-                // Explorer, exe_main as its own process), and Windows' taskbar and notifications
-                // must stay hidden meanwhile. A clean quit restores them below.
-                zlagdock_core::shell::tray::stop();
-                default_hook(info);
-            }));
-        });
+        // The panic hook (crash::log_panics) only writes crash.log: no locks, no shell calls.
+        // The tray is given back after the unwind (exe_main / hosted_entry), so a panic in a
+        // live change that is caught keeps the tray, and a real crash still logs its message.
         if has("--autostart") && !hosted {
             autostart::wait_for_shell();
             std::thread::spawn(autostart::watch_shell);

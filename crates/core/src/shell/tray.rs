@@ -7,7 +7,7 @@
 
 use crate::shell::apps::bitmap_bgra;
 use crate::shell::taskbar::explorer_tray;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -136,6 +136,8 @@ impl Icon {
 
 static ICONS: Mutex<Vec<Icon>> = Mutex::new(Vec::new());
 static OURS: Mutex<isize> = Mutex::new(0);
+/// `bypass` is running (depth): `raise` leaves the window where it is meanwhile.
+static BYPASSING: AtomicUsize = AtomicUsize::new(0);
 /// Our `TrayNotifyWnd` (child of our Shell_TrayWnd): apps find the tray's rect through it.
 static NOTIFY: AtomicIsize = AtomicIsize::new(0);
 static HOOK: AtomicIsize = AtomicIsize::new(0);
@@ -522,11 +524,14 @@ unsafe fn create() -> Option<HWND> {
 /// Put our tray window back in front of Explorer's if something got above it (also after Explorer
 /// restarts): it, if so. Nothing to do while `bypass` has it out of the way.
 pub fn raise() -> Option<HWND> {
-    let ours = OURS.try_lock().ok()?;
-    if *ours == 0 {
+    if BYPASSING.load(Ordering::Acquire) != 0 {
         return None;
     }
-    let h = HWND(*ours as _);
+    let ours = *OURS.lock().unwrap_or_else(|e| e.into_inner());
+    if ours == 0 {
+        return None;
+    }
+    let h = HWND(ours as _);
     unsafe {
         if FindWindowW(w!("Shell_TrayWnd"), None).is_ok_and(|f| f == h) {
             return None;
@@ -538,21 +543,32 @@ pub fn raise() -> Option<HWND> {
 
 /// Run `f` with our tray window out of FindWindow's way. SHAppBarMessage also goes to the first
 /// "Shell_TrayWnd" it finds, and through our forwarder Explorer mishandles appbar size/edge
-/// changes (the reserved strip stops updating). Holding OURS pauses `raise`.
+/// changes (the reserved strip stops updating). `BYPASSING` pauses `raise` meanwhile.
+///
+/// No lock is held across `f`: a panic there (or any other thread stopping the tray) must not
+/// wait on a lock this thread owns. The guard puts the window back even on a panic.
 pub fn bypass<T>(f: impl FnOnce() -> T) -> T {
-    let ours = OURS.lock().unwrap_or_else(|e| e.into_inner());
-    if *ours == 0 {
+    let ours = *OURS.lock().unwrap_or_else(|e| e.into_inner());
+    if ours == 0 {
         return f();
     }
-    let h = HWND(*ours as _);
+    struct Back(isize);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            BYPASSING.fetch_sub(1, Ordering::AcqRel);
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            unsafe { _ = SetWindowPos(HWND(self.0 as _), Some(HWND_TOPMOST), 0, 0, 0, 0, flags) };
+        }
+    }
+    BYPASSING.fetch_add(1, Ordering::AcqRel);
+    let _back = Back(ours);
+    let h = HWND(ours as _);
     let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
     unsafe {
         _ = SetWindowPos(h, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
         _ = SetWindowPos(h, Some(HWND_BOTTOM), 0, 0, 0, 0, flags);
     }
-    let out = f();
-    unsafe { _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, flags) };
-    out
+    f()
 }
 
 /// Hand the tray back to Explorer: drop our window and have apps re-register with it.
@@ -615,7 +631,7 @@ fn kept_path() -> std::path::PathBuf {
 }
 
 fn keep() {
-    // (`try_lock`: `stop` also runs from the panic hook, maybe with it held.)
+    // (`try_lock`: `stop` runs right after a panic too, maybe with another thread holding it.)
     let Ok(icons) = ICONS.try_lock() else { return };
     let kept: Vec<Kept> = icons
         .iter()

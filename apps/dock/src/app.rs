@@ -722,28 +722,37 @@ impl App {
     /// new settings, instead of the dock crashing and the watchdog starting it again.
     fn settings_changed(&mut self, s: Arc<Settings>) {
         crate::crash::mark("applying a live settings change");
-        // Previews are built from the old settings. The menu stays: its quick toggles
-        // (menu.rs `Cmd::Set`) are what changed them, and it already shows the new state.
-        self.preview.hide();
-        let old = self.settings.clone();
-        // The bar goes to another edge: what's open by it would stay where it was.
-        if old.position != s.position {
-            self.close_popups();
-        }
-        if old.monitors != s.monitors {
-            self.display_changed();
-        }
-        let new_start = old.start_menu != s.start_menu;
-        self.settings = s;
-        let applied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.apply_settings(&old, new_start)));
+        let applied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.apply_live(s)));
         if applied.is_err() {
             crate::crash::note("a live settings change failed; the new settings stay");
         }
         crate::crash::mark("");
     }
 
-    /// The body of a live settings change; `old` is what was in use before it.
+    /// A live settings change: the new settings go in first, then what changed is applied.
+    fn apply_live(&mut self, s: Arc<Settings>) {
+        // Previews are built from the old settings. The menu stays: its quick toggles
+        // (menu.rs `Cmd::Set`) are what changed them, and it already shows the new state.
+        let old = self.settings.clone();
+        let new_start = old.start_menu != s.start_menu;
+        let moved = old.position != s.position;
+        let mons = old.monitors != s.monitors;
+        self.settings = s;
+        self.preview.hide();
+        // The bar goes to another edge: what's open by it would stay where it was.
+        if moved {
+            self.close_popups();
+        }
+        if mons {
+            self.display_changed();
+        }
+        self.apply_settings(&old, new_start);
+    }
+
+    /// The body of a live settings change; `old` is what was in use before it. Each step is
+    /// marked for the hang note, so a stop shows which part was running.
     fn apply_settings(&mut self, old: &Settings, new_start: bool) {
+        crate::crash::mark("live settings: look");
         crate::ui::set_panel_look(&self.settings);
         if self.settings.start_menu == "windows" {
             self.start_menu.close();
@@ -753,6 +762,7 @@ impl App {
         }
         // Not for a template held on the bar: Windows' banners and Start would go and come back.
         // Only what changed: the rest would just do the same work again on every slider tick.
+        crate::crash::mark("live settings: shell extras");
         if self.args.shell && !zlagdock_core::presets::peeking() {
             if self.settings.notify_banners != old.notify_banners {
                 self.banners.set(&self.settings);
@@ -764,6 +774,7 @@ impl App {
                 banners::set_sound(&self.settings);
             }
         }
+        crate::crash::mark("live settings: keys and search");
         crate::keyhook::set(self.settings.start_menu != "windows");
         if self.settings.start_menu != "windows" {
             zlagdock_core::shell::startdata::watch_windows_pins();
@@ -781,22 +792,27 @@ impl App {
         if !self.settings.charms {
             self.charms.close();
         }
+        crate::crash::mark("live settings: apps");
         self.apps.set_settings(&self.settings);
         let scale = self.docks.iter().map(|d| d.mon.scale).fold(1.0, f32::max);
         self.apps.set_icon_px(icon_px(&self.settings, scale));
         if new_start {
             self.start_menu.warm(&self.settings, scale);
         }
+        crate::crash::mark("live settings: widgets");
         self.widgets.sync(&self.settings);
+        crate::crash::mark("live settings: tray");
         self.tray.set_style(&self.settings);
         // Icons taken out or back: their cards get the tray's pictures before the layout.
         if let Some(g) = self.tray.take_glyphs() {
             self.widgets.set_glyphs(g);
         }
+        crate::crash::mark("live settings: docks");
         for d in &mut self.docks {
             d.configure(&self.settings);
             d.set_tiles(&self.apps);
         }
+        crate::crash::mark("live settings: finish");
         self.peeked = zlagdock_core::presets::peeking();
         if self.peeked {
             self.docks.iter_mut().for_each(Dock::reveal);
