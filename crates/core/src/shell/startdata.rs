@@ -829,13 +829,18 @@ mod tests {
 
     #[test]
     fn folder_shell_names() {
-        assert_eq!(folder_id("shell:Personal").map(|g| format!("{g:?}").contains("Documents")), Some(true));
-        assert_eq!(folder_id("shell:my pictures").map(|g| format!("{g:?}").contains("Pictures")), Some(true));
-        assert_eq!(folder_id("shell:my video").map(|g| format!("{g:?}").contains("Videos")), Some(true));
-        assert_eq!(folder_id("shell:downloads").map(|g| format!("{g:?}").contains("Downloads")), Some(true));
-        assert_eq!(folder_id("shell:AppsFolder\\A.B!App"), None); // an app, not a folder
-        assert_eq!(folder_id("C:\\Windows"), None);
-        assert_eq!(folder_id(""), None);
+        // The GUID a shell folder name maps to, compared by value (a GUID's Debug is not its name).
+        use windows::Win32::UI::Shell::{FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos};
+        let id = |k: &str| folder_id(k);
+        assert_eq!(id("shell:Personal"), Some(FOLDERID_Documents));
+        assert_eq!(id("shell:my documents"), Some(FOLDERID_Documents));
+        assert_eq!(id("shell:my music"), Some(FOLDERID_Music));
+        assert_eq!(id("shell:my pictures"), Some(FOLDERID_Pictures));
+        assert_eq!(id("shell:my video"), Some(FOLDERID_Videos));
+        assert_eq!(id("shell:downloads"), Some(FOLDERID_Downloads));
+        assert_eq!(id("shell:AppsFolder\\A.B!App"), None); // an app, not a folder
+        assert_eq!(id("C:\\Windows"), None);
+        assert_eq!(id(""), None);
     }
 
     #[test]
