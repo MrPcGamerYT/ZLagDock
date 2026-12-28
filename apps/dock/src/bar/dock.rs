@@ -160,6 +160,8 @@ pub enum Action {
     Click(usize),
     /// Click on the Start button.
     Start,
+    /// The pointer moved onto the Start button.
+    StartHover,
     /// Click on the "show desktop" strip.
     ShowDesktop,
     /// Dragging app tile `.0` onto slot `.1`, live: reorder, then `set_tiles`.

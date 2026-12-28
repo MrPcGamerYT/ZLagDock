@@ -362,6 +362,9 @@ impl Dock {
                 if t != self.hovered {
                     self.hovered = t;
                     self.no_label = false;
+                    if t == Some(0) {
+                        return Some(Action::StartHover);
+                    }
                     return Some(Action::Hover(t.and_then(|t| t.checked_sub(1))));
                 }
                 // On a widget card, or just off one.
