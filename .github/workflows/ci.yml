@@ -7,13 +7,37 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-test:
+    name: Build and test (Windows x64)
     runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v5
+
+      - name: Resolve version from Cargo.toml
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $line = Select-String -Path apps/dock/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $line) { throw 'Could not read version from apps/dock/Cargo.toml' }
+          $version = $line.Matches[0].Groups[1].Value
+          "ZLAGDOCK_BUILD_VERSION=$version" | Add-Content $env:GITHUB_ENV
+          Write-Host "::notice title=Version::$version"
+
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-windows-x64
 
       # The new-widget scaffold still finds every registry anchor (dry run: writes nothing).
       - name: Check new-widget anchors
@@ -23,14 +47,16 @@ jobs:
       - name: Test
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Continue'
           $out = cargo test -p zlagdock-core -p zlagdock-dock 2>&1 | Out-String
           $code = $LASTEXITCODE
           Write-Host $out
           $lines = $out -split "`n"
           $shown = 0
           for ($i = 0; $i -lt $lines.Count -and $shown -lt 40; $i++) {
-            if ($lines[$i] -match '^error(\[|:)' -or $lines[$i] -match 'test result FAILED' -or $lines[$i] -match '^    \S+::\S+$') {
-              $ctx = ($lines[$i..([Math]::Min($i + 2, $lines.Count - 1))] -join ' | ')
+            $line = $lines[$i].TrimEnd("`r")
+            if ($line -match '^error(\[|:)' -or $line -match 'test result FAILED' -or $line -match '^    \S+::\S+$' -or $line -match 'panicked at') {
+              $ctx = ($lines[$i..([Math]::Min($i + 2, $lines.Count - 1))] -join ' | ').TrimEnd("`r")
               Write-Host "::error::$ctx"
               $shown++
             }
@@ -38,21 +64,30 @@ jobs:
           if ($code -ne 0) { exit $code }
 
       - name: Build ZLagDock.exe
-        run: cargo build --release -p zlagdock-dock
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --release -p zlagdock-dock
+          if ($LASTEXITCODE -ne 0) { throw "dock build failed with exit code $LASTEXITCODE" }
 
       - name: Build ZLagDockShim.dll
-        run: cargo build --release -p zlagdock-shim
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --release -p zlagdock-shim
+          if ($LASTEXITCODE -ne 0) { throw "shim build failed with exit code $LASTEXITCODE" }
 
       - name: Version gate
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $v = [string](Get-Item target/release/ZLagDock.exe).VersionInfo.FileVersion
           Write-Host "ZLagDock.exe FileVersion=$v"
-          if (-not $v.StartsWith('6.8.0')) { throw "expected 6.8.0.x, got $v" }
+          if (-not $v.StartsWith($env:ZLAGDOCK_BUILD_VERSION)) { throw "expected $($env:ZLAGDOCK_BUILD_VERSION).x, got $v" }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ZLagDock-exe
+          name: ZLagDock-windows-x64
           path: |
             target/release/ZLagDock.exe
             target/release/zlagdock_shim.dll
@@ -69,7 +104,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: ZLagDock-exe
+          name: ZLagDock-windows-x64
           path: bin
       - name: Explorer + ZLagDock memory and idle CPU
         shell: pwsh
