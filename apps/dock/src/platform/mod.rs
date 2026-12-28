@@ -1339,7 +1339,7 @@ impl Layered {
     }
 
     fn push(&mut self, dirty: RECT) {
-        let (ccx, ccy) = (self.size.cx / 2, self.size.cy / 2);
+        let (ccx, ccy) = (self.size.cx / 2, (self.size.cy / 2 + 7).min(self.size.cy.saturating_sub(1)));
         let pre_a = self.alpha_at(ccx, ccy);
         // Stamp a copy, never Slint's buffer: with a reused buffer Slint redraws only what
         // it thinks changed, so pixels we zeroed in place would stay zero on screen for good.
@@ -1400,6 +1400,12 @@ impl Layered {
         let ok = unsafe { UpdateLayeredWindowIndirect(self.hwnd, &info) }.as_bool();
         if !ok {
             spite("push: UpdateLayeredWindowIndirect failed");
+            crate::widgets::diaglog(&format!("ulwifail: hw={} dirty={}x{}@{},{} full={} dst={},{} src={},{} err={}", self.hwnd.0 as isize, dirty.right - dirty.left, dirty.bottom - dirty.top, dirty.left, dirty.top, self.full as u8, at.x, at.y, src.x, src.y, std::io::Error::last_os_error().raw_os_error().unwrap_or(-1)));
+        } else if !self.full {
+            static N_OK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            if N_OK.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 3 {
+                crate::widgets::diaglog(&format!("ulwiok: hw={} dirty={}x{}@{},{} dst={},{}", self.hwnd.0 as isize, dirty.right - dirty.left, dirty.bottom - dirty.top, dirty.left, dirty.top, at.x, at.y));
+            }
         }
         self.full = false;
         if !self.bits.is_null() {

@@ -505,6 +505,8 @@ try {
         if ($fpl.Count) { $fl9 = ($fpl -join ' | ') }
         $vpl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) vpush:*" } | Select-Object -Last 3) -replace '^pid=\d+ ', '')
         if ($vpl.Count) { $fl9 += ' vpush:[' + ($vpl -join ' | ') + ']' }
+        $ufl = @((Get-Content $dlp9 | Where-Object { $_ -like "pid=$($dock.Id) ulwifail:*" -or $_ -like "pid=$($dock.Id) ulwiok:*" } | Select-Object -Last 3) -replace '^pid=\d+ ', '')
+        if ($ufl.Count) { $fl9 += ' ulwi:[' + ($ufl -join ' | ') + ']' }
     }
 } catch { $stTail = 'threw' }
 $zw9 = 'none'
@@ -528,7 +530,7 @@ try {
     $px9 = (($pts9 | ForEach-Object { $p9 = $bmp9.GetPixel($_[0], $_[1]); "{0},{1}={2:X2}{3:X2}{4:X2}" -f $_[0], $_[1], $p9.R, $p9.G, $p9.B }) -join ' ')
     $g9.Dispose(); $bmp9.Dispose()
 } catch { $px9 = 'threw' }
-Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; alive={0} barVis={1} mz={2} prof2c=[{3}] hov2=[{5}] bw={6} plc={7} zw=[{8}] mw={9} prof1c=[{10}] px=[{12}] firstlow=[{11}] beh2=[{13}] wfpC=[{14}] exsC=[{16}] pre=[{17}] mwR=[{18}] st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail, ($hovC -join ','), $bwRect, $plc9, $zw9, $mw9, ($prof1c -join ','), $fl9, $px9, $bh9, $wfpC, $uh9, $exsC, $preProbe, $mwR))
+Record 'panel-open-1' ([bool]$panel) ("chevron panel: " + $(if ($panel) { "found {0}x{1}" -f $panel.W, $panel.Ht } else { 'not found' }) + "; seen: " + (($script:panelSeenList | Select-Object -Unique) -join ',') + ("; pre=[{17}] alive={0} barVis={1} mz={2} prof2c=[{3}] hov2=[{5}] bw={6} plc={7} zw=[{8}] mw={9} prof1c=[{10}] px=[{12}] firstlow=[{11}] beh2=[{13}] wfpC=[{14}] exsC=[{16}] mwR=[{18}] st:[{4}]" -f (-not $dock.HasExited), $bwVis, $mz1, ($prof2c -join ','), $stTail, ($hovC -join ','), $bwRect, $plc9, $zw9, $mw9, ($prof1c -join ','), $fl9, $px9, $bh9, $wfpC, $uh9, $exsC, $preProbe, $mwR))
 Save-Screen '04-hidden-panel-open'
 [ZT]::Move(60, 60); Start-Sleep -Milliseconds 1200
 $wFull = Row-W
