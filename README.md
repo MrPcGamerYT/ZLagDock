@@ -3,8 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/MrPcGamerYT/ZLagDock/releases/latest"><img src="docs/media/button-download.svg" alt="Download for Windows" height="48"></a>&nbsp;&nbsp;
-  <a href="https://buymeacoffee.com/joancabrera"><img src="docs/media/button-coffee.svg" alt="Buy me a coffee" height="48"></a>
+  <a href="https://github.com/MrPcGamerYT/ZLagDock/releases/latest"><img src="docs/media/button-download.svg" alt="Download for Windows" height="48"></a>
 </p>
 
 <img src="docs/media/divider.svg" alt="" width="100%">
