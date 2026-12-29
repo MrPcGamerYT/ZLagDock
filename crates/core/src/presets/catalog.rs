@@ -130,12 +130,12 @@ fn windows() -> Vec<Theme> {
         t("retro95", Windows, "bar", Words("Windows 95 style", "Estilo Windows 95", "Solid grey bar, raised buttons, navy accent and nothing else.", "Barra gris lisa, botones en relieve, acento azul marino y nada más."))
             .set(glass("#c0c0c0", 1.0, 0.0, 1.0, 0.0, 0.6, 0.0))
             .set(json!({ "accent": "#000080", "iconSize": 20, "radius": 0, "align": "left", "indicator": "button", "hoverStyle": "button", "hoverLabel": false, "previews": false, "peek": false,
-                         "trayStyle": "win10", "trayHover": "square", "startIcon": "Z LAG Dock", "startColor": "#000080" }))
+                         "trayStyle": "win10", "trayHover": "square", "startIcon": "win8", "startColor": "#000080" }))
             .clock(time_only()),
         t("retroxp", Windows, "bar", Words("Windows XP style", "Estilo Windows XP", "Bright blue bar with a light top, green accent and the two-column Start.", "Barra azul viva con brillo arriba, acento verde e Inicio de dos columnas."))
             .set(glass("#245edc", 1.0, 0.0, 1.0, 0.7, 0.3, 0.0))
             .set(json!({ "accent": "#5fd13b", "iconSize": 24, "radius": 0, "align": "left", "indicator": "button", "hoverStyle": "button", "hoverLabel": false, "previews": false,
-                         "trayStyle": "win7", "startIcon": "Z LAG Dock", "startColor": "#7be04a", "startSeparator": false }))
+                         "trayStyle": "win7", "startIcon": "win8", "startColor": "#7be04a", "startSeparator": false }))
             .clock(time_only()),
     ]
 }
@@ -160,7 +160,7 @@ fn islands() -> Vec<Theme> {
             .bubbles(&["ai+peripherals", "media", "main", "system", "clock+weather", "notifications"]),
         t("island-glass", Islands, "islands", Words("Glass islands on top", "Islas de cristal arriba", "Clear islands along the top edge: Start on the left, your apps in the middle and the date on the right.", "Islas transparentes en el borde de arriba: Inicio a la izquierda, tus apps en medio y la fecha a la derecha."))
             .set(glass("#1b2436", 0.42, 5.0, 1.6, 0.25, 0.28, 0.0))
-            .set(json!({ "position": "top", "spread": true, "accent": "#8fb8ff", "iconSize": 22, "radius": 18, "startIcon": "Z LAG Dock", "startMenu": "grid", "startPosition": "left", "notifyPanel": "Z LAG Dock", "notifyFrom": "bar" }))
+            .set(json!({ "position": "top", "spread": true, "accent": "#8fb8ff", "iconSize": 22, "radius": 18, "startIcon": "grid", "startMenu": "grid", "startPosition": "left", "notifyPanel": "Z LAG Dock", "notifyFrom": "bar" }))
             .clock(inline_date())
             .widgets(vec![widget("media", json!({ "format": "cover", "idle": "hide", "maxWidth": 200 }))]),
     ]
@@ -172,22 +172,22 @@ fn systems() -> Vec<Theme> {
         // give every app the same shape, as macOS does.
         t("mac-dock", Systems, "dock", Words("macOS-style bar", "Barra estilo macOS", "Dark glass bar with big icons on white squares and a magnifier, and the time and tray in the corner.", "Barra de cristal oscuro con iconos grandes sobre cuadrados blancos y lupa, y la hora y la bandeja en la esquina."))
             .set(glass("#26262b", 0.55, 6.0, 1.6, 0.15, 0.2, 0.0))
-            .set(json!({ "accent": "#ffffff", "iconSize": 36, "magnifyScale": 1.6, "radius": 22, "spread": true, "splitTray": true, "startIcon": "Z LAG Dock", "startSeparator": false, "startMenu": "full", "notifyPanel": "Z LAG Dock" }))
+            .set(json!({ "accent": "#ffffff", "iconSize": 36, "magnifyScale": 1.6, "radius": 22, "spread": true, "splitTray": true, "startIcon": "grid", "startSeparator": false, "startMenu": "full", "notifyPanel": "Z LAG Dock" }))
             .clock(inline_date())
             .icons(both(plate("#f4f4f6", 1.0), shadow())),
         t("mac-top", Systems, "grid", Words("Top menu bar", "Barra superior clásica", "Thin see-through bar on top with small black-and-white icons, date and time in one line.", "Barra fina y translúcida arriba con iconos pequeños en blanco y negro, fecha y hora en una línea."))
             .set(glass("#1c1c22", 0.5, 6.0, 1.7, 0.0, 0.1, 0.0))
-            .set(json!({ "position": "top", "accent": "#4aa8ff", "iconSize": 18, "barSize": 30, "align": "left", "startIcon": "Z LAG Dock", "startMenu": "classic", "hoverLabel": false, "previews": false, "notifyPanel": "Z LAG Dock", "notifyFrom": "edge" }))
+            .set(json!({ "position": "top", "accent": "#4aa8ff", "iconSize": 18, "barSize": 30, "align": "left", "startIcon": "dots", "startMenu": "classic", "hoverLabel": false, "previews": false, "notifyPanel": "Z LAG Dock", "notifyFrom": "edge" }))
             .clock(inline_date())
             .icons(hue("#8e8e93")),
         t("ubuntu", Systems, "bar", Words("Ubuntu-style side bar", "Barra lateral estilo Ubuntu", "Aubergine bar down the left with an orange accent and plates under the icons.", "Barra berenjena a la izquierda con acento naranja y placas bajo los iconos."))
             .set(solid("#300a24", 0.94))
-            .set(json!({ "position": "left", "accent": "#e95420", "iconSize": 28, "radius": 0, "startIcon": "Z LAG Dock", "startColor": "accent", "startMenu": "full", "notifyPanel": "Z LAG Dock" }))
+            .set(json!({ "position": "left", "accent": "#e95420", "iconSize": 28, "radius": 0, "startIcon": "grid", "startColor": "accent", "startMenu": "full", "notifyPanel": "Z LAG Dock" }))
             .clock(time_only())
             .icons(plate("#ffffff1f", 1.0)),
         t("kde", Systems, "grid", Words("KDE-style panel", "Panel estilo KDE", "Slate panel at the bottom, a blue line on open apps and Start with search.", "Panel gris azulado abajo, línea azul en las apps abiertas e Inicio con búsqueda."))
             .set(glass("#2a2e32", 0.94, 3.0, 1.0, 0.0, 0.14, 0.0))
-            .set(json!({ "accent": "#3daee9", "iconSize": 26, "floating": true, "radius": 10, "align": "left", "indicator": "line", "hoverLabel": false, "startIcon": "Z LAG Dock", "startColor": "accent", "startSeparator": false }))
+            .set(json!({ "accent": "#3daee9", "iconSize": 26, "floating": true, "radius": 10, "align": "left", "indicator": "line", "hoverLabel": false, "startIcon": "grid", "startColor": "accent", "startSeparator": false }))
             .clock(stacked()),
     ]
 }
@@ -196,7 +196,7 @@ fn uses() -> Vec<Theme> {
     vec![
         t("code", Uses, "win10", Words("Programming", "Programación", "Dense dark bar, CPU and RAM as text, 24-hour clock with seconds.", "Barra oscura y compacta, CPU y RAM en texto, reloj de 24 horas con segundos."))
             .set(solid("#1e1e1e", 0.97))
-            .set(json!({ "accent": "#3794ff", "iconSize": 22, "showDesktop": false, "startMenu": "grid", "startIcon": "Z LAG Dock", "indicator": "line", "hoverLabel": true,
+            .set(json!({ "accent": "#3794ff", "iconSize": 22, "showDesktop": false, "startMenu": "grid", "startIcon": "grid", "indicator": "line", "hoverLabel": true,
                          "peek": false, "previewDelay": 300, "notifyPanel": "Z LAG Dock", "panelOpacity": 0.92 }))
             .clock(json!({ "hours": "24", "seconds": true, "dateStyle": "numeric", "weekday": false }))
             .widgets(vec![widget("system", json!({ "show": ["cpu", "ram"], "format": "text", "layout": "inline", "spacing": "compact" })), quiet_music(160)]),
@@ -212,12 +212,12 @@ fn uses() -> Vec<Theme> {
             .icons(hue("#8e8e93")),
         t("stream", Uses, "bar", Words("Streaming", "Directo", "Purple-black bar with mic and camera in view, the music and how the PC holds.", "Barra negra y violeta con micro y cámara a la vista, la música y cómo aguanta el PC."))
             .set(neon("#140a22", 0.94, 0.35))
-            .set(json!({ "accent": "#9146ff", "iconSize": 24, "align": "left", "startIcon": "Z LAG Dock", "startSeparator": false, "startMenu": "full", "peek": false, "notifyPanel": "Z LAG Dock" }))
+            .set(json!({ "accent": "#9146ff", "iconSize": 24, "align": "left", "startIcon": "grid", "startSeparator": false, "startMenu": "full", "peek": false, "notifyPanel": "Z LAG Dock" }))
             .clock(time24())
             .widgets(vec![widget("privacy", json!({ "always": true })), system(&["cpu", "gpu", "net"], "text"), music("bars")]),
         t("music", Uses, "dock", Words("Music", "Música", "Deep rose glass with the cover, play buttons and a visualizer in its colors.", "Cristal rosa oscuro con la portada, botones de reproducción y un visualizador con sus colores."))
             .set(glass("#2a0a1f", 0.82, 4.0, 1.5, 0.15, 0.16, 0.0))
-            .set(json!({ "accent": "#ff4d8d", "iconSize": 26, "radius": 24, "startIcon": "Z LAG Dock", "startSeparator": false, "magnify": false, "splitTray": true, "notifyPanel": "Z LAG Dock" }))
+            .set(json!({ "accent": "#ff4d8d", "iconSize": 26, "radius": 24, "startIcon": "grid", "startSeparator": false, "magnify": false, "splitTray": true, "notifyPanel": "Z LAG Dock" }))
             .widgets(vec![widget("media", json!({ "format": "cover", "maxWidth": 240, "showApp": true, "buttons": { "on": true }, "viz": { "on": true, "style": "bars", "color": "cover" } }))])
             .bubbles(&["media", "main"])
             .clock(time_only()),
@@ -228,7 +228,7 @@ fn uses() -> Vec<Theme> {
             .widgets(vec![system(&["cpu", "gpu", "ram", "disk", "net"], "graph")]),
         t("bigeasy", Uses, "bar", Words("Big and easy to see", "Grande y fácil de ver", "Huge icons with a white outline, large clock and strong contrast.", "Iconos enormes con contorno blanco, reloj grande y mucho contraste."))
             .set(solid("#000000", 1.0))
-            .set(json!({ "accent": "#ffd400", "iconSize": 48, "radius": 0, "align": "left", "indicator": "line", "hoverLabel": true, "startIcon": "Z LAG Dock", "startColor": "accent", "startMenu": "full", "trayIconSize": 24, "previewDelay": 600, "notifyPanel": "Z LAG Dock" }))
+            .set(json!({ "accent": "#ffd400", "iconSize": 48, "radius": 0, "align": "left", "indicator": "line", "hoverLabel": true, "startIcon": "win11", "startColor": "accent", "startMenu": "full", "trayIconSize": 24, "previewDelay": 600, "notifyPanel": "Z LAG Dock" }))
             .clock(json!({ "show": "both", "dateStyle": "dayMonth", "weekday": true, "layout": "stack", "align": "right", "weight": "bold", "scale": 1.4 }))
             .icons(outline("#ffffff", 2.0)),
     ]
@@ -240,7 +240,7 @@ fn gaming() -> Vec<Theme> {
         t("neon", Gaming, "minimal", Words("Neon", "Neón", "Floating black pill with a neon glow around it, glowing icons, CPU and GPU rings and the music.", "Píldora negra flotante con un brillo de neón alrededor, iconos que brillan, anillos de CPU y GPU y la música."))
             .colors(&["#00e5ff", "#ff2bd6", "#39ff14", "#a259ff", "#ff6a00", "#ff1744"])
             .set(neon("#040409", 0.92, 0.8))
-            .set(json!({ "iconSize": 24, "radius": 18, "startIcon": "Z LAG Dock", "startColor": "accent", "startMenu": "full", "previews": true, "peek": false, "notifyPanel": "Z LAG Dock", "panelOpacity": 0.94 }))
+            .set(json!({ "iconSize": 24, "radius": 18, "startIcon": "grid", "startColor": "accent", "startMenu": "full", "previews": true, "peek": false, "notifyPanel": "Z LAG Dock", "panelOpacity": 0.94 }))
             .clock(time24())
             .widgets(vec![rigs(&["cpu", "gpu"]), pads(false), music("bars")])
             .icons(glow("accent", 5.0)),
@@ -248,7 +248,7 @@ fn gaming() -> Vec<Theme> {
         t("synthwave", Gaming, "bar", Words("Synthwave", "Synthwave", "Violet bar with a neon glow, outlined icons, the music as a wave and hardware rings.", "Barra violeta con brillo de neón, iconos con contorno, la música en onda y anillos del equipo."))
             .colors(&["#ff2bd6", "#b026ff", "#ff7b00", "#00e5ff", "#ff3864", "#ffd319"])
             .set(neon("#1a0636", 0.86, 0.8))
-            .set(json!({ "iconSize": 24, "align": "left", "startIcon": "Z LAG Dock", "startColor": "accent", "startSeparator": false, "startMenu": "full", "indicator": "line", "previews": true, "peek": false, "notifyPanel": "Z LAG Dock" }))
+            .set(json!({ "iconSize": 24, "align": "left", "startIcon": "grid", "startColor": "accent", "startSeparator": false, "startMenu": "full", "indicator": "line", "previews": true, "peek": false, "notifyPanel": "Z LAG Dock" }))
             .clock(json!({ "show": "both", "hours": "24", "dateStyle": "numeric", "weekday": false, "layout": "stack", "align": "right", "weight": "normal", "scale": 1 }))
             .widgets(vec![music("wave"), rigs(&["cpu", "gpu", "ram"]), pads(false)])
             .icons(both(hue("accent"), outline("accent", 1.5))),
@@ -256,7 +256,7 @@ fn gaming() -> Vec<Theme> {
         t("arena", Gaming, "dock", Words("Arena", "Arena", "Neon bubbles for the apps and the tray, hardware rings, peripheral battery and no thumbnails.", "Burbujas de neón para las apps y la bandeja, anillos del equipo, batería de periféricos y sin miniaturas."))
             .colors(&["#ff1744", "#ff6a00", "#ffc400", "#00e676", "#2979ff", "#d500f9"])
             .set(neon("#07080f", 0.92, 0.45))
-            .set(json!({ "iconSize": 24, "radius": 8, "magnify": false, "spread": true, "splitStart": false, "splitTray": true, "startIcon": "Z LAG Dock", "startColor": "accent", "startSeparator": false, "startMenu": "full", "previews": false, "peek": false }))
+            .set(json!({ "iconSize": 24, "radius": 8, "magnify": false, "spread": true, "splitStart": false, "splitTray": true, "startIcon": "grid", "startColor": "accent", "startSeparator": false, "startMenu": "full", "previews": false, "peek": false }))
             .clock(json!({ "show": "time", "hours": "24" }))
             .widgets(vec![rigs(&["cpu", "gpu", "ram"]), pads(false)])
             .bubbles(&["system+peripherals", "main"]),
@@ -264,19 +264,19 @@ fn gaming() -> Vec<Theme> {
         t("stealth", Gaming, "minimal", Words("Stealth", "Sigilo", "Small black pill with a hint of neon, muted icons; peripherals only when one runs low.", "Píldora negra pequeña con un toque de neón e iconos apagados; los periféricos solo si les queda poca batería."))
             .colors(&["#39ff14", "#00e5ff", "#ff1744", "#ffc400", "#a259ff", "#ffffff"])
             .set(neon("#000000", 0.95, 0.2))
-            .set(json!({ "iconSize": 22, "radius": 12, "hoverLabel": false, "previews": false, "peek": false, "startIcon": "Z LAG Dock", "notifyPanel": "Z LAG Dock", "notifyCalendar": false }))
+            .set(json!({ "iconSize": 22, "radius": 12, "hoverLabel": false, "previews": false, "peek": false, "startIcon": "dots", "notifyPanel": "Z LAG Dock", "notifyCalendar": false }))
             .clock(time24())
             .widgets(vec![rigs(&["cpu", "gpu"]), pads(true)])
             .icons(hue("#8b93a1")),
         t("terminal", Gaming, "grid", Words("Terminal", "Terminal", "Black bar on top, green phosphor icons and text readings, like an old monitor.", "Barra negra arriba, iconos verde fósforo y lecturas en texto, como un monitor antiguo."))
             .set(solid("#010801", 0.97))
-            .set(json!({ "position": "top", "accent": "#33ff66", "iconSize": 20, "align": "left", "indicator": "line", "startIcon": "Z LAG Dock", "startSeparator": false, "startColor": "accent", "hoverLabel": false, "previews": false }))
+            .set(json!({ "position": "top", "accent": "#33ff66", "iconSize": 20, "align": "left", "indicator": "line", "startIcon": "grid", "startSeparator": false, "startColor": "accent", "hoverLabel": false, "previews": false }))
             .clock(json!({ "show": "time", "hours": "24", "seconds": true, "blink": true, "weekday": false }))
             .widgets(vec![widget("system", json!({ "show": ["cpu", "ram", "net"], "format": "text", "layout": "inline", "spacing": "wide" }))])
             .icons(hue("accent")),
         t("cyberpunk", Gaming, "bar", Words("Cyberpunk", "Cyberpunk", "Square warning-yellow bar with black icons and hardware bars.", "Barra recta amarillo de aviso con iconos negros y barras del equipo."))
             .set(solid("#fcee0a", 0.97))
-            .set(json!({ "accent": "#0b0b0b", "iconSize": 26, "radius": 0, "align": "left", "indicator": "line", "startIcon": "Z LAG Dock", "startColor": "#0b0b0b", "startMenu": "full", "hoverLabel": false, "trayHover": "square" }))
+            .set(json!({ "accent": "#0b0b0b", "iconSize": 26, "radius": 0, "align": "left", "indicator": "line", "startIcon": "grid", "startColor": "#0b0b0b", "startMenu": "full", "hoverLabel": false, "trayHover": "square" }))
             .clock(time24())
             .widgets(vec![system(&["cpu", "gpu", "ram"], "bars")])
             .icons(hue("#0b0b0b")),
@@ -297,7 +297,7 @@ fn minimal() -> Vec<Theme> {
             .icons(shadow()),
         t("paper", Minimal, "bar", Words("Paper", "Papel", "Flat warm white bar with ink-colored text and no decoration.", "Barra lisa blanco cálido con texto color tinta y sin adornos."))
             .set(solid("#faf8f3", 0.97))
-            .set(json!({ "accent": "#2f5d9e", "iconSize": 24, "radius": 0, "startIcon": "Z LAG Dock", "startSeparator": false, "startColor": "#2a2a2e", "startMenu": "grid", "align": "left" }))
+            .set(json!({ "accent": "#2f5d9e", "iconSize": 24, "radius": 0, "startIcon": "grid", "startSeparator": false, "startColor": "#2a2a2e", "startMenu": "grid", "align": "left" }))
             .clock(stacked()),
     ]
 }
@@ -308,7 +308,7 @@ fn palettes() -> Vec<Theme> {
         t("onecolor", Palettes, "minimal", Words("One color", "Un solo color", "Dark pill with your icons, Start and marks in the one color you pick.", "Píldora oscura con tus iconos, Inicio y las marcas del color que elijas."))
             .colors(&["#4f9dff", "#3ecf6e", "#ffb02e", "#ff5a5a", "#ff5fa2", "#a970ff"])
             .set(glass("#101114", 0.9, 3.0, 1.0, 0.0, 0.14, 0.0))
-            .set(json!({ "iconSize": 24, "radius": 20, "startIcon": "Z LAG Dock", "startColor": "accent", "notifyPanel": "Z LAG Dock" }))
+            .set(json!({ "iconSize": 24, "radius": 20, "startIcon": "grid", "startColor": "accent", "notifyPanel": "Z LAG Dock" }))
             .icons(hue("accent")),
         t("nord", Palettes, "dock", Words("Nord", "Nord", "Arctic blue-grey floating bar with frost-blue icons.", "Barra flotante gris azulado ártico con iconos azul escarcha."))
             .set(glass("#2e3440", 0.95, 3.0, 1.0, 0.0, 0.16, 0.0))
@@ -316,7 +316,7 @@ fn palettes() -> Vec<Theme> {
             .icons(hue("accent")),
         t("dracula", Palettes, "minimal", Words("Dracula", "Dracula", "Dark violet bubbles with purple icons and a pink Start.", "Burbujas violeta oscuro con iconos morados e Inicio rosa."))
             .set(solid("#282a36", 0.96))
-            .set(json!({ "accent": "#bd93f9", "iconSize": 24, "radius": 14, "splitStart": true, "splitTray": true, "startIcon": "Z LAG Dock", "startColor": "#ff79c6", "startMenu": "grid" }))
+            .set(json!({ "accent": "#bd93f9", "iconSize": 24, "radius": 14, "splitStart": true, "splitTray": true, "startIcon": "grid", "startColor": "#ff79c6", "startMenu": "grid" }))
             .clock(time_only())
             .icons(hue("#bd93f9")),
         t("catppuccin", Palettes, "minimal", Words("Catppuccin Mocha", "Catppuccin Mocha", "Soft mocha pill, mauve accent and a plate under each icon.", "Píldora mocha suave, acento malva y una placa bajo cada icono."))
@@ -331,7 +331,7 @@ fn palettes() -> Vec<Theme> {
             .icons(hue("#d79921")),
         t("tokyo", Palettes, "dock", Words("Tokyo Night", "Tokyo Night", "Indigo night glass with a violet glow around the icons.", "Cristal índigo nocturno con un resplandor violeta en los iconos."))
             .set(glass("#1a1b26", 0.92, 3.5, 1.3, 0.0, 0.16, 0.0))
-            .set(json!({ "accent": "#7aa2f7", "iconSize": 24, "radius": 16, "magnify": false, "spread": true, "startIcon": "Z LAG Dock", "startColor": "#bb9af7", "splitStart": true, "splitTray": true, "notifyPanel": "Z LAG Dock" }))
+            .set(json!({ "accent": "#7aa2f7", "iconSize": 24, "radius": 16, "magnify": false, "spread": true, "startIcon": "grid", "startColor": "#bb9af7", "splitStart": true, "splitTray": true, "notifyPanel": "Z LAG Dock" }))
             .clock(inline_date())
             .widgets(vec![quiet_music(180)])
             .icons(both(hue("accent"), glow("#bb9af780", 5.0))),
@@ -343,7 +343,7 @@ fn glassy() -> Vec<Theme> {
         // Drops of clear glass, each app on one of its own.
         t("liquid", Glassy, "minimal", Words("Liquid glass", "Cristal líquido", "Clear, thick glass that bends what's behind at its edges: Start, your apps, the time and the tray apart, and every icon on a glass square.", "Cristal grueso y transparente que dobla lo que hay detrás en los bordes: Inicio, tus apps, la hora y la bandeja por separado, y cada icono sobre un cuadrado de cristal."))
             .set(both(glass("#000000", 0.18, 0.0, 1.0, 0.0, 0.22, 0.0), json!({ "glass": { "liquid": 1.0 } })))
-            .set(json!({ "accent": "#ffffff", "iconSize": 32, "radius": 32, "splitStart": true, "splitTray": true, "startIcon": "Z LAG Dock", "startMenu": "grid", "notifyPanel": "Z LAG Dock" }))
+            .set(json!({ "accent": "#ffffff", "iconSize": 32, "radius": 32, "splitStart": true, "splitTray": true, "startIcon": "grid", "startMenu": "grid", "notifyPanel": "Z LAG Dock" }))
             .clock(time_only())
             .icons(plate("#ffffff2e", 1.0))
             .bubbles(&["main", "clock"]),
@@ -353,7 +353,7 @@ fn glassy() -> Vec<Theme> {
             .icons(both(hue("accent"), glow("#a56bff", 5.0))),
         t("frost-top", Glassy, "bar", Words("Frosted top", "Escarcha superior", "Frosted bar against the top edge: the blur does all the work.", "Barra esmerilada pegada arriba, donde el desenfoque lo hace todo."))
             .set(glass("#c9d6ee", 0.18, 6.0, 1.7, 0.0, 0.14, 0.0))
-            .set(json!({ "position": "top", "accent": "#8fb8ff", "iconSize": 24, "radius": 0, "startIcon": "Z LAG Dock", "startMenu": "windows" }))
+            .set(json!({ "position": "top", "accent": "#8fb8ff", "iconSize": 24, "radius": 0, "startIcon": "win11", "startMenu": "windows" }))
             .clock(inline_date()),
     ]
 }

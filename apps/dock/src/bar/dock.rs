@@ -2590,6 +2590,9 @@ impl Dock {
     /// Hiding by itself: one frame of going or coming back. `busy`: something of the bar's is open.
     /// When to look again (None: with the next event).
     pub fn tuck(&mut self, busy: bool, now: Instant, dt: f32) -> Option<Duration> {
+        // The edge band the pointer must be in to call the bar back: the same depth as the
+        // transparent gap the floating dock leaves at the screen edge (`EDGE_GAP`).
+        let gap_px = (EDGE_GAP * self.mon.scale).round() as i32;
         if self.smart {
             // Smart: up and on top until a maximized app has this monitor (or a fullscreen one:
             // `covered`), then away until that app lets go. To bring it back, the pointer must
@@ -2601,7 +2604,7 @@ impl Dock {
             let mut p = POINT::default();
             unsafe { _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) };
             let at_edge = {
-                let r = taskbar::strip_of(self.mon.rect, self.pos, 8);
+                let r = taskbar::strip_of(self.mon.rect, self.pos, gap_px);
                 (r.left..r.right).contains(&p.x) && (r.top..r.bottom).contains(&p.y)
             };
             let on_bar = self.pointer.is_some() || at_edge;
@@ -2626,13 +2629,15 @@ impl Dock {
         if self.grace.is_some_and(|g| now >= g) {
             self.grace = None;
         }
+        // How far the bar goes off screen, and the edge band that calls it back (`gap_px`: the
+        // same transparent bottom gap the floating dock leaves, `EDGE_GAP`).
         let deep = ((self.bar_h + 2.0 * self.gap) * self.mon.scale).round() as i32;
-        let line = taskbar::strip_of(m, at, 2);
+        let line = taskbar::strip_of(m, at, gap_px);
         let near = {
             // Auto: only the screen edge band brings the bar back, like the Windows taskbar.
             // While visible, being over the bar keeps it (busy covers pointer/menus/drag).
             let r = if self.tuck.gone {
-                taskbar::strip_of(m, at, 8)
+                taskbar::strip_of(m, at, gap_px)
             } else {
                 taskbar::strip_of(m, at, deep)
             };

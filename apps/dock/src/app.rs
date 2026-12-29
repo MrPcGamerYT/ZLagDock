@@ -673,28 +673,10 @@ impl App {
                         self.menu.show(items, at, &self.settings);
                     }
                     Some(Action::StartHover) => {
-                        if !self.menu.is_open() && !self.start_menu.is_open() {
-                            let ctx = d.tray_ctx();
-                            let k = ctx.scale;
-                            let icon = self.settings.icon_size;
-                            let w = (icon * k).round() as i32;
-                            let x = d.start_x();
-                            let bar = ctx.bar;
-                            let at = RECT {
-                                left: x,
-                                top: bar.top,
-                                right: x + w,
-                                bottom: bar.bottom,
-                            };
-                            let text = if crate::lang::is_es(&self.settings.lang) {
-                                "Menú de inicio".to_string()
-                            } else {
-                                "Start menu".to_string()
-                            };
-                            self.tray.show_bar_tip(text, at, ctx);
-                        }
+                        // No tooltip on Start: the icon itself is the label.
                     }
                     Some(Action::Hover(i)) => {
+                        // Keep any Start tooltip off while the pointer moves over a tile.
                         self.tray.hide_bar_tip();
                         if !self.menu.is_open() {
                             self.apps.hover(&d.mon.key, i);
