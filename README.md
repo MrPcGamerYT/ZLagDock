@@ -1,29 +1,31 @@
 <div align="center">
 
-<img src="docs/media/banner.svg" alt="Z LAG Dock: taskbar, Start and notifications, rebuilt your way" width="100%">
+<img src="docs/media/banner.svg" alt="Z LAG Dock: every Windows taskbar, and a dock" width="100%">
 
-**Every Windows taskbar. And a dock. And the Start menu, tray and notifications to go with it.**
+### Your taskbar, your Start menu, your notifications. Rebuilt in Rust.
 
 Z LAG Dock replaces Windows' taskbar, Start menu, tray and notification banners with its own, and
-every piece of them is yours to change: how it looks, what's on the bar, what Start finds.
+every piece is yours to change: how it looks, what's on the bar, what Start finds.
 
 <a href="https://github.com/MrPcGamerYT/ZLagDock/releases/latest"><img src="docs/media/button-download.svg" alt="Download for Windows" height="48"></a>&nbsp;&nbsp;
 <a href="https://buymeacoffee.com/joancabrera"><img src="docs/media/button-coffee.svg" alt="Buy me a coffee" height="48"></a>
 
-[![Latest release](https://img.shields.io/github/v/release/MrPcGamerYT/ZLagDock?include_prereleases&label=release&color=0078D4)](https://github.com/MrPcGamerYT/ZLagDock/releases)
-[![Build](https://github.com/MrPcGamerYT/ZLagDock/actions/workflows/build.yml/badge.svg)](https://github.com/MrPcGamerYT/ZLagDock/actions/workflows/build.yml)
-[![Downloads](https://img.shields.io/github/downloads/MrPcGamerYT/ZLagDock/total?color=2ea44f)](https://github.com/MrPcGamerYT/ZLagDock/releases)
-![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/Z LAG Dock/)
+<br>
 
-[**Install**](#install) · [Why Z LAG Dock](#why-Z LAG Dock) · [Features](#features) · [FAQ](#faq) · [Security and privacy](#security-and-privacy) · [Build from source](#build-from-source) · [Roadmap](ROADMAP.md)
+[![Release](https://img.shields.io/github/v/release/MrPcGamerYT/ZLagDock?include_prereleases&label=release&color=2563ff)](https://github.com/MrPcGamerYT/ZLagDock/releases)
+[![CI](https://github.com/MrPcGamerYT/ZLagDock/actions/workflows/ci.yml/badge.svg)](https://github.com/MrPcGamerYT/ZLagDock/actions/workflows/ci.yml)
+[![Downloads](https://img.shields.io/github/downloads/MrPcGamerYT/ZLagDock/total?color=2ea44f)](https://github.com/MrPcGamerYT/ZLagDock/releases)
+![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-2563ff)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/Z%20LAG%20Dock/)
+
+[**Install**](#install) · [Why](#why-z-lag-dock) · [Features](#features) · [Designs](#designs) · [FAQ](#faq) · [Privacy](#security-and-privacy) · [Build](#build-from-source) · [Roadmap](ROADMAP.md)
 
 <img src="docs/media/showcase.webp" alt="Z LAG Dock in motion: the bar changes from Windows 7 to 8.1, 10, 11 and a dock, then folders, widgets, Start, search and replying from a notification" width="100%">
 
-<img src="docs/media/shots/templates.jpg" alt="Seven of the designs: Windows 7, 10 and 11, Dock, Bar, Grid and Minimal" width="100%">
-
 </div>
+
+<img src="docs/media/divider.svg" alt="" width="100%">
 
 ## Install
 
@@ -33,8 +35,8 @@ Open **PowerShell** and paste:
 irm https://raw.githubusercontent.com/MrPcGamerYT/ZLagDock/main/install.ps1 | iex
 ```
 
-That's it: Z LAG Dock installs for your user (no admin rights), starts, and opens with Windows. Run
-the same command again to update, repair or uninstall it.
+Z LAG Dock installs for your user (no admin rights), starts, and opens with Windows. Run the same
+command again to update, repair or uninstall it.
 
 <details>
 <summary>What the command does, and its options</summary>
@@ -70,6 +72,8 @@ releases (`0.5.0`) are the tested ones.
 Then right-click the bar → **Settings** to pick a design. Z LAG Dock tells you when a new version is
 out and updates itself in one click.
 
+<img src="docs/media/divider.svg" alt="" width="100%">
+
 ## Why Z LAG Dock
 
 - **Every Windows, not a macOS clone.** Windows 7, 8.1, 10 and 11 as they were, plus a floating
@@ -95,6 +99,8 @@ out and updates itself in one click.
 
 <sub>From each product's own page, December 2026. Something out of date? Open an issue.</sub>
 
+<img src="docs/media/divider.svg" alt="" width="100%">
+
 ## Features
 
 <img src="docs/media/shots/hero.jpg" alt="A floating glass dock with magnified icons and widget bubbles on a Windows desktop" width="100%">
@@ -108,7 +114,8 @@ out and updates itself in one click.
   grid, a stack, a fan or an icon, with its own name, colour and icon. It opens on the bar or as
   a panel.
 - **Start.** Windows 7, Windows 10, Windows 8.1's Start screen, a grid, full screen, a quick
-  search box, a dashboard or a side panel, on the Win key. Search finds apps, Settings pages, files and folders, and the text inside files.
+  search box, a dashboard or a side panel, on the Win key. Search finds apps, Settings pages, files
+  and folders, and the text inside files.
 - **Tray and notifications.** Every tray icon, Windows' own panels or Z LAG Dock's, notification
   banners with quick reply, a volume indicator, Windows 8.1's charms bar.
 - **Widgets.** Clock, music, volume, system, battery, network, weather, AI usage, displays,
@@ -119,7 +126,7 @@ out and updates itself in one click.
 - **14 languages.** English, Español, Deutsch, Français, Italiano, Português, Nederlands,
   Polski, Türkçe, Русский, Українська, 日本語, 中文 and 한국어.
 
-### Designs
+## Designs
 
 | Design | What you get |
 | --- | --- |
@@ -132,10 +139,10 @@ out and updates itself in one click.
 | **Minimal** | A small floating dock with just the time |
 
 Shapes (centred, full width, edge to edge; top or bottom), bubbles for Start, the tray or widgets,
-icon size, corners, indicators, six looks (Liquid Glass with edges that bend what's behind, Clear, Frosted, Midnight, Black, White)
-with your accent colour, tint, blur and opacity. Any app can take a name and icon of your own,
-with an outline, glow, shadow, background or one colour, and a global look gives those effects
-to every app at once (the ones you change apart keep theirs).
+icon size, corners, indicators, and six looks (Liquid Glass with edges that bend what's behind,
+Clear, Frosted, Midnight, Black, White) with your accent colour, tint, blur and opacity. Any app can
+take a name and icon of your own, with an outline, glow, shadow, background or one colour, and a
+global look gives those effects to every app at once (the ones you change apart keep theirs).
 
 <img src="docs/media/shots/styles.jpg" alt="The same dock in the six styles" width="100%">
 
@@ -231,6 +238,8 @@ beside it.
 
 <img src="docs/media/shots/settings.jpg" alt="Z LAG Dock Settings on the Templates page: Windows 7, 8.1, 10 and 11" width="100%">
 
+<img src="docs/media/divider.svg" alt="" width="100%">
+
 ## Light on your PC
 
 The bar and Settings are native Rust + [Slint](https://slint.dev): no web view, and events
@@ -241,6 +250,8 @@ instead of polling.
 | ~26 MB | 0 % | ~0.2 % |
 
 <sub>Measured on the maintainer's PC. Settings only runs while its window is open.</sub>
+
+<img src="docs/media/divider.svg" alt="" width="100%">
 
 ## FAQ
 
@@ -296,20 +307,25 @@ return.
 
 </details>
 
+<img src="docs/media/divider.svg" alt="" width="100%">
+
 ## Security and privacy
 
 - **No accounts, no telemetry.** Z LAG Dock connects to GitHub (updates), [Open-Meteo](https://open-meteo.com)
   (weather), your AI providers (AI usage widget, with the sign-ins their apps keep on your PC, or
-  keys kept in Windows' Credential Manager; a second account's sign-in stays in Z LAG Dock's own folder until you use that account), and the calendars you add (meetings widget). Outlook and
+  keys kept in Windows' Credential Manager; a second account's sign-in stays in Z LAG Dock's own
+  folder until you use that account), and the calendars you add (meetings widget). Outlook and
   Logitech G HUB are read on your own PC, never online.
 - **Built in the open.** Every release is built from this repository by
-  [GitHub Actions](.github/workflows/build.yml), never on a personal machine.
+  [GitHub Actions](.github/workflows/release.yml), never on a personal machine.
 
 ### Code signing
 
 Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 [SignPath Foundation](https://signpath.org), once the project is approved; until then releases
 are unsigned. Author, reviewer and approver: [Joansitoh](https://github.com/Joansitoh).
+
+<img src="docs/media/divider.svg" alt="" width="100%">
 
 ## Build from source
 
@@ -318,12 +334,12 @@ You need Windows 10 or 11 (x64), [Rust](https://rustup.rs) (MSVC), and
 
 ```sh
 git clone https://github.com/MrPcGamerYT/ZLagDock.git
-cd Z LAG Dock
+cd ZLagDock
 cargo run -p zlagdock-dock --profile quick -- --dev-overlay   # the bar, without touching your taskbar
 cargo run -p zlagdock-dock --profile quick -- --settings      # Settings
-cargo test -p zlagdock-core -p zlagdock-dock                    # tests
+cargo test -p zlagdock-core -p zlagdock-dock                  # tests
 cargo build --release -p zlagdock-dock                        # then the installer:
-makensis -DVERSION=6.6.0 installer\installer.nsi           # target/release/bundle/nsis/ZLagDock_0.4.0_x64-setup.exe
+makensis -DVERSION=<version> installer\installer.nsi
 ```
 
 | Folder | |
@@ -333,12 +349,17 @@ makensis -DVERSION=6.6.0 installer\installer.nsi           # target/release/bund
 | [`installer`](installer) | The NSIS installer, and [`install.ps1`](install.ps1) the one-line install |
 
 How it all fits together: [docs/architecture.md](docs/architecture.md) (Spanish). What's next:
-[ROADMAP.md](ROADMAP.md). Want to help? Read [CONTRIBUTING.md](CONTRIBUTING.md); `scripts\new-widget.ps1` scaffolds a widget. Translations
-live in [`apps/dock/lang`](apps/dock/lang): one JSON file per language, English text → translation;
-`node scripts/i18n-extract.mjs` lists every text. Fixes from native speakers are very welcome.
+[ROADMAP.md](ROADMAP.md). Want to help? Read [CONTRIBUTING.md](CONTRIBUTING.md); `scripts\new-widget.ps1`
+scaffolds a widget. Translations live in [`apps/dock/lang`](apps/dock/lang): one JSON file per
+language, English text → translation; `node scripts/i18n-extract.mjs` lists every text. Fixes from
+native speakers are very welcome.
+
+<img src="docs/media/divider.svg" alt="" width="100%">
 
 ## License
 
 [MIT](LICENSE) © Joansitoh and Z LAG Dock contributors. [Third-party notices](THIRD-PARTY.md).
 
+<div align="center">
 <a href="https://slint.dev"><img src="docs/media/made-with-slint.png" alt="Made with Slint" height="64"></a>
+</div>
