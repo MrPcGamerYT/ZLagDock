@@ -28,7 +28,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CHILDID_SELF, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_NAMECHANGE,
-    EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, OBJID_WINDOW,
+    EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, OBJID_WINDOW,
     EVENT_SYSTEM_FOREGROUND, EnumWindows, GW_OWNER, WINEVENT_OUTOFCONTEXT, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindow,
     GetClientRect, GetPropW, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, GWL_STYLE, IsIconic,
     IsWindowVisible, IsZoomed, PostMessageW, SW_MINIMIZE, WindowFromPoint, SW_SHOWNORMAL,
@@ -1139,6 +1139,14 @@ static START_GONE: AtomicBool = AtomicBool::new(false);
 /// asked for (`start_menu`) is shut, and `take_start_shut` tells.
 pub fn replace_start(on: bool) {
     REPLACES.store(on, Ordering::Relaxed);
+    // Start already in front when Z LAG Dock's replaces it (at boot, or a settings change): shut it
+    // without opening Z LAG Dock's, like the Windows taskbar is kept away at boot.
+    if on {
+        let fg = unsafe { GetForegroundWindow() };
+        if !fg.is_invalid() && is_start_host(fg) {
+            shut_stray_start(false);
+        }
+    }
 }
 
 /// Windows' Start or its search came to the front unasked, though Z LAG Dock's Start replaces it: a Win
@@ -1149,7 +1157,7 @@ pub fn replace_start(on: bool) {
 /// launcher says it is Start, and only the launcher tells (Windows 11 26H2 draws Start in the
 /// search's process). Then until the front is somebody else's: an elevated window may get it back
 /// without an event for us.
-fn shut_stray_start() {
+fn shut_stray_start(open_ours: bool) {
     use windows::Win32::System::Com::CoUninitialize;
     let until = |tries: u32, f: &dyn Fn() -> bool| (0..tries).any(|_| f() || { thread::sleep(Duration::from_millis(10)); false });
     thread::spawn(move || unsafe {
@@ -1157,7 +1165,9 @@ fn shut_stray_start() {
         let elsewhere = || { let h = GetForegroundWindow(); !h.is_invalid() && !is_start_host(h) };
         if until(50, &dismiss_start) && until(200, &elsewhere) {
             START_OPEN.store(false, Ordering::SeqCst);
-            START_GONE.store(true, Ordering::Release);
+            if open_ours {
+                START_GONE.store(true, Ordering::Release);
+            }
             emit(Event::Foreground(GetForegroundWindow().0 as isize));
         }
         if com {
@@ -1209,10 +1219,21 @@ pub fn watch_start() {
         // Not one that was asked for, nor Start back from its own search.
         let asked = START_ASKED.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < Duration::from_secs(5));
         if open && !was && !asked && REPLACES.load(Ordering::Relaxed) {
-            shut_stray_start();
+            shut_stray_start(true);
         }
         URGENT.store(true, Ordering::Release);
         wake();
+    }
+    /// Windows' Start shown though Z LAG Dock's replaces it: shut it as it shows, like the taskbar
+    /// is tucked back whenever it shows at boot (`taskbar::tuck`).
+    unsafe extern "system" fn on_start_show(_: HWINEVENTHOOK, _: u32, h: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
+        if id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32 || START_OPEN.load(Ordering::SeqCst) || !REPLACES.load(Ordering::Relaxed) || !is_start_host(h) {
+            return;
+        }
+        let asked = START_ASKED.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < Duration::from_secs(5));
+        if !asked {
+            shut_stray_start(true);
+        }
     }
     /// Windows appearing, closing, retitling, (un)minimizing, moving between monitors or desktops.
     unsafe extern "system" fn on_change(_: HWINEVENTHOOK, _: u32, _: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
@@ -1222,6 +1243,7 @@ pub fn watch_start() {
     }
     unsafe {
         SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT);
+        SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_start_show), 0, 0, WINEVENT_OUTOFCONTEXT);
         for (lo, hi) in [
             (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
