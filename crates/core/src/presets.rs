@@ -86,7 +86,7 @@ pub static TEMPLATES: LazyLock<Vec<Template>> = LazyLock::new(|| {
             merge(&[
                 &flat,
                 &aero,
-                &json!({ "iconSize": 26, "align": "left", "startIcon": "orb", "startMenu": "classic", "style": "custom",
+                &json!({ "iconSize": 26, "align": "left", "startIcon": "Z LAG Dock", "startMenu": "classic", "style": "custom",
                          "glass": glass("frosted", json!({ "tint": "#4a6a8f", "tintAlpha": 0.45 })) }),
             ]),
             // Time over the date, centred, plain weight.
@@ -102,7 +102,7 @@ pub static TEMPLATES: LazyLock<Vec<Template>> = LazyLock::new(|| {
             merge(&[
                 &flat,
                 &metro,
-                &json!({ "iconSize": 32, "align": "left", "startIcon": "win8", "startMenu": "win8", "style": "custom",
+                &json!({ "iconSize": 32, "align": "left", "startIcon": "Z LAG Dock", "startMenu": "win8", "style": "custom",
                          "glass": glass("clear", json!({ "tint": "#4617b4", "tintAlpha": 0.61, "blur": 0, "sat": 1, "glow": 0, "edge": 0 })) }),
             ]),
             stacked("center", 1.1),
@@ -114,7 +114,7 @@ pub static TEMPLATES: LazyLock<Vec<Template>> = LazyLock::new(|| {
             merge(&[
                 &flat,
                 &modern,
-                &json!({ "trayStyle": "win10", "showDesktop": true, "align": "left", "startIcon": "win10", "startMenu": "win10", "indicator": "line",
+                &json!({ "trayStyle": "win10", "showDesktop": true, "align": "left", "startIcon": "Z LAG Dock", "startMenu": "win10", "indicator": "line",
                          "hoverLabel": false, "previews": true, "previewDelay": 400, "style": "black", "glass": glass("black", json!({})) }),
             ]),
             stacked("right", 1.0),
@@ -122,11 +122,11 @@ pub static TEMPLATES: LazyLock<Vec<Template>> = LazyLock::new(|| {
         t(
             "win11",
             true,
-            json!({ "align": "center", "floating": false, "startIcon": "win11", "startMenu": "windows" }),
+            json!({ "align": "center", "floating": false, "startIcon": "Z LAG Dock", "startMenu": "windows" }),
             merge(&[
                 &flat,
                 &modern,
-                &json!({ "align": "center", "spread": true, "startIcon": "win11", "startMenu": "windows", "style": "midnight", "glass": glass("midnight", json!({})) }),
+                &json!({ "align": "center", "spread": true, "startIcon": "Z LAG Dock", "startMenu": "windows", "style": "midnight", "glass": glass("midnight", json!({})) }),
             ]),
             both.clone(),
         ),
@@ -138,7 +138,7 @@ pub static TEMPLATES: LazyLock<Vec<Template>> = LazyLock::new(|| {
                 &modern,
                 &dock_layout(false),
                 &solo,
-                &json!({ "magnify": false, "iconSize": 20, "radius": 4, "startIcon": "orb", "startSeparator": true, "startMenu": "classic" }),
+                &json!({ "magnify": false, "iconSize": 20, "radius": 4, "startIcon": "Z LAG Dock", "startSeparator": true, "startMenu": "classic" }),
             ]),
             stacked("right", 1.0),
         ),
@@ -150,7 +150,7 @@ pub static TEMPLATES: LazyLock<Vec<Template>> = LazyLock::new(|| {
                 &modern,
                 &dock_layout(true),
                 &solo,
-                &json!({ "magnify": true, "iconSize": 28, "radius": 22, "startIcon": "grid", "startSeparator": true, "startMenu": "windows" }),
+                &json!({ "magnify": true, "iconSize": 28, "radius": 22, "startIcon": "Z LAG Dock", "startSeparator": true, "startMenu": "windows" }),
             ]),
             both.clone(),
         ),
@@ -162,7 +162,7 @@ pub static TEMPLATES: LazyLock<Vec<Template>> = LazyLock::new(|| {
                 &modern,
                 &dock_layout(true),
                 &solo,
-                &json!({ "magnify": false, "iconSize": 22, "radius": 14, "startIcon": "dots", "startSeparator": false, "startMenu": "windows" }),
+                &json!({ "magnify": false, "iconSize": 22, "radius": 14, "startIcon": "Z LAG Dock", "startSeparator": false, "startMenu": "windows" }),
             ]),
             both.clone(),
         ),
@@ -174,7 +174,7 @@ pub static TEMPLATES: LazyLock<Vec<Template>> = LazyLock::new(|| {
                 &modern,
                 &dock_layout(true),
                 &solo,
-                &json!({ "magnify": false, "iconSize": 28, "radius": 22, "startIcon": "grid", "startSeparator": true, "startMenu": "windows",
+                &json!({ "magnify": false, "iconSize": 28, "radius": 22, "startIcon": "Z LAG Dock", "startSeparator": true, "startMenu": "windows",
                          "splitStart": true, "splitTray": true, "expandWidgets": true }),
             ]),
             both.clone(),
@@ -188,7 +188,7 @@ pub static TEMPLATES: LazyLock<Vec<Template>> = LazyLock::new(|| {
                 &modern,
                 &dock_layout(false),
                 &solo,
-                &json!({ "magnify": false, "iconSize": 24, "radius": 0, "startIcon": "grid", "startSeparator": true, "startMenu": "grid" }),
+                &json!({ "magnify": false, "iconSize": 24, "radius": 0, "startIcon": "Z LAG Dock", "startSeparator": true, "startMenu": "grid" }),
             ]),
             both,
         ),
@@ -218,9 +218,12 @@ pub fn apply(s: &Settings, tp: &Template) -> Settings {
         o.extend(tp.set.clone());
     }
     let Ok(mut out) = serde_json::from_value::<Settings>(v) else { return s.clone() };
-    // The user's own Start image survives a design (e.g. a Windows 7 orb picture they chose).
+    // The user's own Start image survives a design (e.g. a Windows 7 orb picture they chose);
+    // every preset design shows Z LAG Dock's own Start icon otherwise.
     if s.start_icon == "custom" && !s.start_image.is_empty() {
         out.start_icon = "custom".into();
+    } else {
+        out.start_icon = "Z LAG Dock".into();
     }
     for w in out.widgets.iter_mut().filter(|w| w.kind == "clock" && w.place == Place::Tray) {
         let mut o = w.opts.as_object().cloned().unwrap_or_default();
@@ -519,8 +522,11 @@ pub fn apply_theme(s: &Settings, th: &Theme, color: Option<&str>, defaults: &dyn
     if let Ok(x) = serde_json::from_value::<Settings>(v) {
         out = x;
     }
+    // Every full template shows Z LAG Dock's own Start icon too (the user's own image stays).
     if own_start {
         out.start_icon = "custom".into();
+    } else {
+        out.start_icon = "Z LAG Dock".into();
     }
     if let Some(look) = th.icons.as_ref().and_then(|l| serde_json::from_value::<AppLook>(l.clone()).ok()) {
         out.app_looks.insert(settings::ALL_APPS.into(), look);
@@ -839,6 +845,8 @@ mod tests {
             one_of(&s.tray_hover, &["soft", "square", "circle", "none"]);
             one_of(&s.start_menu, &["windows", "classic", "grid", "full", "search", "board", "side", "bento", "win10", "win8"]);
             one_of(&s.start_icon, &["grid", "win11", "win10", "win8", "dots", "orb", "Z LAG Dock"]);
+            // Every preset template shows Z LAG Dock's own Start icon.
+            assert_eq!(s.start_icon, "Z LAG Dock", "{id}: Start icon");
             one_of(&s.start_position, &["", "button", "left", "center", "right"]);
             one_of(&s.notify_panel, &["windows", "Z LAG Dock"]);
             one_of(&s.notify_style, &["modern", "win7", "win8", "win10"]);

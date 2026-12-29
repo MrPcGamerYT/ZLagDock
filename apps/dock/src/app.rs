@@ -673,7 +673,7 @@ impl App {
                         self.menu.show(items, at, &self.settings);
                     }
                     Some(Action::StartHover) => {
-                        // No tooltip on Start: the icon itself is the label.
+                        // Start's hover label is the tile's own (tiles.rs): no bar tooltip on top.
                     }
                     Some(Action::Hover(i)) => {
                         // Keep any Start tooltip off while the pointer moves over a tile.

@@ -393,13 +393,12 @@ export component DockUi inherits Window {
         property <length> c: top ? bar-y + vpad + h.size + 8px : bar-y + bar-h - vpad - h.size - 8px - (vert ? self.width : self.height);
         x: vert ? c : clamp(h.x + h.size / 2 - self.width / 2, 4px, root.width - self.width - 4px);
         y: vert ? clamp(h.x + h.size / 2 - self.height / 2, 4px, root.height - self.height - 4px) : c;
-        // Start (tile 0) shows no label: the icon itself is the label.
-        opacity: hov > 0 && hover-label && (folder-label || h.fold == 0) ? 1 : 0;
+        opacity: hov >= 0 && hover-label && (folder-label || h.fold == 0) ? 1 : 0;
         // Hidden = not visited: its text isn't re-measured on every frame of the magnifier.
         visible: self.opacity > 0;
         animate opacity {
             duration: 100ms;
-            delay: hov > 0 ? 140ms : 0ms;
+            delay: hov >= 0 ? 140ms : 0ms;
         }
         background: #161820e0;
         border-radius: 7px;
