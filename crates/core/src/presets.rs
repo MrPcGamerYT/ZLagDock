@@ -839,6 +839,8 @@ mod tests {
             one_of(&s.tray_hover, &["soft", "square", "circle", "none"]);
             one_of(&s.start_menu, &["windows", "classic", "grid", "full", "search", "board", "side", "bento", "win10", "win8"]);
             one_of(&s.start_icon, &["grid", "win11", "win10", "win8", "dots", "orb", "Z LAG Dock"]);
+            // Templates keep their own Start icon: none falls back to Z LAG Dock's logo.
+            assert!(s.start_icon != "Z LAG Dock", "{id}: Start icon is the Z logo");
             one_of(&s.start_position, &["", "button", "left", "center", "right"]);
             one_of(&s.notify_panel, &["windows", "Z LAG Dock"]);
             one_of(&s.notify_style, &["modern", "win7", "win8", "win10"]);
