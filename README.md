@@ -162,8 +162,6 @@ like, and each can have its own name, colour, emoji or image. It opens on the ba
 sliding out beside it, or as a panel over it; on click or on hover, one at a time if you want.
 Apps that are running stay inside their folder or come out to the bar.
 
-<img src="docs/media/shots/previews.jpg" alt="Window thumbnails over the bar, with one window shown through peek" width="100%">
-
 </details>
 
 <details>
