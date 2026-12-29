@@ -67,7 +67,8 @@ export component NewsSheet inherits KitSheet {
             }
         }
     }
-    // As tall as the changes, scrolling when the window is shorter.
+    // As tall as the changes, scrolling when the window is shorter. Clippable rows let the sheet
+    // be short when there is little to say, and still scroll when the window is shorter.
     fl := Flickable {
         vertical-stretch: 1;
         min-height: 0px;
@@ -76,13 +77,14 @@ export component NewsSheet inherits KitSheet {
         list := VerticalLayout {
             width: fl.width;
             padding-top: 14px;
-            padding-right: 28px;
+            padding-right: 20px;
             padding-bottom: 22px;
-            padding-left: 28px;
+            padding-left: 20px;
             spacing: 20px;
-            for it in News.items: HorizontalLayout {
-                spacing: 14px;
-                VerticalLayout {
+            for it in News.items: Clippable {
+                HorizontalLayout {
+                    spacing: 14px;
+                    VerticalLayout {
                     padding-top: 1px;
                     alignment: start;
                     KitIcon {
