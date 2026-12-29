@@ -699,7 +699,7 @@ impl Default for Settings {
             update_told: String::new(),
             split_tray: false,
             floating: true,
-            start_icon: "grid".into(),
+            start_icon: "Z LAG Dock".into(),
             start_image: String::new(),
             start_color: "auto".into(),
             start_menu: "grid".into(),
@@ -772,11 +772,10 @@ impl Default for Settings {
 /// tray icon taken out onto the bar (`awake_icon`). 5: the clock's panel starts with the time, the
 /// date and the week too (`fuller_clock`), and the AI usage panel says what's left. 6: the sound
 /// panel's header naming the output device goes. 7: `hide_mode` (`smart` / `auto` / `never`) from
-/// the old auto-hide switch, and the Quick Settings icons' click "auto". 8: Z LAG Dock's Alt+Tab is
-/// the default. 9: `shell_transparency` is File Explorer windows'
-/// opacity (default 0.7) and no longer fades Z LAG Dock's own bar and panels. 10: the Start
-/// button's default icon is the grid again (templates keep their own icons, not Z LAG Dock's logo).
-pub const SCHEMA: u32 = 10;
+/// the old auto-hide switch, and the Quick Settings icons' click "auto". 8: Z LAG Dock's Alt+Tab and
+/// its own Start button icon are the defaults. 9: `shell_transparency` is File Explorer windows'
+/// opacity (default 0.7) and no longer fades Z LAG Dock's own bar and panels.
+pub const SCHEMA: u32 = 9;
 
 impl Settings {
     /// Previews (nightly builds) are offered as updates, not only stable releases.
@@ -1034,17 +1033,18 @@ pub fn parse(text: Option<&str>) -> Settings {
         }
     }
     if !(schema >= 8.0) {
-        // Alt+Tab is Z LAG Dock's by default now (it was Windows'). A file that never changed it
-        // takes the new default.
+        // Alt+Tab is Z LAG Dock's by default now (it was Windows'), and so is the Start button's
+        // icon: Z LAG Dock's (it was the grid of dots). A file that never changed them takes the
+        // new defaults.
         if saved.get("altTab").is_none_or(|v| v == &Value::Bool(false)) {
             s.alt_tab = true;
         }
-    }
-    if !(schema >= 10.0) {
-        // Schema 8 and 9 defaulted the Start button to Z LAG Dock's logo, and templates set it.
-        // It is the grid again; a saved logo goes back to it.
-        if s.start_icon == "Z LAG Dock" {
-            s.start_icon = "grid".into();
+        if saved
+            .get("startIcon")
+            .and_then(Value::as_str)
+            .is_none_or(|v| v == "grid")
+        {
+            s.start_icon = "Z LAG Dock".into();
         }
     }
     if !(schema >= 9.0) {
@@ -1890,7 +1890,7 @@ mod tests {
         assert!(
             !fresh.magnify
                 && fresh.start_separator
-                && fresh.start_icon == "grid"
+                && fresh.start_icon == "Z LAG Dock"
                 && fresh.start_menu == "grid"
         );
         // Alt+Tab is Z LAG Dock's from a fresh install; an older file that had it off takes it on.
@@ -1898,17 +1898,9 @@ mod tests {
             fresh.alt_tab
                 && parse(Some(r#"{"schema":7,"altTab":false,"startIcon":"grid"}"#)).alt_tab
         );
-        assert!(
-            parse(Some(r#"{"schema":7,"startIcon":"grid"}"#)).start_icon == "grid"
-        );
+        assert!(parse(Some(r#"{"schema":7,"startIcon":"grid"}"#)).start_icon == "Z LAG Dock");
         assert!(
             parse(Some(r#"{"schema":8,"altTab":false,"startIcon":"grid"}"#)).start_icon == "grid"
-        );
-        assert!(
-            parse(Some(r#"{"schema":9,"startIcon":"Z LAG Dock"}"#)).start_icon == "grid"
-        );
-        assert!(
-            parse(Some(r#"{"schema":10,"startIcon":"Z LAG Dock"}"#)).start_icon == "Z LAG Dock"
         );
         assert!(!parse(Some(r#"{"schema":8,"altTab":false}"#)).alt_tab);
         assert_eq!(

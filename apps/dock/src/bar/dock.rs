@@ -1146,7 +1146,7 @@ impl Dock {
             &self.tiles,
             apps,
             &self.mon.key,
-            crate::lang::tr(self.es)("Start menu", "Men\u00fa Inicio"),
+            crate::lang::tr(self.es)("Start menu", "Menú Inicio"),
             &self.ui,
             self.icon,
             self.tile + GAP,
