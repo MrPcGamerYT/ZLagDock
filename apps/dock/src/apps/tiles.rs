@@ -48,7 +48,7 @@ impl Tiles {
 
     /// The apps changed: bring the model and the animation state up to date. Only what differs is
     /// written to the model (an active-app change touches two rows, a title change one).
-    pub fn apply(&mut self, model: &VecModel<Tile>, apps: &Apps, key: &str, ui: &DockUi, icon: f32, pitch: f32) {
+    pub fn apply(&mut self, model: &VecModel<Tile>, apps: &Apps, key: &str, start_name: &str, ui: &DockUi, icon: f32, pitch: f32) {
         let list = apps.view(key);
         self.src.clear();
         self.src.push(Default::default());
@@ -92,7 +92,7 @@ impl Tiles {
         let row = |i: usize, old: Option<Tile>| -> Tile {
             let (x, size, dy) = old.map_or((0.0, icon, 0.0), |o| (o.x, o.size, o.dy));
             match i.checked_sub(1).map(|i| &list[i]) {
-                None => Tile { name: "Inicio".into(), kind: 1, x, size, dy, a: 1.0, active: -1, ..Default::default() },
+                None => Tile { name: start_name.into(), kind: 1, x, size, dy, a: 1.0, active: -1, ..Default::default() },
                 Some(t) => Tile {
                     img: t.img.clone(),
                     room: t.room,
@@ -123,7 +123,8 @@ impl Tiles {
         let sigs: Vec<(u64, Band)> = std::iter::once((0, Band::default())).chain(list.iter().map(|t| (flags(t), t.band.clone()))).collect();
         if same_ids && model.row_count() == n {
             for i in 0..n {
-                let name_changed = i > 0 && model.row_data(i).is_some_and(|r| r.name.as_str() != &*list[i - 1].name);
+                let want_name = if i == 0 { start_name } else { &*list[i - 1].name };
+                let name_changed = model.row_data(i).is_some_and(|r| r.name.as_str() != want_name);
                 if sigs[i] != self.sigs[i] || name_changed {
                     model.set_row_data(i, row(i, model.row_data(i)));
                 }

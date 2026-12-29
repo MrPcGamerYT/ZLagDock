@@ -465,6 +465,8 @@ pub struct Dock {
     grab: Option<(arrange::Grab, f32, f32)>,
     /// They stay put (`lockBar`).
     locked: bool,
+    /// The UI language is Spanish: the Start tile's hover label.
+    es: bool,
     /// Spread: the main bar centred (0) or next to the bubbles at its left / right edge (-1 / 1), from `align`.
     main_at: i32,
     /// Too many apps for the room the bar has: they show in a stretch of whole slots (`view`: window
@@ -676,6 +678,7 @@ impl Dock {
             arr: None,
             grab: None,
             locked: false,
+            es: false,
             main_at: 0,
             scroll: 0.0,
             scroll_to: 0.0,
@@ -713,6 +716,7 @@ impl Dock {
     pub fn configure(&mut self, s: &Settings) {
         self.arr_cancel(); // a drag in progress ends: what came is laid out
         self.locked = s.lock_bar;
+        self.es = crate::lang::is_es(&s.lang);
         self.smart = s.hide_kind() == "smart";
         self.auto = (s.hide_kind() == "auto", s.auto_hide_full);
         self.line = None; // made again where the bar is now
@@ -1142,6 +1146,7 @@ impl Dock {
             &self.tiles,
             apps,
             &self.mon.key,
+            crate::lang::tr(self.es)("Start menu", "Men\u00fa Inicio"),
             &self.ui,
             self.icon,
             self.tile + GAP,
