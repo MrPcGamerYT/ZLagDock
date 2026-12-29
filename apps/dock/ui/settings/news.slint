@@ -79,7 +79,7 @@ export component NewsSheet inherits KitSheet {
                 padding-bottom: 22px;
                 padding-left: 20px;
                 spacing: 20px;
-                for it in News.items: Clippable {
+                for it in News.items: HorizontalLayout {
                     HorizontalLayout {
                         spacing: 14px;
                         VerticalLayout {
@@ -136,6 +136,9 @@ export component NewsSheet inherits KitSheet {
                 }
             }
         }
+        // One change per row: its icon, title and text, and the page it lives on. The row is a plain
+        // layout, so the sheet is short when there is little to say, and still scrolls when the window
+        // is shorter. Text that does not fit is clipped so the sheet stays readable.
         Rectangle {
             height: 1px;
             background: Kit.line;
