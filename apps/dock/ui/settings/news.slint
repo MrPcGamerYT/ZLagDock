@@ -36,127 +36,136 @@ export component NewsSheet inherits KitSheet {
     close => {
         KitSheets.open = "";
     }
-    HorizontalLayout {
-        padding-top: 22px;
-        padding-right: 20px;
-        padding-bottom: 6px;
-        padding-left: 28px;
-        spacing: 16px;
-        VerticalLayout {
-            spacing: 4px;
-            Text {
-                text: Kit.t("What's new", "Novedades");
-                font-family: "Segoe UI Variable Display";
-                font-size: 22px;
-                font-weight: 700;
-                color: Kit.text;
-            }
-            Text {
-                text: News.version == "" ? root.date : Kit.t("Version ", "Versión ") + News.version + ", " + root.date;
-                font-size: 12.5px;
-                color: Kit.text2;
-            }
-        }
-        VerticalLayout {
-            alignment: start;
-            KitIconButton {
-                commands: "M6 6l12 12M18 6L6 18";
-                clicked => {
-                    KitSheets.open = "";
-                }
-            }
-        }
-    }
-    // As tall as the changes, scrolling when the window is shorter.
-    fl := Flickable {
-        vertical-stretch: 1;
-        min-height: 0px;
-        preferred-height: list.preferred-height;
-        content-height: list.preferred-height;
-        list := VerticalLayout {
-            width: fl.width;
-            padding-top: 14px;
-            padding-right: 28px;
-            padding-bottom: 22px;
+    VerticalLayout {
+        spacing: 0px;
+        HorizontalLayout {
+            padding-top: 22px;
+            padding-right: 20px;
+            padding-bottom: 6px;
             padding-left: 28px;
-            spacing: 20px;
-            for it in News.items: HorizontalLayout {
-                spacing: 14px;
-                VerticalLayout {
-                    padding-top: 1px;
-                    alignment: start;
-                    KitIcon {
-                        size: 20px;
-                        commands: it.icon;
-                        color: Kit.accent;
-                        stroke-width: 1.7px * 20 / 24;
+            spacing: 16px;
+            VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: Kit.t("What's new", "Novedades");
+                    font-family: "Segoe UI Variable Display";
+                    font-size: 22px;
+                    font-weight: 700;
+                    color: Kit.text;
+                }
+                Text {
+                    text: News.version == "" ? root.date : Kit.t("Version ", "Versión ") + News.version + ", " + root.date;
+                    font-size: 12.5px;
+                    color: Kit.text2;
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                KitIconButton {
+                    commands: "M6 6l12 12M18 6L6 18";
+                    clicked => {
+                        KitSheets.open = "";
                     }
                 }
-                VerticalLayout {
-                    spacing: 4px;
-                    Text {
-                        text: Kit.es ? it.title-es : it.title-en;
-                        font-size: 14px;
-                        font-weight: 600;
-                        color: Kit.text;
-                        wrap: word-wrap;
-                    }
-                    Text {
-                        text: Kit.es ? it.body-es : it.body-en;
-                        font-size: 13px;
-                        color: Kit.text2;
-                        wrap: word-wrap;
-                    }
-                    // Where the change lives: its page, named.
-                    if it.go != "": HorizontalLayout {
-                        padding-top: 2px;
-                        alignment: start;
-                        link := TouchArea {
-                            width: label.preferred-width;
-                            height: label.preferred-height;
-                            clicked => {
-                                News.go(it.go);
+            }
+        }
+        // As tall as the changes, scrolling when the window is shorter. Clippable rows let the sheet
+        // be short when there is little to say, and still scroll when the window is shorter.
+        fl := Flickable {
+            vertical-stretch: 1;
+            min-height: 0px;
+            preferred-height: list.preferred-height;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                width: fl.width;
+                padding-top: 14px;
+                padding-right: 20px;
+                padding-bottom: 22px;
+                padding-left: 20px;
+                spacing: 20px;
+                for it in News.items: HorizontalLayout {
+                    HorizontalLayout {
+                        spacing: 14px;
+                        VerticalLayout {
+                            padding-top: 1px;
+                            alignment: start;
+                            KitIcon {
+                                size: 20px;
+                                commands: it.icon;
+                                color: Kit.accent;
+                                stroke-width: 1.7px * 20 / 24;
                             }
-                            KitFocus {
-                                radius: 4px;
-                                press => {
-                                    News.go(it.go);
-                                }
-                            }
-                            label := Text {
-                                text: Kit.t("Open ", "Abrir ") + Kit.t(it.go-en, it.go-es);
-                                font-size: 13px;
+                        }
+                        VerticalLayout {
+                            spacing: 4px;
+                            Text {
+                                text: Kit.es ? it.title-es : it.title-en;
+                                font-size: 14px;
                                 font-weight: 600;
-                                color: link.has-hover ? Kit.accent.brighter(0.2) : Kit.accent;
+                                color: Kit.text;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: Kit.es ? it.body-es : it.body-en;
+                                font-size: 13px;
+                                color: Kit.text2;
+                                wrap: word-wrap;
+                            }
+                            // Where the change lives: its page, named.
+                            if it.go != "": HorizontalLayout {
+                                padding-top: 2px;
+                                alignment: start;
+                                link := TouchArea {
+                                    width: label.preferred-width;
+                                    height: label.preferred-height;
+                                    clicked => {
+                                        News.go(it.go);
+                                    }
+                                    KitFocus {
+                                        radius: 4px;
+                                        press => {
+                                            News.go(it.go);
+                                        }
+                                    }
+                                    label := Text {
+                                        text: Kit.t("Open ", "Abrir ") + Kit.t(it.go-en, it.go-es);
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: link.has-hover ? Kit.accent.brighter(0.2) : Kit.accent;
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
-    }
-    Rectangle {
-        height: 1px;
-        background: Kit.line;
-    }
-    HorizontalLayout {
-        padding-top: 14px;
-        padding-right: 20px;
-        padding-bottom: 14px;
-        padding-left: 20px;
-        alignment: end;
-        spacing: 8px;
-        if News.big: KitButton {
-            text: Kit.t("Watch the presentation", "Ver la presentación");
-            clicked => {
-                News.play();
-            }
+        // One change per row: its icon, title and text, and the page it lives on. The row is a plain
+        // layout, so the sheet is short when there is little to say, and still scrolls when the window
+        // is shorter. Text that does not fit is clipped so the sheet stays readable.
+        Rectangle {
+            height: 1px;
+            background: Kit.line;
         }
-        KitButton {
-            text: Kit.t("Got it", "Entendido");
-            variant: KitVariant.accent;
-            clicked => {
-                KitSheets.open = "";
+        HorizontalLayout {
+            padding-top: 14px;
+            padding-right: 20px;
+            padding-bottom: 14px;
+            padding-left: 20px;
+            alignment: end;
+            spacing: 8px;
+            if News.big: KitButton {
+                text: Kit.t("Watch the presentation", "Ver la presentación");
+                clicked => {
+                    News.play();
+                }
+            }
+            KitButton {
+                text: Kit.t("Got it", "Entendido");
+                variant: KitVariant.accent;
+                clicked => {
+                    KitSheets.open = "";
+                }
             }
         }
     }
