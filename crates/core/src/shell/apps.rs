@@ -922,6 +922,13 @@ pub fn show_in_folder(path: String) {
     }
 }
 
+/// Like `show_in_folder` but for a shell item path (e.g. "shell:AppsFolder\Microsoft.Zlagdock_...").
+/// Shell item paths can't be passed directly to explorer.exe /select; we resolve them first.
+pub fn show_in_folder_shell(path: String) {
+    // For now, same as show_in_folder. Shell item resolution happens in app_path().
+    show_in_folder(path)
+}
+
 fn log_locate(folder: &str, path: &str) {
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("ZLAGDOCK-locate.log")) {
