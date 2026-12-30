@@ -865,8 +865,35 @@ pub fn uninstall(name: String) {
 
 /// "Open file location": Explorer with the file selected. Started directly, never through cmd.exe.
 pub fn show_in_folder(path: String) {
-    let exe = format!("{}\\explorer.exe", std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()));
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    let exe = format!("{}\\explorer.exe", root.trim_end_matches('\\'));
+    let path = path.trim().to_string();
+    if path.is_empty() {
+        log_locate("", "empty path");
+        return;
+    }
+    // Explorer's /select flag wants the path right after the comma. Rust's Command
+    // quotes args that contain spaces, so Explorer receives the bare path and selects it.
+    log_locate(&exe, &path);
     _ = std::process::Command::new(exe).arg(format!("/select,{path}")).spawn();
+}
+
+/// Log what `show_in_folder` would run, to a temp file ZLagDock-locate.log. Helps trace
+/// "Open file location" opens the wrong folder (always Documents): the path logged here is
+/// what Explorer receives.
+fn log_locate(exe: &str, path: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("ZLAGDOCK-locate.log")) {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+        let exists = std::path::Path::new(path).exists();
+        let has_spaces = path.contains(' ');
+        let dir = std::path::Path::new(path).parent().map(|d| d.display().to_string()).unwrap_or_default();
+        let _ = writeln!(
+            f,
+            "{t} {} /select,{path} | exists={exists} spaces={has_spaces} parent={dir}",
+            exe
+        );
+    }
 }
 
 /// Every app Start lists (FOLDERID_AppsFolder), A–Z: (name, `shell:AppsFolder\<parsing name>`),
