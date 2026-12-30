@@ -863,46 +863,79 @@ pub fn uninstall(name: String) {
     });
 }
 
-/// "Open file location": Explorer with the file selected. Started directly, never through cmd.exe.
-/// Also tries opening the parent folder directly if explorer.exe /select fails to spawn.
+/// "Open file location": Explorer with the file selected. The path passed in is a real file
+/// path (from `app_path` or the item's key). Open the parent folder and select the file, the
+/// way Windows' own Start menu does: explorer.exe with the folder and the file.
 pub fn show_in_folder(path: String) {
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-    let exe = format!("{}\\explorer.exe", root.trim_end_matches('\\'));
     let path = path.trim().to_string();
     if path.is_empty() {
-        log_locate("", "empty path");
         return;
     }
-    log_locate(&exe, &path);
-    let cmd = std::process::Command::new(exe).arg(format!("/select,{path}"));
-    if cmd.spawn().is_err() {
-        // explorer.exe didn't start: open the parent folder directly.
-        if let Some(parent) = std::path::Path::new(&path).parent() {
-            let p = parent.display().to_string();
-            if !p.is_empty() {
-                log_locate_fallback(&p);
-                _ = std::process::Command::new(exe).arg(&p).spawn();
-            }
-        }
+    let target = std::path::Path::new(&path);
+    // The folder to show: the file's parent, or the file's own folder if it is a folder.
+    let folder = if target.is_dir() {
+        target.to_path_buf()
+    } else {
+        target.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| target.to_path_buf())
+    };
+    let folder_str = folder.display().to_string();
+    if folder_str.is_empty() {
+        return;
+    }
+    log_locate(&folder_str, &path);
+    // explorer.exe /select,<full_path> : open the parent folder and select the file. Explorer's
+    // command line parser handles quoted args, so spaces in the path should be fine.
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    let exe = format!("{}\\explorer.exe", root.trim_end_matches('\\'));
+    let cmd = format!("{exe} /select,{path}");
+    log_locate_cmd(&cmd);
+    // Use CreateProcessW directly so the command line is exactly what we built (no Rust
+    // quoting of the argument). CreateProcessW takes the command line as a single string.
+    let wide: Vec<u16> = cmd.encode_wide().chain(Some(0)).collect();
+    let mut si = std::mem::MaybeUninit::<windows::Win32::UI::WindowsAndMessaging::STARTUPINFOW>::zeroed().assume_init();
+    si.cb = size_of::<windows::Win32::UI::WindowsAndMessaging::STARTUPINFOW>() as u32;
+    let mut pi = std::mem::MaybeUninit::<windows::Win32::System::Process::PROCESS_INFORMATION>::zeroed().assume_init();
+    let ok = unsafe {
+        windows::Win32::System::Process::CreateProcessW(
+            None,
+            PCWSTR::from_raw(wide.as_ptr()),
+            None,
+            None,
+            false,
+            windows::Win32::System::Process::CREATE_NO_WINDOW.0,
+            None,
+            None,
+            &mut si,
+            &mut pi,
+        )
+    }
+    .is_ok();
+    if ok {
+        unsafe { windows::Win32::System::Process::CloseHandle(Some(pi.hProcess)) };
+        unsafe { windows::Win32::System::Process::CloseHandle(Some(pi.hThread)) };
+    } else {
+        // Fallback: just open the parent folder (shows the right folder, no selection).
+        log_locate_fallback(&folder_str);
+        _ = std::process::Command::new(exe).arg(&folder_str).spawn();
     }
 }
 
-fn log_locate(exe: &str, path: &str) {
+fn log_locate(folder: &str, path: &str) {
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("ZLAGDOCK-locate.log")) {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
         let exists = std::path::Path::new(path).exists();
         let has_spaces = path.contains(' ');
-        let dir = std::path::Path::new(path).parent().map(|d| d.display().to_string()).unwrap_or_default();
-        let shell = path.starts_with("shell:") || path.starts_with("::{GUID}") || path.starts_with("ms-");
-        let _ = writeln!(
-            f,
-            "{t} {} /select,{path} | exists={exists} spaces={has_spaces} parent={dir} shell={shell}",
-            exe
-        );
-        if shell {
-            let _ = writeln!(f, "{t} WARNING: path is a shell item, not a file. Explorer may not handle /select correctly. path={path}",);
-        }
+        let folder_exists = std::path::Path::new(folder).exists();
+        let _ = writeln!(f, "{t} FOLDER={folder} | exists={exists} spaces={has_spaces} folder_exists={folder_exists} path={path}",);
+    }
+}
+
+fn log_locate_cmd(cmd: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("ZLAGDOCK-locate.log")) {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+        let _ = writeln!(f, "{t} CMD: {cmd}",);
     }
 }
 
