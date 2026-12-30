@@ -180,8 +180,6 @@ impl App {
             zlagdock_core::shell::startdata::watch_windows_pins(); // "Pin to Start" on a desktop icon
             zlagdock_core::shell::winsettings::refresh(); // Windows' settings, read before the first search
         }
-        crate::keyhook::set_first_run_start_blocked(!app.settings.onboarded);
-        crate::keyhook::set_start_menu(app.settings.start_menu != "windows");
         start::crawl(&app.settings); // Z LAG Dock's own search folders, read in the background
         app.start_menu.warm(&app.settings, scale); // its apps and their icons too
         crate::keyhook::set_charms(app.settings.charms && !app.settings.charms_items.is_empty());
@@ -946,8 +944,6 @@ impl App {
                 zlagdock_core::shell::winsettings::refresh();
             }
         }
-        crate::keyhook::set_first_run_start_blocked(!self.settings.onboarded);
-        crate::keyhook::set_start_menu(self.settings.start_menu != "windows");
         start::crawl(&self.settings); // read again only if its folders or rules changed
         crate::keyhook::set_charms(self.settings.charms && !self.settings.charms_items.is_empty());
         crate::keyhook::set_notes(self.settings.notify_panel == "Z LAG Dock");

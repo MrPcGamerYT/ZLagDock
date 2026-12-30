@@ -489,6 +489,9 @@ unsafe fn create() -> Option<HWND> {
             None,
         )
         .ok()?;
+        // Ours by the own-window registry too: hosted inside Explorer the pid is Explorer's, and
+        // `explorer_tray` (taskbar.rs) must still tell our Shell_TrayWnd from Explorer's.
+        crate::shell::apps::mark_own(h.0 as isize);
         // Run elevated (as admin), UIPI would drop what apps of a lower level send us: every icon
         // (Explorer lets the same through).
         for m in [WM_COPYDATA, taskbar_created()] {
@@ -500,6 +503,7 @@ unsafe fn create() -> Option<HWND> {
         RegisterClassExW(&child);
         if let Ok(c) = CreateWindowExW(Default::default(), w!("TrayNotifyWnd"), w!(""), WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, Some(h), None, Some(inst.into()), None) {
             NOTIFY.store(c.0 as isize, Ordering::Relaxed);
+            crate::shell::apps::mark_own(c.0 as isize);
         }
 
         // Explorer re-topmosts its own Shell_TrayWnd now and then; stay in front of it so FindWindow
@@ -587,6 +591,11 @@ pub fn stop() {
             if IsWindow(Some(h)).as_bool() {
                 _ = SetParent(h, Some(HWND_MESSAGE));
             }
+        }
+        crate::shell::apps::unmark_own(h.0 as isize);
+        let c = NOTIFY.load(Ordering::Relaxed);
+        if c != 0 {
+            crate::shell::apps::unmark_own(c);
         }
         keep(); // (its thread is done with the icons)
         crate::shell::taskband::nudge(); // apps re-init their taskbar calls with Explorer's tray
