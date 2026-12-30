@@ -17,7 +17,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MSG, OBJID_WINDOW, SPI_SETWORKAREA, SPIF_SENDCHANGE, SW_HIDE, SW_SHOW, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, SystemParametersInfoW, WINEVENT_OUTOFCONTEXT, WM_USER, WS_EX_LAYERED,
 };
-use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::core::w;
 use crate::settings::Position;
 
@@ -29,15 +28,14 @@ fn state_file() -> PathBuf {
     std::env::temp_dir().join("ZLagDock-taskbar-state")
 }
 
-/// Explorer's real taskbar. Our tray (tray.rs) registers a window of the same class,
-/// so skip anything that belongs to this process.
+/// Explorer's real taskbar. Our tray (tray.rs) registers a window of the same class, so skip
+/// Z LAG Dock's own windows (`is_own`): by pid when it runs as an exe, by the own-window registry
+/// when it is hosted inside Explorer's process (there the pid is Explorer's too).
 pub fn explorer_tray() -> Option<HWND> {
     let mut prev = None;
     unsafe {
         while let Ok(h) = FindWindowExW(None, prev, w!("Shell_TrayWnd"), None) {
-            let mut pid = 0;
-            GetWindowThreadProcessId(h, Some(&mut pid));
-            if pid != GetCurrentProcessId() {
+            if !crate::shell::apps::is_own(h) {
                 return Some(h);
             }
             prev = Some(h);
