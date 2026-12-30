@@ -1,4 +1,6 @@
-//! The Windows key alone opens Z LAG Dock's Start menu (any `startMenu` but "windows"). A low-level
+//! The Windows key alone opens Z LAG Dock's Start menu (any `startMenu` but "windows"). With Windows'
+//! own start style ("windows") the key is blocked instead: Windows' Start never opens from the Win
+//! key, even after boot, until a Z LAG Dock style is picked in Settings. A low-level
 //! keyboard hook on a thread of its own (`sync`: its loop pumps messages, which LL hooks need)
 //! watches the two Win keys: a press and release with no other key in between is ours. Windows' Start is kept shut
 //! the usual way: the real Win-up is swallowed and re-sent after a dummy key (VK 0xE8, unassigned),
@@ -18,8 +20,8 @@
 //! (`notifyPanel`) Win+N: while that option is on, the C of a
 //! Win+C is swallowed (Windows' own Win+C never sees it) and asks for the bar; the Win-up that ends
 //! the combo is replaced the same way as a tap's, so Windows' Start doesn't open for a Win whose
-//! partner key it never saw. With only the charms on (no Z LAG Dock Start style) a lone Win tap passes
-//! untouched: Windows' Start works as always.
+//! partner key it never saw. A lone Win tap never passes to Windows: with no Z LAG Dock Start style
+//! selected it is swallowed and nothing opens, so Windows' Start stays shut.
 //!
 //! Win+1 to Win+9 and Win+0 (`winNumbers`) are the bar's first ten buttons, taken the same way: with Windows'
 //! taskbar hidden, Windows would open what's pinned to that one.
@@ -37,8 +39,8 @@
 //! (Windows' own never sees it) and, until Alt is let go, so is everything typed ([`Switch`]); the
 //! loop reads what was asked ([`take_tabs`]). Alt itself passes, with a dummy key after it so the app
 //! in front doesn't open its menu for an Alt pressed alone.
-// Safety / AV note: installed only while Z LAG Dock's bar stands in for Windows' taskbar and Win+1 is its, a Z LAG Dock Start style is selected, the charms bar or Z LAG Dock's notifications panel is on,
-// Z LAG Dock takes the volume keys the pointer is on a player or Z LAG Dock's Alt+Tab is on, removed otherwise. It reads vkCode and flags,
+// Safety / AV note: installed for the Win key (to open Z LAG Dock's Start, or to block Windows' Start until a Z LAG Dock style is picked), while Win+1 is the bar's,
+// the charms bar or Z LAG Dock's notifications panel is on, Z LAG Dock takes the volume keys the pointer is on a player or Z LAG Dock's Alt+Tab is on. It reads vkCode and flags,
 // keeps a few booleans and counters, stores and logs no keys. What's typed is read only while Z LAG Dock's
 // Alt+Tab is on screen, for its search.
 use std::sync::Mutex;
@@ -65,10 +67,12 @@ static WIN: AtomicBool = AtomicBool::new(false);
 static COMBO: AtomicBool = AtomicBool::new(false);
 /// Win was tapped alone: the loop toggles the menu (`take`).
 static TAPPED: AtomicBool = AtomicBool::new(false);
-/// A Z LAG Dock Start style is selected: a lone Win tap is ours.
+/// A Z LAG Dock Start style is selected: a lone Win tap opens it. Otherwise ("windows" style) a
+/// lone Win tap is blocked, so Windows' Start does not open from the key.
 static START_ON: AtomicBool = AtomicBool::new(false);
-/// The dock has shown the Start-style picker (Settings) since it last started: a lone Win tap is blocked until then on a fresh install.
-static FIRST_RUN_START_BLOCKED: AtomicBool = AtomicBool::new(false);
+/// The Win key is set up at startup (`set_start_menu`): the hook stays installed for it, to own it
+/// or block it.
+static START_KEYS: AtomicBool = AtomicBool::new(false);
 /// A Win+letter that's ours while its option is on.
 struct Combo {
     vk: u32,
@@ -353,13 +357,13 @@ unsafe extern "system" fn on_key(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 return LRESULT(1);
             }
         }
-        // Ctrl+Esc, Windows' other key for Start: ours with a Z LAG Dock Start style, swallowed whole
-        // (down, repeats, up) so Windows' never sees it. Not Ctrl+Shift+Esc (Task Manager), nor
-        // with Alt or Win.
+        // Ctrl+Esc, Windows' other key for Start: ours with a Z LAG Dock Start style, blocked with
+        // Windows' style, swallowed whole (down, repeats, up) so Windows' never sees it. Not
+        // Ctrl+Shift+Esc (Task Manager), nor with Alt or Win.
         if k.vkCode == VK_ESCAPE {
-            let ours = ESC_HELD.load(Ordering::Relaxed) || (ours_for_start() && down(VK_CONTROL) && !down(VK_SHIFT) && !down(VK_MENU) && !win_held());
+            let ours = ESC_HELD.load(Ordering::Relaxed) || (down(VK_CONTROL) && !down(VK_SHIFT) && !down(VK_MENU) && !win_held());
             if !up && ours {
-                if !ESC_HELD.swap(true, Ordering::Relaxed) {
+                if !ESC_HELD.swap(true, Ordering::Relaxed) && START_ON.load(Ordering::Relaxed) {
                     TAPPED.store(true, Ordering::Release);
                     _ = slint::invoke_from_event_loop(|| {}); // wake the loop
                 }
@@ -384,14 +388,16 @@ unsafe extern "system" fn on_key(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             (true, true) => {
                 let held = WIN.swap(false, Ordering::Relaxed);
                 let charm = CHARMED.swap(false, Ordering::Relaxed);
-                // A tap is ours only with a Z LAG Dock Start style; a Win+C always (see the header).
-                let tap = held && !COMBO.load(Ordering::Relaxed) && ours_for_start();
+                // A lone Win tap is ours with a Z LAG Dock Start style (open it); with Windows' own
+                // style it is blocked, so Windows' Start never opens from the key. A Win+C is always
+                // ours (see the header).
+                let tap = held && !COMBO.load(Ordering::Relaxed);
                 if held && (tap || charm) {
                     // Swallow this Win-up; send dummy down/up + Win-up instead (all injected, so
                     // they skip us). Sent after this event, hence swallowing rather than passing it.
                     let vk = VIRTUAL_KEY(k.vkCode as u16);
                     let seq = [key(VIRTUAL_KEY(0xE8), false), key(VIRTUAL_KEY(0xE8), true), key(vk, true)];
-                    if tap {
+                    if tap && START_ON.load(Ordering::Relaxed) {
                         TAPPED.store(true, Ordering::Release);
                     }
                     _ = slint::invoke_from_event_loop(|| {}); // wake the loop
@@ -416,14 +422,6 @@ unsafe extern "system" fn on_key(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     next
 }
 
-/// The first-run Start block: a lone Win tap is blocked on a fresh install until the user has picked a
-/// Start style in Settings (the Start splash has been shown). Windows' Start is kept shut either way once
-/// a Z LAG Dock Start style is selected.
-pub fn set_first_run_start_blocked(on: bool) {
-    FIRST_RUN_START_BLOCKED.store(on, Ordering::Relaxed);
-    sync();
-}
-
 /// The charms bar is (`on`) or isn't on: Win+C is ours, or Windows'. Idempotent; UI thread only.
 pub fn set_charms(on: bool) {
     CHARMS.on.store(on, Ordering::Relaxed);
@@ -437,16 +435,14 @@ pub fn set_notes(on: bool) {
     sync();
 }
 
-/// A lone Win tap reaches Windows' Start until the user has picked a Z LAG Dock Start style in
-/// Settings (`start_menu` other than "windows"). Z LAG Dock's Start is still kept shut either way
-/// (its stray Windows' Start is shut and Z LAG Dock's opened). Windows' own Start only wins here:
-/// a lone Win tap is kept away from the shell until a style is chosen.
-///
-/// Keep `keyhook::set(app.settings.start_menu != "windows")` semantics: a Z LAG Dock Start style
-/// is selected the same way it was before this gate, so the Win-key replacement stays tied to that
-/// choice, not to the fresh-install block.
+/// A Z LAG Dock Start style is (`on`) or isn't selected: the Win key alone opens Z LAG Dock's
+/// Start, or is blocked so Windows' Start never opens from it (Windows' style, or no Z LAG Dock
+/// style picked yet in Settings). While a Z LAG Dock style is selected, Windows' Start, should it
+/// come up all the same, is shut for Z LAG Dock's. Idempotent; UI thread only.
 pub fn set_start_menu(on: bool) {
     START_ON.store(on, Ordering::Relaxed);
+    START_KEYS.store(true, Ordering::Relaxed);
+    replace_start(on);
     sync();
 }
 
@@ -513,14 +509,15 @@ pub fn take_space() -> bool {
     SPACE_ASKED.swap(false, Ordering::Acquire)
 }
 
-/// Install the hook while some feature needs it, remove it otherwise.
+/// Install the hook while some feature needs it (the Win key always does: owned or blocked), remove
+/// it otherwise.
 ///
 /// It lives on a thread of its own that does nothing else. Windows waits for a low-level hook only
 /// LowLevelHooksTimeout (1 s at most) before passing the key on, and since Windows 7 it removes a
 /// hook that missed it without a word: on the UI thread one slow frame was enough for that Win to
 /// open Windows' Start, and every Win after it too, until Z LAG Dock restarted.
 fn sync() {
-    if ours_for_start() || CHARMS.on.load(Ordering::Relaxed) || NOTES.on.load(Ordering::Relaxed) || NUMBERS[0].on.load(Ordering::Relaxed) || VOL_ON.load(Ordering::Relaxed) || SPACE_ON.load(Ordering::Relaxed) || TABS_ON.load(Ordering::Relaxed) {
+    if START_KEYS.load(Ordering::Relaxed) || CHARMS.on.load(Ordering::Relaxed) || NOTES.on.load(Ordering::Relaxed) || NUMBERS[0].on.load(Ordering::Relaxed) || VOL_ON.load(Ordering::Relaxed) || SPACE_ON.load(Ordering::Relaxed) || TABS_ON.load(Ordering::Relaxed) {
         if THREAD.load(Ordering::Relaxed) == 0 {
             let (tx, rx) = std::sync::mpsc::channel::<u32>();
             let spawned = std::thread::Builder::new().name("keys".into()).spawn(move || unsafe {
@@ -566,20 +563,6 @@ fn sync() {
         ESC_HELD.store(false, Ordering::Relaxed);
         *SWITCH.lock().unwrap_or_else(|e| e.into_inner()) = Switch { open: false, stay: false, held: [0; 4] };
     }
-}
-
-/// A lone Win tap is ours when a Z LAG Dock Start style is selected and we have shown the Start-style
-/// picker since last boot. Ctrl+Esc is ours under the same rule. First-run installs (no Start splash yet)
-/// pass the Win tap to Windows until the user picks a Start style in Settings.
-fn ours_for_start() -> bool {
-    START_ON.load(Ordering::Relaxed) && FIRST_RUN_START_BLOCKED.load(Ordering::Relaxed)
-}
-
-/// A lone Win tap is blocked on a fresh install (no Start splash shown yet) even when a Z LAG Dock Start
-/// style is selected. The block clears when the Start splash is shown (`set_first_run_start_blocked(true)`),
-/// which is what lets a lone Win tap open Z LAG Dock's Start.
-pub fn first_run_start_blocked() -> bool {
-    FIRST_RUN_START_BLOCKED.load(Ordering::Relaxed)
 }
 
 /// The Win key was tapped alone since the last call.

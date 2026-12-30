@@ -63,7 +63,6 @@ impl WelcomeSheet {
         g.set_dir(1);
         g.set_whole(false);
         self.store.set("onboarded", Value::Bool(true), true);
-        crate::keyhook::set_first_run_start_blocked(true);
         ui.global::<KitSheets>().set_open("welcome".into());
     }
 
