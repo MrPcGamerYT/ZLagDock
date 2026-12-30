@@ -864,6 +864,7 @@ pub fn uninstall(name: String) {
 }
 
 /// "Open file location": Explorer with the file selected. Started directly, never through cmd.exe.
+/// Also tries opening the parent folder directly if explorer.exe /select fails to spawn.
 pub fn show_in_folder(path: String) {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
     let exe = format!("{}\\explorer.exe", root.trim_end_matches('\\'));
@@ -872,15 +873,20 @@ pub fn show_in_folder(path: String) {
         log_locate("", "empty path");
         return;
     }
-    // Explorer's /select flag wants the path right after the comma. Rust's Command
-    // quotes args that contain spaces, so Explorer receives the bare path and selects it.
     log_locate(&exe, &path);
-    _ = std::process::Command::new(exe).arg(format!("/select,{path}")).spawn();
+    let cmd = std::process::Command::new(exe).arg(format!("/select,{path}"));
+    if cmd.spawn().is_err() {
+        // explorer.exe didn't start: open the parent folder directly.
+        if let Some(parent) = std::path::Path::new(&path).parent() {
+            let p = parent.display().to_string();
+            if !p.is_empty() {
+                log_locate_fallback(&p);
+                _ = std::process::Command::new(exe).arg(&p).spawn();
+            }
+        }
+    }
 }
 
-/// Log what `show_in_folder` would run, to a temp file ZLagDock-locate.log. Helps trace
-/// "Open file location" opens the wrong folder (always Documents): the path logged here is
-/// what Explorer receives.
 fn log_locate(exe: &str, path: &str) {
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("ZLAGDOCK-locate.log")) {
@@ -888,11 +894,23 @@ fn log_locate(exe: &str, path: &str) {
         let exists = std::path::Path::new(path).exists();
         let has_spaces = path.contains(' ');
         let dir = std::path::Path::new(path).parent().map(|d| d.display().to_string()).unwrap_or_default();
+        let shell = path.starts_with("shell:") || path.starts_with("::{GUID}") || path.starts_with("ms-");
         let _ = writeln!(
             f,
-            "{t} {} /select,{path} | exists={exists} spaces={has_spaces} parent={dir}",
+            "{t} {} /select,{path} | exists={exists} spaces={has_spaces} parent={dir} shell={shell}",
             exe
         );
+        if shell {
+            let _ = writeln!(f, "{t} WARNING: path is a shell item, not a file. Explorer may not handle /select correctly. path={path}",);
+        }
+    }
+}
+
+fn log_locate_fallback(path: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("ZLAGDOCK-locate.log")) {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+        let _ = writeln!(f, "{t} FALLBACK: opening folder directly (explorer.exe <path>) path={path}",);
     }
 }
 
