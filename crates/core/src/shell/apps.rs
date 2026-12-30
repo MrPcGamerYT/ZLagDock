@@ -865,7 +865,14 @@ pub fn uninstall(name: String) {
 
 /// "Open file location": Explorer with the file selected. Started directly, never through cmd.exe.
 pub fn show_in_folder(path: String) {
-    let exe = format!("{}\\explorer.exe", std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()));
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    let exe = format!("{}\\explorer.exe", root.trim_end_matches('\\'));
+    let path = path.trim().to_string();
+    if path.is_empty() {
+        return;
+    }
+    // Explorer's /select flag wants the path right after the comma. Rust's Command
+    // quotes args that contain spaces, so Explorer receives the bare path and selects it.
     _ = std::process::Command::new(exe).arg(format!("/select,{path}")).spawn();
 }
 
