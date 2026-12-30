@@ -873,6 +873,13 @@ pub fn show_in_folder(path: String) {
     if path.is_empty() {
         return;
     }
+    // Shell paths (shell:AppsFolder\...) can't be passed to explorer.exe /select.
+    // Resolve them to a real file path first.
+    let path = if path.starts_with("shell:") || path.starts_with("::{") {
+        crate::shell::startdata::app_path(&path).unwrap_or(path)
+    } else {
+        path
+    };
     let target = std::path::Path::new(&path);
     // The folder to show: the file's parent, or the file's own folder if it is a folder.
     let folder = if target.is_dir() {
