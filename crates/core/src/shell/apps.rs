@@ -892,9 +892,9 @@ pub fn show_in_folder(path: String) {
     // Use CreateProcessW directly so the command line is exactly what we built (no Rust
     // quoting of the argument). CreateProcessW takes the command line as a single string.
     let wide: Vec<u16> = cmd.encode_wide().chain(Some(0)).collect();
-    let mut si = std::mem::MaybeUninit::<windows::Win32::UI::WindowsAndMessaging::STARTUPINFOW>::zeroed().assume_init();
-    si.cb = size_of::<windows::Win32::UI::WindowsAndMessaging::STARTUPINFOW>() as u32;
-    let mut pi = std::mem::MaybeUninit::<windows::Win32::System::Process::PROCESS_INFORMATION>::zeroed().assume_init();
+    let mut si = windows::Win32::UI::WindowsAndMessaging::STARTUPINFOW::default();
+    si.cb = std::mem::size_of::<windows::Win32::UI::WindowsAndMessaging::STARTUPINFOW>() as u32;
+    let mut pi = windows::Win32::System::Process::PROCESS_INFORMATION::default();
     let ok = unsafe {
         windows::Win32::System::Process::CreateProcessW(
             None,
