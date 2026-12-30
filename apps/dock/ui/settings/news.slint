@@ -32,6 +32,10 @@ export global News {
 }
 
 export component NewsSheet inherits KitSheet {
+    property <string> date: Kit.es ? News.date-es : News.date-en;
+    close => {
+        KitSheets.open = "";
+    }
     VerticalLayout {
         spacing: 0px;
         HorizontalLayout {
