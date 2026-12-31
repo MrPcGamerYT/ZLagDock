@@ -19,9 +19,9 @@ use windows::Win32::Storage::EnhancedStorage::{
 };
 use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IServiceProvider};
 use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
-use windows::Win32::System::Threading::{CREATE_NO_WINDOW, CloseHandle, CreateProcessW, PROCESS_INFORMATION};
+use windows::Win32::System::Threading::{CREATE_NO_WINDOW, CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW};
 use windows::Win32::UI::Input::KeyboardAndMouse::{KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_LWIN, keybd_event};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::{
@@ -34,7 +34,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetPropW, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, GWL_STYLE, IsIconic,
     IsWindowVisible, IsZoomed, PostMessageW, SW_MINIMIZE, WindowFromPoint, SW_SHOWNORMAL,
     SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos, ShowWindowAsync, SwitchToThisWindow, WM_CLOSE, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_THICKFRAME,
-    STARTUPINFOW, GetCurrentProcessId,
 };
 use windows::core::{BOOL, GUID, HRESULT, HSTRING, IUnknown, Interface, PCWSTR, PWSTR, w};
 
@@ -900,28 +899,28 @@ pub fn show_in_folder(path: String) {
     log_locate_cmd(&cmd);
     // Use CreateProcessW directly so the command line is exactly what we built (no Rust
     // quoting of the argument). CreateProcessW takes the command line as a single string.
-    let wide: Vec<u16> = cmd.encode_utf16().chain(Some(0)).collect();
+    let mut wide: Vec<u16> = cmd.encode_utf16().chain(Some(0)).collect();
     let mut si = STARTUPINFOW::default();
     si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
     let mut pi = PROCESS_INFORMATION::default();
     let ok = unsafe {
         CreateProcessW(
-            None,
-            PCWSTR::from_raw(wide.as_ptr()),
+            PCWSTR::null(),
+            Some(PWSTR(wide.as_mut_ptr())),
             None,
             None,
             false,
-            CREATE_NO_WINDOW.0,
+            CREATE_NO_WINDOW,
             None,
-            None,
-            &mut si,
+            PCWSTR::null(),
+            &si,
             &mut pi,
         )
     }
     .is_ok();
     if ok {
-        unsafe { CloseHandle(Some(pi.hProcess)) };
-        unsafe { CloseHandle(Some(pi.hThread)) };
+        unsafe { _ = CloseHandle(pi.hProcess) };
+        unsafe { _ = CloseHandle(pi.hThread) };
     } else {
         // Fallback: just open the parent folder (shows the right folder, no selection).
         log_locate_fallback(&folder_str);
